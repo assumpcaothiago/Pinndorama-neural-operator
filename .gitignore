@@ -26,6 +26,9 @@ runs/
 reference_solvers/nrpyelliptic/**/NRPYELL_solution.reference.toml
 reference_solvers/nrpyelliptic/**/nrpyell_reader
 reference_solvers/nrpyelliptic/**/nrpyelliptic_conformally_flat
+reference_solvers/twopunctures/**/tp_solver
+reference_solvers/twopunctures/**/tp_reader
+reference_solvers/twopunctures/**/*.tp_reference.toml
 loss_report*.json
 *_loss_report.json
 /NRPyElliptic_2d_C_codes/nrpyelliptic_conformally_flat/nrpyelliptic_conformally_flat

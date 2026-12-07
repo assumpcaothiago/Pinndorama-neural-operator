@@ -17,6 +17,9 @@ NRPYELLIPTIC_READER = (
     / "READER_nrpyelliptic_conformally_flat"
     / "nrpyell_reader"
 )
+TWOPUNCTURES_ROOT = REFERENCE_SOLVERS_ROOT / "twopunctures"
+TWOPUNCTURES_SOLVER = TWOPUNCTURES_ROOT / "tp_solver"
+TWOPUNCTURES_READER = TWOPUNCTURES_ROOT / "tp_reader"
 
 
 def solver_config_dir(solver: str) -> Path:
