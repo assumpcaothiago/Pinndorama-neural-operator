@@ -1,0 +1,137 @@
+schema_version = 3
+name = "C005 2D axisymmetric binary punctures 5-stage sequential cascade"
+dtype = "float64"
+
+[geometry]
+coordinate_system = "SinhSymTP"
+AMAX = 1.0e6
+bScale = 2.5
+SINHWAA = 0.07
+
+[physics]
+bare_mass_0 = 0.5
+bare_mass_1 = 0.5
+zPunc = 2.5
+P0_x = 0.0
+P0_y = 0.0
+P0_z = 0.0
+P1_x = 0.0
+P1_y = 0.0
+P1_z = 0.0
+S0_x = 0.0
+S0_y = 0.0
+S0_z = 0.2
+S1_x = 0.0
+S1_y = 0.0
+S1_z = -0.15
+
+[architecture]
+kind = "multistage"
+activation = "tanh"
+
+[[architecture.stages]]
+arch = "tapered_cosine_rf_tanh"
+n_core = 16
+n_outer = 12
+m_full = 14
+m_max = 14
+omega = 34.0
+core_max = 0.14
+Nxx0 = 96
+Nxx1 = 48
+optimizer = "varpro"
+steps = 6
+freeze_trunk = true
+max_stage_amplitude = 300.0
+
+[[architecture.stages]]
+arch = "tapered_cosine_rf_tanh"
+n_core = 20
+n_outer = 14
+m_full = 16
+m_max = 26
+omega = 60.0
+core_max = 0.11
+Nxx0 = 144
+Nxx1 = 72
+optimizer = "varpro"
+steps = 3
+freeze_trunk = true
+max_stage_amplitude = 300.0
+
+[[architecture.stages]]
+arch = "tapered_cosine_rf_tanh"
+n_core = 24
+n_outer = 16
+m_full = 20
+m_max = 38
+omega = 96.0
+core_max = 0.085
+Nxx0 = 224
+Nxx1 = 96
+optimizer = "varpro"
+steps = 3
+freeze_trunk = true
+max_stage_amplitude = 300.0
+
+[[architecture.stages]]
+arch = "tapered_cosine_rf_tanh"
+n_core = 26
+n_outer = 18
+m_full = 24
+m_max = 52
+omega = 132.0
+core_max = 0.07
+Nxx0 = 304
+Nxx1 = 136
+optimizer = "varpro"
+steps = 3
+freeze_trunk = true
+max_stage_amplitude = 300.0
+
+[[architecture.stages]]
+arch = "tapered_cosine_rf_tanh"
+n_core = 28
+n_outer = 20
+m_full = 28
+m_max = 64
+omega = 170.0
+core_max = 0.06
+Nxx0 = 384
+Nxx1 = 168
+optimizer = "varpro"
+steps = 3
+freeze_trunk = true
+max_stage_amplitude = 300.0
+
+[ansatz]
+output_transform = "smooth_inverse_radius"
+
+[loss]
+interior_residual = "divergence_form_J_R_H"
+residual_weighting = "sqrt_axis_balanced"
+interior_weight = 1.0
+theta_parity_weight = 1.0
+outer_robin_weight = 1.0
+outer_robin_scale = "one_plus_r"
+
+[collocation]
+sampling = "cell_centered"
+Nxx0 = 384
+Nxx1 = 168
+spectrum_Nxx0 = 192
+spectrum_Nxx1 = 96
+xx0_min = 0.0
+xx0_max = 1.0
+xx1_min = 0.0
+xx1_max = 3.141592653589793
+xx1_parity_delta_max = 0.1
+
+[training]
+seed = 503
+anti_alias_guard = true
+lm_init_damping = 1.0e-2
+ssbroyden_rtol = 1.0e-12
+ssbroyden_atol = 1.0e-12
+log_every = 10
+save_stage_checkpoints = true

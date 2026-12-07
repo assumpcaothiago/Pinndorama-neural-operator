@@ -106,5 +106,109 @@ seed-curve and median/interquartile figures as PDF and PNG, together with a
 per-resolution summary TSV and a JSON provenance record. These generated files
 are analysis artifacts and remain outside the source repository.
 
-The three configs capture C002 `w40d4`, C002 `w60d10`, and the C004 square-grid
-`w40d4` anchor. They contain only the upstream `zPunc` separation model.
+The checked-in single-stage configs capture C002 `w40d4`, C002 `70x70 w40d4`,
+C002 `w60d10`, and the C004 square-grid `w40d4` anchor. They contain only the
+upstream `zPunc` separation model.
+
+## Multi-stage sequential cascade
+
+For fast, high-precision local solves, `punctures_2d` also supports a sequential
+multi-stage additive cascade (`schema_version = 3` TOML configurations and
+`schema_version = 2` atomic NPZ checkpoints) solving the exact same governing
+divergence-form Hamiltonian constraint `J R_H = 0`, native `SinhSymTP` map,
+pinned `zPunc` Bowen--York source terms, `smooth_inverse_radius` ansatz, polar
+axis regularity, and scaled outer Robin boundary condition `(1 + r)(r u_r + u) = 0`.
+
+### Formulation and numerical optimizations
+
+1. **Cancellation-free algebraic operators (`operator.py`):** Expanding the
+   axisymmetric orthogonal `SinhSymTP` divergence-form operator under
+   `u = f / sqrt(1 + r^2)` uses the exact flat-space Euclidean identity
+   `div(J g^ij d_j (1 + r^2)^(-1/2)) = -3 J (1 + r^2)^(-5/2)` together with
+   overflow-free hyperbolic metric factors and the cancellation-free outer Robin
+   form `(1 + r)(r u_r + u) = (1 + r)(r (1 + r^2)^(-1/2) f_r + (1 + r^2)^(-3/2) f)`.
+   This eliminates 12-digit large-radius floating-point cancellation at `r = AMAX`
+   and removes nested scalar autodiff calls in favor of vectorized analytic 2-jets
+   `(f, f_,0, f_,00, f_,1, f_,11)`.
+
+2. **Residual-scaled additive stages with exact axis and polar parity:** The raw
+   field is represented as a sum of sequentially frozen neural stages,
+
+   ```text
+   f_raw^(K)(xx0, xx1) = sum_{k=0}^{K-1} eps_k W_k Phi_k(xx0, xx1; theta_k),
+   u^(K)(xx0, xx1) = f_raw^(K)(xx0, xx1) / sqrt(1 + r(xx0, xx1)^2).
+   ```
+
+   Because any axisymmetric scalar in `SinhSymTP` is even under both `xx0 -> -xx0`
+   (the inter-puncture z-axis segment) and reflections across `xx1 = 0` and
+   `xx1 = pi`, each stage enforces both symmetries identically to machine zero
+   (`theta_inner_parity_loss = 0`) while retaining both even and odd `cos(m xx1)`
+   harmonics for unequal puncture spins (`S0_z != S1_z`):
+   - `tapered_cosine_rf_tanh`: hyperbolic-cross tensor basis combining
+     `xx0`-even reflected radial `tanh` features
+     `0.5 * (tanh(w_j xx0 + b_j) + tanh(-w_j xx0 + b_j))` (outer centers kept
+     within `xx0 <= 0.68` for smooth asymptotic saturation) with `cos(m xx1)`
+     harmonics. Low harmonics `0 <= m <= m_full` pair with all `1 + n_core + n_outer`
+     radial features, while puncture-localized high harmonics `m_full < m <= m_max`
+     pair with the `1 + n_core` core radial features.
+   - `rf_tanh_2d`: non-separable 2D polar-even `tanh` ridge features in
+     `(xx0, cos(xx1))`, symmetrized in `xx0 -> -xx0`.
+
+3. **Axis-balanced row weighting (`loss.residual_weighting`):** Because every
+   term in `J R_H` carries the azimuthal factor `sin(xx1)`, setting
+   `loss.residual_weighting = "sqrt_axis_balanced"` scales interior residual rows
+   by `1 / sqrt(max(sin(xx1), 1e-6))` (with `"axis_balanced"` and `"unweighted"`
+   available for ablations) so z-axis puncture neighborhoods and equatorial
+   samples carry balanced least-squares weight.
+
+4. **QR+SVD Variable Projection, nonlinear refinement, and 2D anti-aliasing:**
+   Frozen-trunk stages (`freeze_trunk = true`, `optimizer = "varpro"`) solve
+   exact analytical-Jacobian damped Gauss--Newton steps via column-scaled reduced
+   QR followed by an `M x M` SVD, enforcing `eps_k * ||W_k||_inf <= max_stage_amplitude`,
+   positivity `psi_background + u > 0`, and an equation-only disjoint 2D midpoint
+   holdout guard (`training.anti_alias_guard = true`). Trainable-trunk stages
+   (`freeze_trunk = false`) support both `optimizer = "varpro_lm"` (column-scaled
+   Levenberg--Marquardt) and `optimizer = "ssbroyden"` (via the pinned shared
+   runtime under `vendor/ssbroyden/`).
+
+### Multi-stage training, continuation, and evaluation
+
+Checked-in multi-stage configurations under `configs/punctures_2d/` solve the
+same unequal-spin binary-puncture problem as `C002` and `C004`:
+
+- `configs/punctures_2d/C005_multistage_5stage.toml` (5-stage high-precision
+  local cascade up to `384x168`, `m_max = 64`)
+- `configs/punctures_2d/C006_multistage_hybrid_4stage.toml` (fast 4-stage local
+  cascade up to `256x112`, `m_max = 46`)
+
+They use the exact same CLI training, continuation, evaluation, and NRPyElliptic
+comparison commands as the single-stage configurations:
+
+```bash
+python -m pinndorama.solvers.punctures_2d.train \
+  --config configs/punctures_2d/C005_multistage_5stage.toml \
+  --output-dir /path/to/c005_run
+
+python -m pinndorama.reproducibility.evaluate punctures-2d \
+  --config configs/punctures_2d/C005_multistage_5stage.toml \
+  --checkpoint /path/to/c005_run/checkpoint_final.npz \
+  --coords /path/to/native_coords.txt \
+  --output /path/to/predictions.txt
+
+python -m pinndorama.solvers.punctures_2d.relative_l2_nrpy \
+  --config configs/punctures_2d/C005_multistage_5stage.toml \
+  --nrpy-binary /path/to/NRPYELL_solution.bin \
+  --grid-mode common \
+  --Nxx0 760 \
+  --Nxx1 760 \
+  --radius 7.5 \
+  --output /path/to/relative_l2_c005.tsv \
+  /path/to/c005_run/checkpoint_final.npz
+```
+
+Multi-stage NPZ checkpoints (`schema_version = 2`) store contiguous float64
+leaves `leaf_{2k}` (`W_k`) and `leaf_{2k+1}` (`theta_k`) alongside UTF-8 JSON
+metadata in `metadata_json`. Passing `--resume-checkpoint` with an intermediate
+`checkpoint_stage_XX.npz` validates immutable geometry, physics, ansatz, and
+prefix stage structure, records `parent_checkpoint_sha256`, and trains only the
+remaining stages.
