@@ -179,6 +179,7 @@ def test_all_public_python_modules_import_through_pinndorama() -> None:
         "operator",
         "plot_relative_l2_convergence",
         "relative_l2_nrpy",
+        "relative_l2_twopunctures",
     ):
         importlib.import_module(f"pinndorama.solvers.punctures_2d.{suffix}")
     for suffix in (
@@ -200,11 +201,14 @@ def test_all_public_python_modules_import_through_pinndorama() -> None:
         importlib.import_module(f"pinndorama.solvers.toy_problem_1d.{suffix}")
     for suffix in (
         "compare",
+        "compare_twopunctures",
         "create_reference",
         "evaluate",
+        "generate_twopunctures",
         "metrics",
         "reference",
         "sampling",
+        "twopunctures",
     ):
         importlib.import_module(f"pinndorama.reproducibility.{suffix}")
 

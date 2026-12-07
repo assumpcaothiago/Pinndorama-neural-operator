@@ -212,3 +212,20 @@ metadata in `metadata_json`. Passing `--resume-checkpoint` with an intermediate
 `checkpoint_stage_XX.npz` validates immutable geometry, physics, ansatz, and
 prefix stage structure, records `parent_checkpoint_sha256`, and trains only the
 remaining stages.
+
+To benchmark 2D checkpoints (single-stage or multi-stage), `NRPyElliptic`
+binaries, and coarser `TwoPunctures` binaries together against an authenticated
+`TwoPunctures` spectral reference on the same volume-weighted `SinhSymTP` grid:
+
+```bash
+python -m pinndorama.solvers.punctures_2d.relative_l2_twopunctures \
+  --config configs/punctures_2d/C005_multistage_5stage.toml \
+  --tp-binary /path/to/tp_80x80x4.bin \
+  --nrpy-binary /path/to/NRPYELL_solution.bin \
+  --grid-mode common \
+  --Nxx0 760 \
+  --Nxx1 760 \
+  --radius 7.5 \
+  --output /path/to/relative_l2_vs_twopunctures.tsv \
+  /path/to/c005_run/checkpoint_stage_0*.npz
+```

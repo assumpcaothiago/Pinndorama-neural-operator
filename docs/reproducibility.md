@@ -74,4 +74,57 @@ Weights are explicit so structured native grids and deliberately selected
 point sets cannot be mixed silently. Plotting is intentionally downstream of
 these explicit files; there are no cluster paths or bundled paper artifacts.
 
+## Standalone TwoPunctures spectral reference
+
+For spectral-precision validation beyond finite-difference and 9-point
+interpolation floors, Pinndorama also provides a standalone `TwoPunctures`
+solver and spectral reader under `reference_solvers/twopunctures/`, generated
+verbatim from `vendor/nrpy/` without modifying `vendor/nrpy/`:
+
+```bash
+make -C reference_solvers/twopunctures
+```
+
+Generate an authenticated `TPSPEC01` spectral-coefficient binary and adjacent
+`.tp_reference.toml` sidecar for any fixed (or parametric with
+`--equal-spin-sz`) solver configuration:
+
+```bash
+python -m pinndorama.reproducibility.twopunctures \
+  --solver-config configs/punctures_2d/C005_multistage_5stage.toml \
+  --output /path/to/tp_64x64x4.bin \
+  --npoints-A 64 --npoints-B 64 --npoints-phi 4 \
+  --newton-tol 1e-12 --newton-maxit 15
+```
+
+Because Chebyshev second-derivative float64 roundoff floors `||F(v)||_inf` near
+`1e-14`–`1e-13` for $N \ge 48$, `--newton-tol` defaults to `1e-12`.
+
+Compare evaluated checkpoint predictions against the spectral binary with the
+same volume-weighted relative-$L^2$ metric:
+
+```bash
+python -m pinndorama.reproducibility.compare_twopunctures \
+  --tp-binary /path/to/tp_64x64x4.bin \
+  --solver-config configs/punctures_2d/C005_multistage_5stage.toml \
+  --coords /path/to/cartesian_xyz.txt \
+  --nn-values /path/to/checkpoint_values.txt \
+  --volume-weights /path/to/quadrature_weights.txt \
+  --output /path/to/tp_comparison.json
+```
+
+Two scientific details are explicit in this workflow:
+
+- **Right-handed $SO(3)$ axis mapping ($\det R = +1$):** Pinndorama and
+  `NRPyElliptic` place punctures `0` and `1` at $(0, 0, \pm z_{\mathrm{Punc}})$,
+  whereas `TwoPunctures` places its `plus` and `minus` punctures at $(\pm b, 0, 0)$.
+  Both `tp_solver` and `tp_reader` apply the cyclic proper rotation
+  $(X_{\mathrm{TP}}, Y_{\mathrm{TP}}, Z_{\mathrm{TP}}) = (z, x, y)$ to query
+  coordinates, momenta $\mathbf{P}_{0,1}$, and spin pseudovectors $\mathbf{S}_{0,1}$,
+  preserving $\mathbf{n} \times \mathbf{S}$ and $\bar{A}_{ij}\bar{A}^{ij}$ in full 3D.
+- **Outer boundary:** `TwoPunctures` compactifies to spatial infinity ($u(\infty) = 0$),
+  whereas Pinndorama and `NRPyElliptic` enforce the first-order Robin condition at
+  finite `AMAX` (e.g., `1e6`), introducing only an $\mathcal{O}(\mathrm{AMAX}^{-2})$
+  boundary difference.
+
 See [gpu-jax.md](gpu-jax.md) before installing a GPU-enabled JAX wheel.
