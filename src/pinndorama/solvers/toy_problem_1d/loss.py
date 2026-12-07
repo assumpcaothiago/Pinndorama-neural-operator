@@ -2,82 +2,9 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from . import config, coordinates, equation, model
-
-
-def _model_scalar(params, xx0_scalar, ampl, sinhw):
-    config.enable_jax_x64()
-    import jax.numpy as jnp
-
-    point = jnp.asarray([[xx0_scalar]], dtype=jnp.float64)
-    return model.forward(params, point, ampl=ampl, sinhw=sinhw)[0, 0]
-
-
-def _radial_values(params, xx0_scalar, ampl, sinhw):
-    config.enable_jax_x64()
-    import jax
-    import jax.numpy as jnp
-
-    u = _model_scalar(params, xx0_scalar, ampl, sinhw)
-    u_xx0 = jax.grad(_model_scalar, argnums=1)(params, xx0_scalar, ampl, sinhw)
-    u_xx0xx0 = jax.grad(jax.grad(_model_scalar, argnums=1), argnums=1)(
-        params, xx0_scalar, ampl, sinhw
-    )
-    radius = coordinates.radius_from_xx0(xx0_scalar, ampl=ampl, sinhw=sinhw, xp=jnp)
-    u_r, u_rr = coordinates.radial_derivatives_from_xx0(
-        xx0_scalar,
-        u_xx0,
-        u_xx0xx0,
-        ampl=ampl,
-        sinhw=sinhw,
-        xp=jnp,
-    )
-    return radius, u, u_r, u_rr
-
-
-def _regularized_residual_scalar(params, xx0_scalar, ampl, sinhw, m):
-    config.enable_jax_x64()
-    import jax.numpy as jnp
-
-    radius, u, u_r, u_rr = _radial_values(params, xx0_scalar, ampl, sinhw)
-    return equation.regularized_residual_from_radial_derivatives(
-        radius, u, u_r, u_rr, m, xp=jnp
-    )
-
-
-def regularized_residual(params, xx0, *, ampl: float, sinhw: float, m: float):
-    config.enable_jax_x64()
-    import jax
-    import jax.numpy as jnp
-
-    points = jnp.asarray(xx0, dtype=jnp.float64).reshape(-1)
-    return jax.vmap(
-        _regularized_residual_scalar,
-        in_axes=(None, 0, None, None, None),
-    )(params, points, ampl, sinhw, m)
-
-
-def residual_loss(params, xx0, *, ampl: float, sinhw: float, m: float):
-    config.enable_jax_x64()
-    import jax.numpy as jnp
-
-    residual = regularized_residual(params, xx0, ampl=ampl, sinhw=sinhw, m=m)
-    return jnp.mean(residual * residual)
-
-
-def origin_regularity_residual(params, *, ampl: float, sinhw: float):
-    config.enable_jax_x64()
-    import jax.numpy as jnp
-
-    _radius, _u, u_r, _u_rr = _radial_values(
-        params, jnp.asarray(0.0, dtype=jnp.float64), ampl, sinhw
-    )
-    return u_r
-
-
-def origin_regularity_loss(params, *, ampl: float, sinhw: float):
-    residual = origin_regularity_residual(params, ampl=ampl, sinhw=sinhw)
-    return residual * residual
 
 
 def first_order_robin_residual_from_radial_values(radius, u, u_r):
@@ -92,6 +19,30 @@ def second_order_robin_residual_from_radial_values(radius, u, u_r, m):
     return radius**3 * (u_r + u / radius) - 2.0 * m
 
 
+def first_order_robin_from_raw_radial_jets(radius, f, f_r, *, xp=np):
+    """Return cancellation-free ``(1+r)(r u_r + u)`` for ``u = f / sqrt(1 + r^2)``."""
+
+    radius = xp.asarray(radius)
+    f = xp.asarray(f)
+    f_r = xp.asarray(f_r)
+    s2 = 1.0 + radius * radius
+    inv_s = 1.0 / xp.sqrt(s2)
+    inv_s3 = inv_s / s2
+    return (1.0 + radius) * ((radius * inv_s) * f_r + inv_s3 * f)
+
+
+def second_order_robin_from_raw_radial_jets(radius, f, f_r, m, *, xp=np):
+    """Return cancellation-free ``r^3(u_r + u/r) - 2m`` for ``u = f / sqrt(1 + r^2)``."""
+
+    radius = xp.asarray(radius)
+    f = xp.asarray(f)
+    f_r = xp.asarray(f_r)
+    s2 = 1.0 + radius * radius
+    inv_s = 1.0 / xp.sqrt(s2)
+    inv_s3 = inv_s / s2
+    return (radius**3 * inv_s) * f_r + (radius * radius * inv_s3) * f - 2.0 * m
+
+
 def outer_boundary_residual_from_radial_values(radius, u, u_r, m, *, condition: str):
     if condition == "first_order_robin":
         return first_order_robin_residual_from_radial_values(radius, u, u_r)
@@ -100,14 +51,59 @@ def outer_boundary_residual_from_radial_values(radius, u, u_r, m, *, condition: 
     raise ValueError(f"unknown outer boundary condition: {condition!r}")
 
 
-def _first_order_robin_residual_scalar(params, xx0_scalar, ampl, sinhw, _m):
-    radius, u, u_r, _u_rr = _radial_values(params, xx0_scalar, ampl, sinhw)
-    return first_order_robin_residual_from_radial_values(radius, u, u_r)
+def outer_boundary_residual_from_raw_radial_jets(
+    radius, f, f_r, m, *, condition: str, xp=np
+):
+    if condition == "first_order_robin":
+        return first_order_robin_from_raw_radial_jets(radius, f, f_r, xp=xp)
+    if condition == "second_order_robin":
+        return second_order_robin_from_raw_radial_jets(radius, f, f_r, m, xp=xp)
+    raise ValueError(f"unknown outer boundary condition: {condition!r}")
 
 
-def _second_order_robin_residual_scalar(params, xx0_scalar, ampl, sinhw, m):
-    radius, u, u_r, _u_rr = _radial_values(params, xx0_scalar, ampl, sinhw)
-    return second_order_robin_residual_from_radial_values(radius, u, u_r, m)
+def regularized_residual(params, xx0, *, ampl: float, sinhw: float, m: float):
+    config.enable_jax_x64()
+    import jax.numpy as jnp
+
+    points = jnp.asarray(xx0, dtype=jnp.float64).reshape(-1)
+    f, f_xx0, f_xx0xx0 = model.raw_and_xx0_jets(params, points, xp=jnp)
+    radius = coordinates.radius_from_xx0(points, ampl=ampl, sinhw=sinhw, xp=jnp)
+    f_r, f_rr = coordinates.radial_derivatives_from_xx0(
+        points,
+        f_xx0,
+        f_xx0xx0,
+        ampl=ampl,
+        sinhw=sinhw,
+        xp=jnp,
+    )
+    return equation.regularized_residual_from_raw_radial_jets(
+        radius, f, f_r, f_rr, m, xp=jnp
+    )
+
+
+def residual_loss(params, xx0, *, ampl: float, sinhw: float, m: float):
+    config.enable_jax_x64()
+    import jax.numpy as jnp
+
+    residual = regularized_residual(params, xx0, ampl=ampl, sinhw=sinhw, m=m)
+    return jnp.mean(residual * residual)
+
+
+def origin_regularity_residual(params, *, ampl: float, sinhw: float):
+    config.enable_jax_x64()
+    import jax.numpy as jnp
+
+    origin = jnp.asarray([0.0], dtype=jnp.float64)
+    _f, f_xx0, _f_xx0xx0 = model.raw_and_xx0_jets(params, origin, xp=jnp)
+    first_map = coordinates.dr_dxx0(
+        jnp.asarray(0.0, dtype=jnp.float64), ampl=ampl, sinhw=sinhw, xp=jnp
+    )
+    return f_xx0[0] / first_map
+
+
+def origin_regularity_loss(params, *, ampl: float, sinhw: float):
+    residual = origin_regularity_residual(params, ampl=ampl, sinhw=sinhw)
+    return residual * residual
 
 
 def outer_boundary_residual(
@@ -120,22 +116,27 @@ def outer_boundary_residual(
     outer_boundary_condition: str,
 ):
     config.enable_jax_x64()
-    import jax
     import jax.numpy as jnp
 
     points = jnp.asarray(outer_xx0, dtype=jnp.float64).reshape(-1)
-    if outer_boundary_condition == "first_order_robin":
-        scalar_residual = _first_order_robin_residual_scalar
-    elif outer_boundary_condition == "second_order_robin":
-        scalar_residual = _second_order_robin_residual_scalar
-    else:
-        raise ValueError(
-            f"unknown outer boundary condition: {outer_boundary_condition!r}"
-        )
-    return jax.vmap(
-        scalar_residual,
-        in_axes=(None, 0, None, None, None),
-    )(params, points, ampl, sinhw, m)
+    f, f_xx0, f_xx0xx0 = model.raw_and_xx0_jets(params, points, xp=jnp)
+    radius = coordinates.radius_from_xx0(points, ampl=ampl, sinhw=sinhw, xp=jnp)
+    f_r, _f_rr = coordinates.radial_derivatives_from_xx0(
+        points,
+        f_xx0,
+        f_xx0xx0,
+        ampl=ampl,
+        sinhw=sinhw,
+        xp=jnp,
+    )
+    return outer_boundary_residual_from_raw_radial_jets(
+        radius,
+        f,
+        f_r,
+        m,
+        condition=outer_boundary_condition,
+        xp=jnp,
+    )
 
 
 def outer_boundary_loss(

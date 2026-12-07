@@ -40,13 +40,26 @@ def evaluate_checkpoint(
 
     params, metadata = checkpoint.load_checkpoint(checkpoint_path)
     checkpoint.validate_resume(metadata, solver_config)
-    params = [
-        {
-            "W": jnp.asarray(layer["W"], dtype=jnp.float64),
-            "b": jnp.asarray(layer["b"], dtype=jnp.float64),
+    if model.is_multistage_params(params):
+        params = {
+            "kind": "multistage",
+            "stages": [
+                {
+                    **stage,
+                    "W": jnp.asarray(stage["W"], dtype=jnp.float64),
+                    "theta": jnp.asarray(stage["theta"], dtype=jnp.float64),
+                }
+                for stage in params["stages"]
+            ],
         }
-        for layer in params
-    ]
+    else:
+        params = [
+            {
+                "W": jnp.asarray(layer["W"], dtype=jnp.float64),
+                "b": jnp.asarray(layer["b"], dtype=jnp.float64),
+            }
+            for layer in params
+        ]
     xx0 = load_coordinates(coordinates_path)
     radius = coordinates.radius_from_xx0(
         xx0,

@@ -5,17 +5,20 @@ from __future__ import annotations
 from copy import deepcopy
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import tempfile
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from . import config
+from . import config, model
 
 SCHEMA_VERSION = 1
+MULTISTAGE_SCHEMA_VERSION = 2
 IMMUTABLE_FIELDS = ("dtype", "architecture", "geometry", "physics", "ansatz")
+COMMON_IMMUTABLE_FIELDS = ("dtype", "geometry", "physics", "ansatz")
 
 
 class CheckpointError(ValueError):
@@ -37,11 +40,15 @@ def build_metadata(
     step: int,
     parent_checkpoint_sha256: str | None = None,
     diagnostics: Mapping[str, Any] | None = None,
+    accepted_stages: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Construct versioned checkpoint metadata from the effective config."""
 
+    schema_version = (
+        MULTISTAGE_SCHEMA_VERSION if solver_config.is_multistage else SCHEMA_VERSION
+    )
     metadata = {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": schema_version,
         "config_name": solver_config.name,
         "config_sha256": sha256_file(solver_config.path),
         **config.immutable_metadata(solver_config),
@@ -52,6 +59,20 @@ def build_metadata(
         "step": int(step),
         "parent_checkpoint_sha256": parent_checkpoint_sha256,
     }
+    if solver_config.is_multistage:
+        stored_stages: list[dict[str, Any]] = []
+        if accepted_stages is not None:
+            for item in accepted_stages:
+                stored_stages.append(
+                    {
+                        "arch": str(item["arch"]),
+                        "width": int(item["width"]),
+                        "omega": float(item["omega"]),
+                        "eps": float(item["eps"]),
+                        "Nxx0": int(item["Nxx0"]),
+                    }
+                )
+        metadata["architecture"]["accepted_stages"] = stored_stages
     if diagnostics is not None:
         metadata["diagnostics"] = deepcopy(dict(diagnostics))
     return metadata
@@ -104,25 +125,102 @@ def _validate_array_shapes(arrays: list[np.ndarray], layers: list[int]) -> None:
             )
 
 
+def _multistage_parameter_arrays(
+    params: Any, accepted_stages: Any
+) -> list[np.ndarray]:
+    if not model.is_multistage_params(params):
+        raise CheckpointError("multistage checkpoint requires multistage params")
+    stages = params.get("stages")
+    if not isinstance(stages, (list, tuple)) or not isinstance(accepted_stages, list):
+        raise CheckpointError("multistage checkpoint requires a list of stages")
+    if len(stages) != len(accepted_stages):
+        raise CheckpointError(
+            f"params has {len(stages)} stages; metadata declares {len(accepted_stages)}"
+        )
+    arrays: list[np.ndarray] = []
+    for index, (stage, meta_stage) in enumerate(zip(stages, accepted_stages)):
+        if not isinstance(stage, Mapping) or not isinstance(meta_stage, Mapping):
+            raise CheckpointError(f"stage {index} must be a mapping")
+        arch = str(meta_stage["arch"])
+        width = int(meta_stage["width"])
+        if str(stage.get("arch")) != arch or int(stage.get("width", -1)) != width:
+            raise CheckpointError(f"stage {index} descriptor mismatch with metadata")
+        weights = np.asarray(stage["W"])
+        theta = np.asarray(stage["theta"])
+        arrays.extend((weights, theta))
+    _validate_multistage_array_shapes(arrays, accepted_stages)
+    return arrays
+
+
+def _validate_multistage_array_shapes(
+    arrays: list[np.ndarray], accepted_stages: Any
+) -> None:
+    if not isinstance(accepted_stages, list):
+        raise CheckpointError("metadata must define architecture.accepted_stages")
+    expected_count = 2 * len(accepted_stages)
+    if len(arrays) != expected_count:
+        raise CheckpointError(
+            f"checkpoint has {len(arrays)} leaves; expected {expected_count}"
+        )
+    for index, meta_stage in enumerate(accepted_stages):
+        if not isinstance(meta_stage, Mapping):
+            raise CheckpointError(f"accepted_stages[{index}] must be a mapping")
+        try:
+            arch = str(meta_stage["arch"])
+            width = int(meta_stage["width"])
+            omega = float(meta_stage["omega"])
+            eps = float(meta_stage["eps"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise CheckpointError(
+                f"invalid multistage metadata at stage {index}: {error}"
+            ) from error
+        if width < 1 or not math.isfinite(omega) or omega <= 0.0:
+            raise CheckpointError(f"invalid width/omega at stage {index}")
+        if not math.isfinite(eps) or eps <= 0.0:
+            raise CheckpointError(f"invalid eps at stage {index}")
+        try:
+            expected_theta = model.trunk_param_size(arch, width)
+        except ValueError as error:
+            raise CheckpointError(str(error)) from error
+        weights = arrays[2 * index]
+        theta = arrays[2 * index + 1]
+        if weights.dtype != np.float64 or theta.dtype != np.float64:
+            raise CheckpointError("checkpoint leaves must have dtype float64")
+        if not np.all(np.isfinite(weights)) or not np.all(np.isfinite(theta)):
+            raise CheckpointError("checkpoint leaves must contain only finite values")
+        if weights.shape != (width + 1,) or theta.shape != (expected_theta,):
+            raise CheckpointError(
+                f"stage {index} has shapes {weights.shape}/{theta.shape}; "
+                f"expected {(width + 1,)}/{(expected_theta,)}"
+            )
+
+
 def save_checkpoint(
     path: str | Path,
     params: Any,
     metadata: Mapping[str, Any],
 ) -> Path:
-    """Atomically save dense parameters and UTF-8 JSON metadata to ``.npz``."""
+    """Atomically save model parameters and UTF-8 JSON metadata to ``.npz``."""
 
     destination = Path(path)
     if destination.suffix != ".npz":
         raise CheckpointError("checkpoint paths must end in .npz")
     destination.parent.mkdir(parents=True, exist_ok=True)
     metadata_dict = deepcopy(dict(metadata))
-    if metadata_dict.get("schema_version") != SCHEMA_VERSION:
-        raise CheckpointError(f"metadata schema_version must be {SCHEMA_VERSION}")
-    arrays = _parameter_arrays(params)
-    layers = metadata_dict.get("architecture", {}).get("layers")
-    if not isinstance(layers, list):
-        raise CheckpointError("metadata must define architecture.layers")
-    _validate_array_shapes(arrays, layers)
+    schema_version = metadata_dict.get("schema_version")
+    if schema_version == SCHEMA_VERSION:
+        arrays = _parameter_arrays(params)
+        layers = metadata_dict.get("architecture", {}).get("layers")
+        if not isinstance(layers, list):
+            raise CheckpointError("metadata must define architecture.layers")
+        _validate_array_shapes(arrays, layers)
+    elif schema_version == MULTISTAGE_SCHEMA_VERSION:
+        accepted_stages = metadata_dict.get("architecture", {}).get("accepted_stages")
+        arrays = _multistage_parameter_arrays(params, accepted_stages)
+    else:
+        raise CheckpointError(
+            f"metadata schema_version must be {SCHEMA_VERSION} or {MULTISTAGE_SCHEMA_VERSION}"
+        )
 
     payload: dict[str, np.ndarray] = {
         f"leaf_{index:03d}": array for index, array in enumerate(arrays)
@@ -157,7 +255,7 @@ def save_checkpoint(
 
 def load_checkpoint(
     path: str | Path,
-) -> tuple[list[dict[str, np.ndarray]], dict[str, Any]]:
+) -> tuple[Any, dict[str, Any]]:
     """Load and structurally validate a toy-solver checkpoint."""
 
     checkpoint_path = Path(path)
@@ -191,21 +289,45 @@ def load_checkpoint(
             raise
         raise CheckpointError(f"could not load {checkpoint_path}: {error}") from error
 
-    if (
-        not isinstance(metadata, dict)
-        or metadata.get("schema_version") != SCHEMA_VERSION
-    ):
-        raise CheckpointError(f"checkpoint schema_version must be {SCHEMA_VERSION}")
+    if not isinstance(metadata, dict):
+        raise CheckpointError("checkpoint metadata must be a JSON object")
+    schema_version = metadata.get("schema_version")
     architecture = metadata.get("architecture")
-    layers = architecture.get("layers") if isinstance(architecture, dict) else None
-    if not isinstance(layers, list):
-        raise CheckpointError("checkpoint metadata is missing architecture.layers")
-    _validate_array_shapes(arrays, layers)
-    params = [
-        {"W": arrays[index], "b": arrays[index + 1]}
-        for index in range(0, len(arrays), 2)
-    ]
-    return params, metadata
+    if not isinstance(architecture, dict):
+        raise CheckpointError("checkpoint metadata is missing architecture")
+
+    if schema_version == SCHEMA_VERSION:
+        layers = architecture.get("layers")
+        if not isinstance(layers, list):
+            raise CheckpointError("checkpoint metadata is missing architecture.layers")
+        _validate_array_shapes(arrays, layers)
+        params: Any = [
+            {"W": arrays[index], "b": arrays[index + 1]}
+            for index in range(0, len(arrays), 2)
+        ]
+        return params, metadata
+
+    if schema_version == MULTISTAGE_SCHEMA_VERSION:
+        accepted_stages = architecture.get("accepted_stages")
+        _validate_multistage_array_shapes(arrays, accepted_stages)
+        stages = []
+        for index, meta_stage in enumerate(accepted_stages):
+            stages.append(
+                {
+                    "arch": str(meta_stage["arch"]),
+                    "width": int(meta_stage["width"]),
+                    "omega": float(meta_stage["omega"]),
+                    "eps": float(meta_stage["eps"]),
+                    "Nxx0": int(meta_stage.get("Nxx0", 0)),
+                    "W": arrays[2 * index],
+                    "theta": arrays[2 * index + 1],
+                }
+            )
+        return {"kind": "multistage", "stages": stages}, metadata
+
+    raise CheckpointError(
+        f"checkpoint schema_version must be {SCHEMA_VERSION} or {MULTISTAGE_SCHEMA_VERSION}"
+    )
 
 
 def validate_resume(
@@ -214,11 +336,64 @@ def validate_resume(
     """Reject changes to immutable numerical/model state on continuation."""
 
     expected = config.immutable_metadata(solver_config)
+    if not solver_config.is_multistage:
+        if metadata.get("schema_version") != SCHEMA_VERSION:
+            raise CheckpointError(
+                "single-stage config cannot load a multistage checkpoint"
+            )
+        mismatches = [
+            field for field in IMMUTABLE_FIELDS if metadata.get(field) != expected[field]
+        ]
+        if mismatches:
+            raise CheckpointError(
+                "checkpoint is incompatible with the supplied config; immutable fields differ: "
+                + ", ".join(mismatches)
+            )
+        return
+
+    if metadata.get("schema_version") != MULTISTAGE_SCHEMA_VERSION:
+        raise CheckpointError(
+            "multistage config requires a schema_version 2 multistage checkpoint"
+        )
     mismatches = [
-        field for field in IMMUTABLE_FIELDS if metadata.get(field) != expected[field]
+        field
+        for field in COMMON_IMMUTABLE_FIELDS
+        if metadata.get(field) != expected[field]
     ]
     if mismatches:
         raise CheckpointError(
             "checkpoint is incompatible with the supplied config; immutable fields differ: "
             + ", ".join(mismatches)
         )
+    loaded_arch = metadata.get("architecture")
+    expected_arch = expected["architecture"]
+    if (
+        not isinstance(loaded_arch, Mapping)
+        or loaded_arch.get("kind") != "multistage"
+        or loaded_arch.get("activation") != expected_arch["activation"]
+    ):
+        raise CheckpointError(
+            "checkpoint is incompatible with the supplied config; immutable fields differ: architecture"
+        )
+    loaded_stages = loaded_arch.get("accepted_stages")
+    config_stages = expected_arch["stages"]
+    if not isinstance(loaded_stages, list) or len(loaded_stages) > len(config_stages):
+        raise CheckpointError(
+            "checkpoint stage count exceeds the supplied multistage configuration"
+        )
+    for index, (loaded_stage, cfg_stage) in enumerate(
+        zip(loaded_stages, config_stages)
+    ):
+        if (
+            str(loaded_stage.get("arch")) != str(cfg_stage["arch"])
+            or int(loaded_stage.get("width", -1)) != int(cfg_stage["width"])
+            or not math.isclose(
+                float(loaded_stage.get("omega", -1.0)),
+                float(cfg_stage["omega"]),
+                rel_tol=1.0e-12,
+                abs_tol=0.0,
+            )
+        ):
+            raise CheckpointError(
+                f"checkpoint stage {index} does not match the supplied multistage configuration"
+            )

@@ -7,7 +7,7 @@ from pathlib import Path
 import time
 from typing import Any
 
-from . import checkpoint, config, coordinates, loss, model
+from . import checkpoint, config, coordinates, loss, model, multistage
 
 
 def build_training_points(solver_config: config.SolverConfig, *, xp):
@@ -91,6 +91,12 @@ def run_training(
     *,
     resume_checkpoint: str | Path | None = None,
 ) -> Path:
+    if solver_config.is_multistage:
+        return multistage.run_multistage_training(
+            solver_config,
+            output_dir,
+            resume_checkpoint=resume_checkpoint,
+        )
     config.enable_jax_x64()
     import jax
     import jax.numpy as jnp

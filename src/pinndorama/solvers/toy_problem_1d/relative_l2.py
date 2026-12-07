@@ -209,11 +209,27 @@ def analyze_checkpoints(
         )
 
         architecture = _mapping(metadata, "architecture")
-        layers = architecture.get("layers")
-        if not isinstance(layers, list):
-            raise checkpoint.CheckpointError(
-                "checkpoint metadata is missing architecture.layers"
+        if architecture.get("kind") == "multistage":
+            accepted_stages = architecture.get("accepted_stages")
+            if not isinstance(accepted_stages, list):
+                raise checkpoint.CheckpointError(
+                    "multistage checkpoint metadata is missing architecture.accepted_stages"
+                )
+            architecture_label = "multistage:" + "+".join(
+                str(int(stage["width"])) for stage in accepted_stages
             )
+            stage_arches = sorted({str(stage["arch"]) for stage in accepted_stages})
+            initialization_label = "multistage_" + (
+                "+".join(stage_arches) if stage_arches else "empty"
+            )
+        else:
+            layers = architecture.get("layers")
+            if not isinstance(layers, list):
+                raise checkpoint.CheckpointError(
+                    "checkpoint metadata is missing architecture.layers"
+                )
+            architecture_label = "x".join(str(value) for value in layers)
+            initialization_label = str(architecture.get("initialization", ""))
         seed = _metadata_integer(metadata, "training", "seed")
         record = {
             "checkpoint": str(path),
@@ -226,8 +242,8 @@ def analyze_checkpoints(
             "seed": seed,
             "stage": str(metadata.get("stage", "")),
             "step": int(metadata.get("step", -1)),
-            "architecture": "x".join(str(value) for value in layers),
-            "initialization": str(architecture.get("initialization", "")),
+            "architecture": architecture_label,
+            "initialization": initialization_label,
             "relative_l2_w1": relative_l2,
             "rms_absolute_error": float(np.sqrt(np.mean(error * error))),
             "rms_exact": float(np.sqrt(np.mean(exact * exact))),

@@ -8,6 +8,8 @@ __pycache__/
 venv/
 venv_*/
 *.egg-info/
+uv.lock
+runs/
 
 # OS/editor artifacts
 .DS_Store
