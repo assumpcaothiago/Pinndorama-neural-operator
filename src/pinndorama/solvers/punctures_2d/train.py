@@ -155,7 +155,16 @@ def run_training(
     *,
     resume_checkpoint: str | Path | None = None,
 ) -> Path:
-    """Execute Adam warm-up and faithful SSBroyden refinement."""
+    """Execute multi-stage sequential training or Adam-to-SSBroyden refinement."""
+
+    if solver_config.is_multistage:
+        from . import multistage
+
+        return multistage.run_multistage_training(
+            solver_config,
+            output_dir,
+            resume_checkpoint=resume_checkpoint,
+        )
 
     config.enable_jax_x64()
     import jax

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Mapping
 
-from . import config, coordinates, generated_expressions, model
+from . import config, coordinates, generated_expressions, model, operator
 
 SourceTerms = tuple[object, object]
 
@@ -15,69 +15,6 @@ def _require_jax():
     import jax.numpy as jnp
 
     return jax, jnp
-
-
-def _model_scalar(
-    params,
-    xx0_scalar,
-    xx1_scalar,
-    AMAX,
-    bScale,
-    SINHWAA,
-):
-    """Evaluate the model at a single native-coordinate point."""
-
-    _jax, jnp = _require_jax()
-    x = jnp.array([[xx0_scalar, xx1_scalar]], dtype=config.jax_dtype())
-    return model.forward(
-        params,
-        x,
-        amax=AMAX,
-        bscale=bScale,
-        sinhwaa=SINHWAA,
-    )[0, 0]
-
-
-def _regularized_residual_scalar_with_source(
-    params,
-    xx0_scalar,
-    xx1_scalar,
-    psi_background,
-    add_times_auu,
-    AMAX,
-    bScale,
-    SINHWAA,
-):
-    """Evaluate the divergence-form regularized residual ``J R_H``."""
-
-    jax, jnp = _require_jax()
-    uu = _model_scalar(params, xx0_scalar, xx1_scalar, AMAX, bScale, SINHWAA)
-    uu_dD0 = jax.grad(_model_scalar, argnums=1)(
-        params, xx0_scalar, xx1_scalar, AMAX, bScale, SINHWAA
-    )
-    uu_dD1 = jax.grad(_model_scalar, argnums=2)(
-        params, xx0_scalar, xx1_scalar, AMAX, bScale, SINHWAA
-    )
-    uu_dDD00 = jax.grad(jax.grad(_model_scalar, argnums=1), argnums=1)(
-        params, xx0_scalar, xx1_scalar, AMAX, bScale, SINHWAA
-    )
-    uu_dDD11 = jax.grad(jax.grad(_model_scalar, argnums=2), argnums=2)(
-        params, xx0_scalar, xx1_scalar, AMAX, bScale, SINHWAA
-    )
-    return generated_expressions.regularized_residual_h_jax(
-        xx0_scalar,
-        xx1_scalar,
-        uu,
-        uu_dD0,
-        uu_dD1,
-        uu_dDD00,
-        uu_dDD11,
-        psi_background,
-        add_times_auu,
-        AMAX=AMAX,
-        bScale=bScale,
-        SINHWAA=SINHWAA,
-    )
 
 
 def precompute_source_terms(
@@ -110,6 +47,45 @@ def precompute_source_terms(
     )
 
 
+def regularized_residual(
+    params,
+    xx0,
+    xx1,
+    *,
+    source_terms: SourceTerms | None = None,
+    AMAX: float = config.AMAX,
+    bScale: float = config.bScale,
+    SINHWAA: float = config.SINHWAA,
+    physics: Mapping[str, float] | None = None,
+):
+    """Vectorized cancellation-free divergence-form ``J R_H`` on native points."""
+
+    _jax, jnp = _require_jax()
+    xx0_flat = jnp.asarray(xx0, dtype=config.jax_dtype()).reshape(-1)
+    xx1_flat = jnp.asarray(xx1, dtype=config.jax_dtype()).reshape(-1)
+    if source_terms is None:
+        source_terms = precompute_source_terms(
+            xx0_flat,
+            xx1_flat,
+            AMAX=AMAX,
+            bScale=bScale,
+            SINHWAA=SINHWAA,
+            physics=physics,
+        )
+    ops = operator.precompute_pde_coefficients(
+        xx0_flat,
+        xx1_flat,
+        AMAX=AMAX,
+        bScale=bScale,
+        SINHWAA=SINHWAA,
+        physics=physics,
+        source_terms=source_terms,
+        xp=jnp,
+    )
+    f, f0, f00, f1, f11 = model.raw_and_xx_jets(params, xx0_flat, xx1_flat, xp=jnp)
+    return operator.regularized_residual_from_raw_jets(f, f0, f00, f1, f11, ops)
+
+
 def residual_loss(
     params,
     xx0,
@@ -123,73 +99,18 @@ def residual_loss(
 ):
     """Mean-square divergence-form ``J R_H`` on native collocation points."""
 
-    jax, jnp = _require_jax()
-    xx0_flat = jnp.asarray(xx0, dtype=config.jax_dtype()).reshape(-1)
-    xx1_flat = jnp.asarray(xx1, dtype=config.jax_dtype()).reshape(-1)
-    if source_terms is None:
-        source_terms = precompute_source_terms(
-            xx0_flat,
-            xx1_flat,
-            AMAX=AMAX,
-            bScale=bScale,
-            SINHWAA=SINHWAA,
-            physics=physics,
-        )
-    psi_background, add_times_auu = source_terms
-    residual = jax.vmap(
-        _regularized_residual_scalar_with_source,
-        in_axes=(None, 0, 0, 0, 0, None, None, None),
-    )(
+    _jax, jnp = _require_jax()
+    residual = regularized_residual(
         params,
-        xx0_flat,
-        xx1_flat,
-        jnp.asarray(psi_background, dtype=config.jax_dtype()).reshape(-1),
-        jnp.asarray(add_times_auu, dtype=config.jax_dtype()).reshape(-1),
-        AMAX,
-        bScale,
-        SINHWAA,
+        xx0,
+        xx1,
+        source_terms=source_terms,
+        AMAX=AMAX,
+        bScale=bScale,
+        SINHWAA=SINHWAA,
+        physics=physics,
     )
     return jnp.mean(residual * residual)
-
-
-def _outer_robin_boundary_residual_scalar(
-    params,
-    xx0_scalar,
-    xx1_scalar,
-    AMAX,
-    bScale,
-    SINHWAA,
-):
-    """Return scaled ``r du/dr + u`` at one outer-boundary sample."""
-
-    jax, jnp = _require_jax()
-    uu = _model_scalar(params, xx0_scalar, xx1_scalar, AMAX, bScale, SINHWAA)
-    uu_dD0 = jax.grad(_model_scalar, argnums=1)(
-        params, xx0_scalar, xx1_scalar, AMAX, bScale, SINHWAA
-    )
-    uu_dD1 = jax.grad(_model_scalar, argnums=2)(
-        params, xx0_scalar, xx1_scalar, AMAX, bScale, SINHWAA
-    )
-    r_sph = coordinates.spherical_radius_from_xx(
-        xx0_scalar,
-        xx1_scalar,
-        amax=AMAX,
-        bscale=bScale,
-        sinhwaa=SINHWAA,
-        xp=jnp,
-    )
-    uu_dr = coordinates.spherical_radial_derivative_from_xx_gradient(
-        xx0_scalar,
-        xx1_scalar,
-        uu_dD0,
-        uu_dD1,
-        amax=AMAX,
-        bscale=bScale,
-        sinhwaa=SINHWAA,
-        xp=jnp,
-    )
-    raw_residual = r_sph * uu_dr + uu
-    return (1.0 + r_sph) * raw_residual
 
 
 def outer_robin_boundary_residual(
@@ -201,22 +122,21 @@ def outer_robin_boundary_residual(
     bScale: float = config.bScale,
     SINHWAA: float = config.SINHWAA,
 ):
-    """Vectorized scaled outer Robin residual over boundary samples."""
+    """Vectorized cancellation-free scaled outer Robin residual over boundary samples."""
 
-    jax, jnp = _require_jax()
+    _jax, jnp = _require_jax()
     xx0_flat = jnp.asarray(xx0, dtype=config.jax_dtype()).reshape(-1)
     xx1_flat = jnp.asarray(xx1, dtype=config.jax_dtype()).reshape(-1)
-    return jax.vmap(
-        _outer_robin_boundary_residual_scalar,
-        in_axes=(None, 0, 0, None, None, None),
-    )(
-        params,
+    rob_ops = operator.precompute_outer_robin_coefficients(
         xx0_flat,
         xx1_flat,
-        AMAX,
-        bScale,
-        SINHWAA,
+        AMAX=AMAX,
+        bScale=bScale,
+        SINHWAA=SINHWAA,
+        xp=jnp,
     )
+    f, f0, _f00, f1, _f11 = model.raw_and_xx_jets(params, xx0_flat, xx1_flat, xp=jnp)
+    return operator.outer_robin_from_raw_jets(f, f0, f1, rob_ops)
 
 
 def outer_robin_boundary_loss(
@@ -242,6 +162,30 @@ def outer_robin_boundary_loss(
         SINHWAA=SINHWAA,
     )
     return jnp.mean(residual * residual)
+
+
+def jax_vmap_model(
+    params,
+    xx0,
+    xx1,
+    *,
+    AMAX: float = config.AMAX,
+    bScale: float = config.bScale,
+    SINHWAA: float = config.SINHWAA,
+):
+    """Vectorized scalar model helper."""
+
+    _jax, jnp = _require_jax()
+    xx0_flat = jnp.asarray(xx0, dtype=config.jax_dtype()).reshape(-1)
+    xx1_flat = jnp.asarray(xx1, dtype=config.jax_dtype()).reshape(-1)
+    native = jnp.stack((xx0_flat, xx1_flat), axis=1)
+    return model.forward(
+        params,
+        native,
+        amax=AMAX,
+        bscale=bScale,
+        sinhwaa=SINHWAA,
+    )[:, 0]
 
 
 def theta_inner_parity_loss(
@@ -277,24 +221,6 @@ def theta_inner_parity_loss(
         jnp.mean((lower_outside - lower_inside) ** 2)
         + jnp.mean((upper_outside - upper_inside) ** 2)
     )
-
-
-def jax_vmap_model(
-    params,
-    xx0,
-    xx1,
-    *,
-    AMAX: float = config.AMAX,
-    bScale: float = config.bScale,
-    SINHWAA: float = config.SINHWAA,
-):
-    """Vectorized scalar model helper."""
-
-    jax, _jnp = _require_jax()
-    return jax.vmap(
-        _model_scalar,
-        in_axes=(None, 0, 0, None, None, None),
-    )(params, xx0, xx1, AMAX, bScale, SINHWAA)
 
 
 def compute_loss(

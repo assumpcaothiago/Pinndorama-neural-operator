@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-from typing import Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
 
@@ -66,7 +66,7 @@ class CheckpointRecord:
     """A checkpoint and the validated metadata needed by this analysis."""
 
     path: Path
-    params: list[dict[str, np.ndarray]]
+    params: Any
     metadata: dict[str, object]
     native_grid_key: GridKey
 
