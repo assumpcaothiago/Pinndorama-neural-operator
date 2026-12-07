@@ -1,0 +1,104 @@
+schema_version = 5
+name = "T009 1D spherical toy 6-stage sequential cascade (first-order endpoint)"
+dtype = "float64"
+
+[geometry]
+coordinate_system = "SinhSpherical"
+AMPL = 1.0e6
+SINHW = 0.07
+
+[physics]
+m = 1.0
+
+[architecture]
+kind = "multistage"
+activation = "tanh"
+core_center_fraction = 0.5
+
+[[architecture.stages]]
+arch = "rf_tanh"
+width = 32
+omega = 1.0
+Nxx0 = 256
+optimizer = "varpro_lm"
+steps = 50
+freeze_trunk = false
+max_stage_amplitude = 300.0
+
+[[architecture.stages]]
+arch = "rf_tanh"
+width = 80
+omega = 2.5
+Nxx0 = 384
+optimizer = "varpro"
+steps = 10
+freeze_trunk = true
+max_stage_amplitude = 300.0
+
+[[architecture.stages]]
+arch = "rf_tanh"
+width = 96
+omega = 6.0
+Nxx0 = 512
+optimizer = "varpro"
+steps = 10
+freeze_trunk = true
+max_stage_amplitude = 300.0
+
+[[architecture.stages]]
+arch = "rf_tanh"
+width = 112
+omega = 14.0
+Nxx0 = 768
+optimizer = "varpro"
+steps = 10
+freeze_trunk = true
+max_stage_amplitude = 300.0
+
+[[architecture.stages]]
+arch = "rf_tanh"
+width = 128
+omega = 28.0
+Nxx0 = 1024
+optimizer = "varpro"
+steps = 10
+freeze_trunk = true
+max_stage_amplitude = 300.0
+
+[[architecture.stages]]
+arch = "rf_tanh"
+width = 144
+omega = 50.0
+Nxx0 = 1536
+optimizer = "varpro"
+steps = 10
+freeze_trunk = true
+max_stage_amplitude = 300.0
+
+[ansatz]
+output_transform = "smooth_inverse_radius"
+
+[loss]
+interior_residual = "r_squared_times_spherical_pde"
+residual_weighting = "ansatz_balanced"
+interior_weight = 1.0
+origin_regularity_weight = 1.0
+outer_boundary_condition = "first_order_robin"
+outer_boundary_region = "endpoint"
+outer_boundary_weight = 1.0
+
+[collocation]
+sampling = "cell_centered"
+Nxx0 = 1536
+spectrum_Nxx0 = 1024
+xx0_min = 0.0
+xx0_max = 1.0
+
+[training]
+seed = 518
+anti_alias_guard = true
+lm_init_damping = 1.0e-2
+ssbroyden_rtol = 1.0e-12
+ssbroyden_atol = 1.0e-12
+log_every = 10
+save_stage_checkpoints = true

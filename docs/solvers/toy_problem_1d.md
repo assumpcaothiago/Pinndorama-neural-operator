@@ -296,3 +296,92 @@ Labeled comparison mode preserves argument order in the legend and output
 table. It cannot be combined with positional inputs, `--resolutions`, or
 `--seed`. All checkpoints must share the same geometry, physics, ansatz, and
 native coordinate interval.
+
+## Multi-stage sequential cascade
+
+For high-precision local solves, the 1D solver also supports a sequential
+multi-stage additive cascade (`schema_version = 5` TOML configurations and
+`schema_version = 2` atomic NPZ checkpoints) while solving the exact same
+governing equation, `SinhSpherical` map, `smooth_inverse_radius` ansatz,
+origin regularity condition, and configured outer Robin operator.
+
+### Formulation and numerical optimizations
+
+1. **Cancellation-free algebraic operators:** Under
+   $u(r) = f_{\mathrm{raw}}(xx0) / \sqrt{1 + r^2}$, expanding $(r^2 u_r)_r$
+   analytically cancels the large-radius $\pm 2 r^4 f (1 + r^2)^{-5/2}$ and
+   $\pm r^3 f_r (1 + r^2)^{-3/2}$ terms before floating-point evaluation:
+
+   $$
+   r^2 R = \frac{r^2}{\sqrt{1 + r^2}} f_{rr}
+   + \frac{2 r}{(1 + r^2)^{3/2}} f_r
+   - \frac{3 r^2}{(1 + r^2)^{5/2}} f
+   + r^2 N(r, u, m),
+   $$
+
+   with matching cancellation-free forms for the first- and second-order outer
+   Robin residuals and vectorized analytic second-order native-coordinate jets
+   $(f, f_{,0}, f_{,00})$.
+
+2. **Residual-scaled additive stages:** The raw field is represented as a sum of
+   sequentially frozen neural stages on $z = 2\,xx0 - 1 \in [-1, 1]$:
+
+   $$
+   f_{\mathrm{raw}}^{(K)}(xx0)
+   = \sum_{k=0}^{K-1} \varepsilon_k \, W_k \Phi_k(xx0; \theta_k),
+   \qquad
+   u^{(K)}(xx0) = \frac{f_{\mathrm{raw}}^{(K)}(xx0)}{\sqrt{1 + r(xx0)^2}}.
+   $$
+
+   Each stage $k$ precomputes the cumulative base jets of frozen stages
+   $0 \ldots k-1$ once on its collocation grid, sets $\varepsilon_k$ from the
+   equation-residual RMS of stage $k-1$ on a dense native spectrum grid, and
+   steps spatial sharpness $\omega_k$ and collocation count `Nxx0` upward
+   across stages (`rf_tanh` or 2-hidden-layer `tanh` bases).
+
+3. **Ansatz-balanced scale-free weighting (`residual_weighting`):** Because
+   $r^2 R[\delta f / \sqrt{1 + r^2}] \propto \frac{\mathrm{SINHW}^2}{r}(\delta f_{,00} - \delta f_{,0}/\mathrm{SINHW})$
+   decays by $1/r$ toward $r = \mathrm{AMPL}$, setting
+   `loss.residual_weighting = "ansatz_balanced"` multiplies interior rows by
+   $\sqrt{1 + r^2}$ and normalizes `second_order_robin` boundary rows by their
+   characteristic $f_{,0}$ sensitivity so near-origin and far-field modes carry
+   balanced $\mathcal{O}(1)$ weight. Setting `residual_weighting = "unweighted"`
+   disables this scaling for ablation studies.
+
+4. **Variable-Projection + Levenberg-Marquardt and midpoint anti-aliasing:**
+   Nonlinear stages (`freeze_trunk = false`) run SVD Variable Projection
+   warm-start, column-scaled Levenberg-Marquardt (`optimizer = "varpro_lm"`) or
+   vendored SSBroyden (`optimizer = "ssbroyden"`), and a final SVD readout
+   polish. Frozen-trunk refinement stages (`freeze_trunk = true`,
+   `optimizer = "varpro"`) solve exact analytical-Jacobian SVD Gauss-Newton
+   steps with a per-stage float64 amplitude guard (`max_stage_amplitude`) and
+   an equation-only disjoint midpoint holdout guard (`anti_alias_guard = true`).
+   No exact-solution values enter training or stage selection.
+
+### Multi-stage training and evaluation
+
+Checked-in six-stage configurations live under `configs/toy_problem_1d/`:
+
+- `configs/toy_problem_1d/T008_multistage_6stage.toml` (`second_order_robin`
+  at `endpoint`)
+- `configs/toy_problem_1d/T009_multistage_first_order_endpoint.toml`
+  (`first_order_robin` at `endpoint`)
+
+They use the same training, evaluation, relative-$L^2$, and pointwise comparison
+interfaces as the single-stage configurations:
+
+```bash
+python -m pinndorama.solvers.toy_problem_1d.train \
+  --config configs/toy_problem_1d/T008_multistage_6stage.toml \
+  --output-dir runs/T008_multistage_6stage
+
+python -m pinndorama.solvers.toy_problem_1d.relative_l2 \
+  --Nxx0 8192 \
+  --output runs/T008_multistage_6stage/relative_l2.tsv \
+  runs/T008_multistage_6stage/checkpoint_final.npz
+```
+
+When `training.save_stage_checkpoints = true`, each intermediate stage is saved
+to `checkpoint_stage_00.npz`, `checkpoint_stage_01.npz`, etc., alongside
+`checkpoint_final.npz`, allowing direct stage-by-stage comparisons against
+single-stage checkpoints via `relative_l2` and `plot_pointwise_relative_error --curve`.

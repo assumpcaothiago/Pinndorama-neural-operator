@@ -184,6 +184,7 @@ def test_all_public_python_modules_import_through_pinndorama() -> None:
         "evaluate",
         "loss",
         "model",
+        "multistage",
         "plot_error",
         "plot_pointwise_relative_error",
         "plot_relative_l2_convergence",
