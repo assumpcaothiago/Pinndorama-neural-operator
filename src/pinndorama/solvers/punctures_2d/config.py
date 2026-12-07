@@ -18,7 +18,13 @@ ACTIVATION = "tanh"
 RESIDUAL = "divergence_form_J_R_H"
 MULTISTAGE_STAGE_ARCHS = {"tapered_cosine_rf_tanh", "rf_tanh_2d"}
 MULTISTAGE_OPTIMIZERS = {"varpro", "varpro_lm", "ssbroyden"}
-RESIDUAL_WEIGHTINGS = {"sqrt_axis_balanced", "axis_balanced", "unweighted"}
+RESIDUAL_WEIGHTINGS = {
+    "sqrt_axis_balanced",
+    "cylindrical_axis_balanced",
+    "axis_balanced",
+    "unweighted",
+}
+RADIAL_BASIS_MODES = {"legacy", "overlap"}
 
 # Defaults exist only to make the numerical helper functions convenient to use.
 # Publication training always obtains these values from a checked-in TOML file.
@@ -314,7 +320,13 @@ def _validate_stage(raw_stage: Any, index: int) -> dict[str, Any]:
         raise ConfigError(f"{prefix}.arch must be one of: {choices}")
 
     if arch == "tapered_cosine_rf_tanh":
-        _require_exact_keys(stage, _STAGE_KEYS_TAPERED_COSINE, prefix)
+        allowed = _STAGE_KEYS_TAPERED_COSINE | {"radial_basis"}
+        missing = sorted(_STAGE_KEYS_TAPERED_COSINE - set(stage))
+        unknown = sorted(set(stage) - allowed)
+        if missing:
+            raise ConfigError(f"{prefix} is missing keys: {', '.join(missing)}")
+        if unknown:
+            raise ConfigError(f"{prefix} has unknown keys: {', '.join(unknown)}")
         stage["n_core"] = _integer(stage["n_core"], f"{prefix}.n_core", minimum=1)
         stage["n_outer"] = _integer(stage["n_outer"], f"{prefix}.n_outer", minimum=0)
         stage["m_full"] = _integer(stage["m_full"], f"{prefix}.m_full", minimum=0)
@@ -322,6 +334,11 @@ def _validate_stage(raw_stage: Any, index: int) -> dict[str, Any]:
         if stage["m_full"] > stage["m_max"]:
             raise ConfigError(f"{prefix}.m_full cannot exceed {prefix}.m_max")
         stage["omega"] = _real(stage["omega"], f"{prefix}.omega", positive=True)
+        radial_basis = stage.get("radial_basis", "legacy")
+        if not isinstance(radial_basis, str) or radial_basis not in RADIAL_BASIS_MODES:
+            choices = ", ".join(sorted(RADIAL_BASIS_MODES))
+            raise ConfigError(f"{prefix}.radial_basis must be one of: {choices}")
+        stage["radial_basis"] = radial_basis
     else:
         _require_exact_keys(stage, _STAGE_KEYS_RF_2D, prefix)
         stage["width"] = _integer(stage["width"], f"{prefix}.width", minimum=1)

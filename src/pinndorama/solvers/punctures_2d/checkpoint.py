@@ -36,7 +36,7 @@ def sha256_file(path: str | Path) -> str:
 def _serialize_stage_descriptor(item: Mapping[str, Any]) -> dict[str, Any]:
     arch = str(item["arch"])
     if arch == "tapered_cosine_rf_tanh":
-        return {
+        descriptor = {
             "arch": arch,
             "n_core": int(item["n_core"]),
             "n_outer": int(item["n_outer"]),
@@ -48,6 +48,10 @@ def _serialize_stage_descriptor(item: Mapping[str, Any]) -> dict[str, Any]:
             "Nxx0": int(item["Nxx0"]),
             "Nxx1": int(item["Nxx1"]),
         }
+        radial_basis = str(item.get("radial_basis", "legacy"))
+        if radial_basis != "legacy":
+            descriptor["radial_basis"] = radial_basis
+        return descriptor
     if arch == "rf_tanh_2d":
         return {
             "arch": arch,
@@ -156,6 +160,10 @@ def _stage_immutable_match(
     if arch == "tapered_cosine_rf_tanh":
         int_keys = ("n_core", "n_outer", "m_full", "m_max")
         float_keys = ("omega", "core_max")
+        if str(loaded_stage.get("radial_basis", "legacy")) != str(
+            cfg_stage.get("radial_basis", "legacy")
+        ):
+            return False
     elif arch == "rf_tanh_2d":
         int_keys = ("width",)
         float_keys = ("omega", "omega_ang", "core_max")
@@ -207,6 +215,10 @@ def _validate_multistage_array_shapes(
             or not 0.0 < core_max <= 1.0
         ):
             raise CheckpointError(f"invalid eps/omega/core_max at stage {index}")
+        if str(meta_stage["arch"]) == "tapered_cosine_rf_tanh":
+            radial_basis = str(meta_stage.get("radial_basis", "legacy"))
+            if radial_basis not in config.RADIAL_BASIS_MODES:
+                raise CheckpointError(f"invalid radial_basis at stage {index}")
         if str(meta_stage["arch"]) == "rf_tanh_2d":
             omega_ang = float(meta_stage.get("omega_ang", -1.0))
             if not math.isfinite(omega_ang) or omega_ang <= 0.0:

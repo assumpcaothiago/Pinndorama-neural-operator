@@ -41,7 +41,7 @@ def _validate_domain(
     xx0: np.ndarray,
     xx1: np.ndarray,
     xx2: np.ndarray,
-    collocation: config.Collocation,
+    collocation: config.Collocation | config.MultistageCollocation,
 ) -> None:
     bounds = (
         (xx0, collocation.xx0_min, collocation.xx0_max, "xx0"),
@@ -67,30 +67,47 @@ def evaluate_checkpoint(
 
     if batch_size <= 0:
         raise ValueError("--batch-size must be positive")
-    config.enable_jax_x64()
-    import jax
-    import jax.numpy as jnp
     from . import coordinates, model
 
-    leaves, metadata, checkpoint_hash = checkpoint.load(checkpoint_path)
-    checkpoint.validate_resume(run, metadata)
-    params = model.params_from_leaves(leaves, run.architecture.layers)
-    xx0, xx1, xx2 = load_coordinates(coordinates_path)
-    _validate_domain(xx0, xx1, xx2, run.collocation)
-
-    @jax.jit
-    def batch_forward(native_points):
-        return model.forward(params, native_points, run.geometry)[:, 0]
-
-    batches = []
-    for start in range(0, xx0.size, batch_size):
-        stop = min(start + batch_size, xx0.size)
-        native_points = jnp.asarray(
-            np.column_stack((xx0[start:stop], xx1[start:stop], xx2[start:stop])),
-            dtype=jnp.float64,
+    if run.is_multistage:
+        params, _metadata, checkpoint_hash = checkpoint.load_for_run(
+            run, checkpoint_path
         )
-        batches.append(np.asarray(jax.device_get(batch_forward(native_points))))
-    solution = np.concatenate(batches).astype(np.float64, copy=False)
+        xx0, xx1, xx2 = load_coordinates(coordinates_path)
+        _validate_domain(xx0, xx1, xx2, run.collocation)
+        batches = []
+        for start in range(0, xx0.size, batch_size):
+            stop = min(start + batch_size, xx0.size)
+            native_points = np.column_stack(
+                (xx0[start:stop], xx1[start:stop], xx2[start:stop])
+            )
+            batches.append(model.forward_numpy(params, native_points, run.geometry)[:, 0])
+        solution = np.concatenate(batches).astype(np.float64, copy=False)
+    else:
+        config.enable_jax_x64()
+        import jax
+        import jax.numpy as jnp
+
+        leaves, metadata, checkpoint_hash = checkpoint.load(checkpoint_path)
+        checkpoint.validate_resume(run, metadata)
+        assert isinstance(run.architecture, config.Architecture)
+        params = model.params_from_leaves(leaves, run.architecture.layers)
+        xx0, xx1, xx2 = load_coordinates(coordinates_path)
+        _validate_domain(xx0, xx1, xx2, run.collocation)
+
+        @jax.jit
+        def batch_forward(native_points):
+            return model.forward(params, native_points, run.geometry)[:, 0]
+
+        batches = []
+        for start in range(0, xx0.size, batch_size):
+            stop = min(start + batch_size, xx0.size)
+            native_points = jnp.asarray(
+                np.column_stack((xx0[start:stop], xx1[start:stop], xx2[start:stop])),
+                dtype=jnp.float64,
+            )
+            batches.append(np.asarray(jax.device_get(batch_forward(native_points))))
+        solution = np.concatenate(batches).astype(np.float64, copy=False)
     x_cart, y_cart, z_cart = coordinates.xx_to_cart(xx0, xx1, xx2, run.geometry, xp=np)
     table = np.column_stack((xx0, xx1, xx2, x_cart, y_cart, z_cart, solution))
     output = Path(output_path).expanduser().resolve()

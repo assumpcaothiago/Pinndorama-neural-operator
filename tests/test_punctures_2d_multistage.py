@@ -30,6 +30,9 @@ C005_CONFIG = REPO_ROOT / "configs" / "punctures_2d" / "C005_multistage_5stage.t
 C006_CONFIG = (
     REPO_ROOT / "configs" / "punctures_2d" / "C006_multistage_hybrid_4stage.toml"
 )
+C007_CONFIG = (
+    REPO_ROOT / "configs" / "punctures_2d" / "C007_multistage_overlap_5stage.toml"
+)
 
 
 @pytest.mark.jax
@@ -245,11 +248,17 @@ def test_analytic_2d_jets_match_jax_autodiff_and_preserve_exact_parity() -> None
 def test_multistage_schema_v3_validation_and_overrides(tmp_path: Path) -> None:
     cfg5 = config.load_config(C005_CONFIG)
     cfg6 = config.load_config(C006_CONFIG)
+    cfg7 = config.load_config(C007_CONFIG)
     assert cfg5.schema_version == 3
     assert cfg5.is_multistage is True
     assert len(cfg5.architecture["stages"]) == 5
     assert cfg5.loss["residual_weighting"] == "sqrt_axis_balanced"
+    assert cfg5.architecture["stages"][0]["radial_basis"] == "legacy"
     assert len(cfg6.architecture["stages"]) == 4
+    assert cfg7.loss["residual_weighting"] == "cylindrical_axis_balanced"
+    assert all(
+        stage["radial_basis"] == "overlap" for stage in cfg7.architecture["stages"]
+    )
 
     scaled = cfg5.with_overrides(
         Nxx0=192, Nxx1=84, seed=707, adam_steps=0, ssbroyden_steps=5
@@ -489,6 +498,12 @@ save_stage_checkpoints = true
     assert rms_final < rms0
     assert rms_final < 3.0e-2
     assert float(meta_final["diagnostics"]["offgrid_audit"]["theta_inner_parity_loss"]) < 1.0e-28
+    assert "rms_operator_normalized_JR_H" in meta_final["diagnostics"]["offgrid_audit"]
+    assert "mid_r_7p5_to_50_rms_JR_H" in meta_final["diagnostics"]["offgrid_audit"]
+    assert (
+        float(meta_final["diagnostics"]["blind_self_convergence"]["rel_l2_r_lt_7p5"])
+        < 1.0
+    )
 
     # Evaluate via canonical reproducibility dispatcher.
     coords_path = tmp_path / "native_2d.txt"
@@ -616,3 +631,72 @@ save_stage_checkpoints = false
         )
         _, opt_meta = checkpoint.load_checkpoint(opt_ckpt)
         assert json.loads(json.dumps(opt_meta["diagnostics"]))["total_loss"] >= 0.0
+
+
+def test_2d_cylindrical_weighting_overlap_basis_and_blind_self_convergence(
+    tmp_path: Path,
+) -> None:
+    cfg7 = config.load_config(C007_CONFIG)
+    spec0 = cfg7.architecture["stages"][0]
+    theta_overlap = multistage.init_stage_trunk(spec0, 503)
+    spec_legacy = {**spec0, "radial_basis": "legacy"}
+    theta_legacy = multistage.init_stage_trunk(spec_legacy, 503)
+    assert theta_overlap.shape == theta_legacy.shape
+    assert not np.allclose(theta_overlap, theta_legacy)
+
+    # Overlap radial slopes must be strictly bounded by the partition-of-unity cap
+    # on the far outer block (no sharp picket-fence gaps).
+    n_rad = spec0["n_core"] + spec0["n_outer"]
+    w_overlap = theta_overlap[:n_rad]
+    assert float(np.max(w_overlap[-6:])) < 20.0
+
+    # Cylindrical weighting handles small xx0 and small sin(xx1) cleanly.
+    sin1 = np.asarray([1.0e-8, 0.5, 1.0], dtype=np.float64)
+    tanh0 = np.asarray([1.0e-8, 0.2, 0.99], dtype=np.float64)
+    weights = multistage._interior_weights(
+        sin1,
+        interior_weight=1.0,
+        residual_weighting="cylindrical_axis_balanced",
+        tanh0=tanh0,
+    )
+    assert np.all(np.isfinite(weights))
+    assert weights[0] > weights[1] > weights[2] > 0.0
+
+    # Compact cylindrical+overlap smoke checks blind self-convergence and checkpoint
+    # preservation of radial_basis="overlap".
+    compact_cfg = config.load_config(C007_CONFIG).with_overrides(Nxx0=64, Nxx1=32)
+    raw = compact_cfg.as_dict()
+    raw["architecture"]["stages"] = [
+        {
+            **raw["architecture"]["stages"][0],
+            "n_core": 8,
+            "n_outer": 6,
+            "m_full": 6,
+            "m_max": 6,
+            "Nxx0": 48,
+            "Nxx1": 24,
+            "steps": 4,
+        },
+        {
+            **raw["architecture"]["stages"][1],
+            "n_core": 10,
+            "n_outer": 6,
+            "m_full": 8,
+            "m_max": 12,
+            "Nxx0": 64,
+            "Nxx1": 32,
+            "steps": 3,
+        },
+    ]
+    raw["collocation"]["spectrum_Nxx0"] = 48
+    raw["collocation"]["spectrum_Nxx1"] = 24
+    raw["training"]["save_stage_checkpoints"] = False
+    small_cfg = config._validate(raw, C007_CONFIG)
+    final_path = multistage.run_multistage_training(small_cfg, tmp_path / "c007_small")
+    loaded_params, loaded_meta = checkpoint.load_checkpoint(final_path)
+    checkpoint.validate_resume(loaded_meta, small_cfg)
+    assert loaded_params["stages"][0]["radial_basis"] == "overlap"
+    self_conv = loaded_meta["diagnostics"]["blind_self_convergence"]
+    assert 0.0 <= self_conv["rel_l2_r_lt_7p5"] < 0.25
+    assert 0.0 <= self_conv["rel_l2_r_lt_50"] < 0.25
+    assert loaded_meta["diagnostics"]["offgrid_audit"]["rms_operator_normalized_JR_H"] > 0.0

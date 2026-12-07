@@ -52,7 +52,8 @@ def precompute_pde_coefficients(
 
     arg0 = xx0_flat / sinhwaa
     cosh0 = xp.cosh(arg0)
-    c00 = sinhwaa * ra * xp.tanh(arg0) * sin1
+    tanh0 = xp.tanh(arg0)
+    c00 = sinhwaa * ra * tanh0 * sin1
     c0 = (aa * aa / ra + ra / (cosh0 * cosh0)) * sin1
     g1 = aa * aa_d0 / ra
     c11 = g1 * sin1
@@ -100,6 +101,7 @@ def precompute_pde_coefficients(
         "xx0": xx0_flat,
         "xx1": xx1_flat,
         "sin1": sin1,
+        "tanh0": tanh0,
         "inv_s": inv_s,
         "k00": k00,
         "k0": k0,

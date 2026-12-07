@@ -183,6 +183,12 @@ def test_all_public_python_modules_import_through_pinndorama() -> None:
     ):
         importlib.import_module(f"pinndorama.solvers.punctures_2d.{suffix}")
     for suffix in (
+        "multistage",
+        "operator",
+        "relative_l2_twopunctures",
+    ):
+        importlib.import_module(f"pinndorama.solvers.punctures_3d.{suffix}")
+    for suffix in (
         "checkpoint",
         "config",
         "coordinates",

@@ -92,3 +92,94 @@ historical source gitlink was
 the local patch recorded by Pinndorama commit `0010580`. See the vendored
 README and `VENDORED_FROM.md` for citations. The SSBroyden add-on and nested
 Optimistix code use the Apache-2.0 license.
+
+## Multi-stage 3D azimuthal-Fourier cascade
+
+For fast, high-precision 3D solves without axis singularities or boundary
+penalty losses, `punctures_3d` also supports a sequential multi-stage additive
+cascade (`schema_version = 3` TOML configurations and `schema_version = 2`
+atomic float64 NPZ checkpoints) solving the exact same 3D divergence-form
+Hamiltonian constraint `J R_H = 0`, native `SinhSymTP` coordinate map, pinned
+`zPunc` Bowen--York source model, `smooth_inverse_radius` ansatz, and scaled
+outer Robin boundary condition `(1 + r)(r u_r + u) = 0`.
+
+### Formulation and numerical properties
+
+1. **Exact satisfaction of all five `SinhSymTP` coordinate identifications:**
+   In `azimuthal_fourier_rf_tanh` and `rf_tanh_3d` stages, each azimuthal
+   harmonic `m >= 1` carries the parity-minimal prolate cylindrical
+   direction-cosine factor
+   `gamma_{p(m)}(xx0, xx1) = ((A(xx0) / sqrt(A(xx0)^2 + b^2)) * sin(xx1))^{p(m)}`
+   with `p(0) = 0`, `p(m) = 1` for odd `m`, and `p(m) = 2` for even `m >= 2`,
+   multiplying `{cos(m xx2), sin(m xx2)}`, polar `cos(k xx1)` harmonics, and
+   `xx0`-even reflected radial `tanh` features. This enforces:
+   - focal-segment reflection `u(-xx0, xx1, xx2) = u(xx0, xx1, xx2 + pi)`,
+   - polar-axis identifications across `xx1 = 0` and `xx1 = pi` with `xx2 -> xx2 + pi`,
+   - `C^infinity` azimuthal periodicity at `xx2 = +-pi` (both values and
+     derivatives `d_xx2 u`),
+   identically to machine zero with zero boundary-penalty losses while avoiding
+   high-`m` underflow near the punctures.
+
+2. **Cancellation-free and algebraically axis-regularized 3D operators (`operator.py`):**
+   Expanding the 3D `SinhSymTP` divergence-form operator under
+   `u = f / sqrt(1 + r^2)` eliminates large-radius `r^4` float64 cancellation
+   via `div(J g^ij d_j (1 + r^2)^(-1/2)) = -3 J (1 + r^2)^(-5/2)`, and
+   algebraically cancels the `1 / (A(xx0) * sin(xx1))` coordinate singularity in
+   `J g^22 d_22 u` against `gamma_{p(m)}`, remaining finite even on `xx0 = 0` and
+   `xx1 in {0, pi}`. Because `psi_background` is `xx2`-independent and
+   `ADD_times_AUU` for arbitrary 3D z-axis Bowen--York momenta and spins is an
+   exact degree-2 trigonometric polynomial in `xx2`, the source is decomposed
+   to machine precision from 5 uniform azimuthal samples.
+
+3. **Azimuthal Gauss--Seidel QR+SVD Variable Projection and blind self-certification:**
+   Frozen-trunk `azimuthal_fourier_rf_tanh` stages (`freeze_trunk = true`,
+   `optimizer = "varpro"`) sweep across azimuthal wavenumbers in Gauss--Seidel
+   order (`m = 0, 2, 4, ...` then `1, 3, 5, ...`), project the live 3D nonlinear
+   residual onto each active `m`, solve one shared row-blocked Householder
+   QR+SVD factorization across `cos(m xx2)` and `sin(m xx2)` using the diagonal
+   `phi`-weighted Newton potential, and accept steps against the full 3D
+   nonlinear residual, a physical increment bound `max |Delta u| <= max_stage_amplitude`,
+   and a disjoint 3D midpoint holdout (`training.anti_alias_guard = true`) via
+   memory-free separable tensor contractions. Trainable-trunk `rf_tanh_3d`
+   stages (`freeze_trunk = false`) support both `varpro_lm` and vendored
+   `ssbroyden`. Every stage records blind equation-only diagnostics: off-grid 3D
+   `J R_H`, all five coordinate-identification checks (including `C^1`
+   `d_xx2 u` periodicity), outer Robin error, and consecutive-stage volume-weighted
+   self-convergence `||u^(k) - u^(k-1)||_{L2,rel}` inside `r < 15M`.
+
+### Multi-stage 3D training, evaluation, and post-hoc TwoPunctures comparison
+
+The checked-in configuration `configs/punctures_3d/C06_multistage_3d.toml`
+solves the exact GW150914 3D binary-puncture problem of `C04.toml` and `C05.toml`
+using the same CLI entrypoints:
+
+```bash
+python -m pinndorama.solvers.punctures_3d.train \
+  --config configs/punctures_3d/C06_multistage_3d.toml \
+  --output-dir /path/to/c06_run
+
+python -m pinndorama.reproducibility.evaluate punctures-3d \
+  --config configs/punctures_3d/C06_multistage_3d.toml \
+  --checkpoint /path/to/c06_run/checkpoint_final.npz \
+  --coords /path/to/native_coords_3d.txt \
+  --output /path/to/predictions_3d.txt
+```
+
+Passing `--resume-checkpoint /path/to/c06_run/checkpoint_stage_00.npz` validates
+immutable geometry, physics, ansatz, and prefix stage descriptors, records
+`parent_checkpoint_sha256`, and trains only the remaining stages.
+
+To benchmark 3D checkpoints (single-stage or multi-stage), 3D `NRPyElliptic`
+binaries, or coarser 3D `TwoPunctures` binaries against an authenticated 3D
+`TwoPunctures` spectral reference on a common cell-centered `SinhSymTP` grid
+(default `256x256x64` inside `r < 15M`):
+
+```bash
+python -m pinndorama.solvers.punctures_3d.relative_l2_twopunctures \
+  --config configs/punctures_3d/C06_multistage_3d.toml \
+  --tp-binary /path/to/tp_48x48x24.bin \
+  --Nxx0 256 --Nxx1 256 --Nxx2 64 --radius 15.0 \
+  --output /path/to/relative_l2_3d_vs_twopunctures.tsv \
+  /path/to/c06_run/checkpoint_stage_0*.npz \
+  /path/to/c06_run/checkpoint_final.npz
+```

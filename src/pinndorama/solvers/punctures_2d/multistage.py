@@ -43,55 +43,109 @@ def init_stage_trunk(stage_spec: Mapping[str, Any], seed: int) -> np.ndarray:
     if arch == "tapered_cosine_rf_tanh":
         n_core = int(stage_spec["n_core"])
         n_outer = int(stage_spec["n_outer"])
+        radial_basis = str(stage_spec.get("radial_basis", "legacy"))
 
         nc1 = max(1, int(round(0.60 * n_core)))
         nc2 = n_core - nc1
-        c_c1 = np.linspace(0.0, core_max, nc1) + rng.uniform(-0.001, 0.001, nc1)
-        s_c1 = (
-            omega
-            * np.linspace(0.55, 1.0, nc1)
-            * (1.0 + rng.uniform(-0.03, 0.03, nc1))
-        )
-        if nc2 > 0:
-            c_c2 = np.linspace(0.0, max(0.16, 2.2 * core_max), nc2) + rng.uniform(
-                -0.002, 0.002, nc2
-            )
-            s_c2 = (
-                (0.45 * omega)
-                * np.linspace(0.45, 1.0, nc2)
-                * (1.0 + rng.uniform(-0.03, 0.03, nc2))
-            )
-            w_core = np.concatenate((s_c1, s_c2))
-            c_core = np.concatenate((c_c1, c_c2))
-        else:
-            w_core = s_c1
-            c_core = c_c1
+        if radial_basis == "overlap":
+            c_c1 = np.linspace(0.0, core_max, nc1) + rng.uniform(-0.001, 0.001, nc1)
+            dc1 = core_max / float(max(nc1 - 1, 1))
+            s_c1 = np.minimum(
+                omega * np.linspace(0.55, 1.0, nc1),
+                1.35 / max(dc1, 1.0e-4),
+            ) * (1.0 + rng.uniform(-0.03, 0.03, nc1))
+            if nc2 > 0:
+                hi2 = max(0.18, 2.4 * core_max)
+                c_c2 = np.linspace(0.0, hi2, nc2) + rng.uniform(-0.002, 0.002, nc2)
+                dc2 = hi2 / float(max(nc2 - 1, 1))
+                s_c2 = np.minimum(
+                    (0.45 * omega) * np.linspace(0.45, 1.0, nc2),
+                    1.35 / max(dc2, 1.0e-4),
+                ) * (1.0 + rng.uniform(-0.03, 0.03, nc2))
+                w_core = np.concatenate((s_c1, s_c2))
+                c_core = np.concatenate((c_c1, c_c2))
+            else:
+                w_core = s_c1
+                c_core = c_c1
 
-        w_parts = [w_core]
-        c_parts = [c_core]
-        if n_outer > 0:
-            no1 = n_outer // 2
-            no2 = n_outer - no1
-            if no1 > 0:
-                c_o1 = np.linspace(0.04, 0.36, no1) + rng.uniform(-0.003, 0.003, no1)
-                s_o1 = (
-                    max(10.0, 0.30 * omega)
-                    * np.linspace(0.50, 1.0, no1)
-                    * (1.0 + rng.uniform(-0.03, 0.03, no1))
+            w_parts = [w_core]
+            c_parts = [c_core]
+            if n_outer > 0:
+                no1 = n_outer // 2
+                no2 = n_outer - no1
+                if no1 > 0:
+                    c_o1 = np.linspace(0.04, 0.38, no1) + rng.uniform(
+                        -0.003, 0.003, no1
+                    )
+                    dco1 = 0.34 / float(max(no1 - 1, 1))
+                    s_o1 = np.minimum(
+                        max(10.0, 0.30 * omega) * np.linspace(0.55, 1.0, no1),
+                        1.35 / max(dco1, 1.0e-4),
+                    ) * (1.0 + rng.uniform(-0.03, 0.03, no1))
+                    w_parts.append(s_o1)
+                    c_parts.append(c_o1)
+                if no2 > 0:
+                    c_o2 = np.linspace(0.08, 0.76, no2) + rng.uniform(
+                        -0.006, 0.006, no2
+                    )
+                    dco2 = 0.68 / float(max(no2 - 1, 1))
+                    s_o2 = np.minimum(
+                        max(6.0, 0.14 * omega) * np.linspace(0.55, 1.0, no2),
+                        1.30 / max(dco2, 1.0e-4),
+                    ) * (1.0 + rng.uniform(-0.03, 0.03, no2))
+                    w_parts.append(s_o2)
+                    c_parts.append(c_o2)
+        else:
+            c_c1 = np.linspace(0.0, core_max, nc1) + rng.uniform(-0.001, 0.001, nc1)
+            s_c1 = (
+                omega
+                * np.linspace(0.55, 1.0, nc1)
+                * (1.0 + rng.uniform(-0.03, 0.03, nc1))
+            )
+            if nc2 > 0:
+                c_c2 = np.linspace(0.0, max(0.16, 2.2 * core_max), nc2) + rng.uniform(
+                    -0.002, 0.002, nc2
                 )
-                w_parts.append(s_o1)
-                c_parts.append(c_o1)
-            if no2 > 0:
-                # Keep outer centers <= 0.68 so tanh neurons saturate smoothly
-                # across the asymptotic region xx0 in [0.8, 1.0].
-                c_o2 = np.linspace(0.08, 0.68, no2) + rng.uniform(-0.008, 0.008, no2)
-                s_o2 = (
-                    max(6.0, 0.14 * omega)
-                    * np.linspace(0.50, 1.0, no2)
-                    * (1.0 + rng.uniform(-0.03, 0.03, no2))
+                s_c2 = (
+                    (0.45 * omega)
+                    * np.linspace(0.45, 1.0, nc2)
+                    * (1.0 + rng.uniform(-0.03, 0.03, nc2))
                 )
-                w_parts.append(s_o2)
-                c_parts.append(c_o2)
+                w_core = np.concatenate((s_c1, s_c2))
+                c_core = np.concatenate((c_c1, c_c2))
+            else:
+                w_core = s_c1
+                c_core = c_c1
+
+            w_parts = [w_core]
+            c_parts = [c_core]
+            if n_outer > 0:
+                no1 = n_outer // 2
+                no2 = n_outer - no1
+                if no1 > 0:
+                    c_o1 = np.linspace(0.04, 0.36, no1) + rng.uniform(
+                        -0.003, 0.003, no1
+                    )
+                    s_o1 = (
+                        max(10.0, 0.30 * omega)
+                        * np.linspace(0.50, 1.0, no1)
+                        * (1.0 + rng.uniform(-0.03, 0.03, no1))
+                    )
+                    w_parts.append(s_o1)
+                    c_parts.append(c_o1)
+                if no2 > 0:
+                    # Keep outer centers <= 0.68 so tanh neurons saturate smoothly
+                    # across the asymptotic region xx0 in [0.8, 1.0].
+                    c_o2 = np.linspace(0.08, 0.68, no2) + rng.uniform(
+                        -0.008, 0.008, no2
+                    )
+                    s_o2 = (
+                        max(6.0, 0.14 * omega)
+                        * np.linspace(0.50, 1.0, no2)
+                        * (1.0 + rng.uniform(-0.03, 0.03, no2))
+                    )
+                    w_parts.append(s_o2)
+                    c_parts.append(c_o2)
 
         w_full = np.concatenate(w_parts)
         c_full = np.concatenate(c_parts)
@@ -168,6 +222,7 @@ def _interior_weights(
     *,
     interior_weight: float,
     residual_weighting: str,
+    tanh0: np.ndarray | None = None,
 ) -> np.ndarray:
     scale = math.sqrt(float(interior_weight) / float(sin1.size))
     if residual_weighting == "unweighted":
@@ -176,6 +231,13 @@ def _interior_weights(
         return (scale / np.sqrt(np.maximum(sin1, 1.0e-6))).astype(
             np.float64, copy=False
         )
+    if residual_weighting == "cylindrical_axis_balanced":
+        if tanh0 is None:
+            raise ValueError(
+                "tanh0 is required for cylindrical_axis_balanced weighting"
+            )
+        denom = np.sqrt(np.maximum(tanh0, 1.0e-4) * np.maximum(sin1, 1.0e-6))
+        return (scale / denom).astype(np.float64, copy=False)
     if residual_weighting == "axis_balanced":
         return (scale / np.maximum(sin1, 1.0e-6)).astype(np.float64, copy=False)
     raise ValueError(f"unknown residual_weighting: {residual_weighting!r}")
@@ -225,6 +287,7 @@ def _precompute_grid_system(
         pde_ops["sin1"],
         interior_weight=float(loss_cfg["interior_weight"]),
         residual_weighting=str(loss_cfg["residual_weighting"]),
+        tanh0=pde_ops["tanh0"],
     )
     w_bc = _outer_robin_weights(
         out_xx1.size, outer_robin_weight=float(loss_cfg["outer_robin_weight"])
@@ -309,6 +372,7 @@ def _stage_residual_scale(
         pde["sin1"],
         interior_weight=float(loss_cfg["interior_weight"]),
         residual_weighting=str(loss_cfg["residual_weighting"]),
+        tanh0=pde["tanh0"],
     )
     norm_val = float(np.linalg.norm(w_int * jrh))
     if not math.isfinite(norm_val):
@@ -984,6 +1048,9 @@ def fit_single_stage(
         stage_record["n_outer"] = int(stage_spec["n_outer"])
         stage_record["m_full"] = int(stage_spec["m_full"])
         stage_record["m_max"] = int(stage_spec["m_max"])
+        radial_basis = str(stage_spec.get("radial_basis", "legacy"))
+        if radial_basis != "legacy":
+            stage_record["radial_basis"] = radial_basis
     else:
         stage_record["width"] = int(stage_spec["width"])
         stage_record["omega_ang"] = float(stage_spec["omega_ang"])
@@ -1015,6 +1082,9 @@ def fit_single_stage(
         stage_meta["n_outer"] = int(stage_spec["n_outer"])
         stage_meta["m_full"] = int(stage_spec["m_full"])
         stage_meta["m_max"] = int(stage_spec["m_max"])
+        radial_basis = str(stage_spec.get("radial_basis", "legacy"))
+        if radial_basis != "legacy":
+            stage_meta["radial_basis"] = radial_basis
     else:
         stage_meta["width"] = int(stage_spec["width"])
         stage_meta["omega_ang"] = float(stage_spec["omega_ang"])
@@ -1094,7 +1164,13 @@ def audit_physics_2d(
         xp=np,
     )
     core_mask = r_sph < 7.5
+    mid_mask = (r_sph >= 7.5) & (r_sph < 50.0)
+    far_50_mask = r_sph >= 50.0
     far_mask = ~core_mask
+    op_scale = (
+        np.abs(pde["k00"]) + np.abs(pde["k11"]) + np.abs(pde["k_f"]) + 1.0e-15
+    )
+    norm_res = np.abs(jrh) / op_scale
 
     out_xx0 = np.full_like(x1_a, float(collocation["xx0_max"]), dtype=np.float64)
     rob = operator.precompute_outer_robin_coefficients(
@@ -1132,12 +1208,92 @@ def audit_physics_2d(
         "core_r_lt_7p5_max_abs_JR_H": (
             float(np.max(np.abs(jrh[core_mask]))) if np.any(core_mask) else 0.0
         ),
+        "mid_r_7p5_to_50_rms_JR_H": (
+            float(np.sqrt(np.mean(jrh[mid_mask] ** 2))) if np.any(mid_mask) else 0.0
+        ),
+        "far_r_ge_50_rms_JR_H": (
+            float(np.sqrt(np.mean(jrh[far_50_mask] ** 2)))
+            if np.any(far_50_mask)
+            else 0.0
+        ),
         "far_r_ge_7p5_rms_JR_H": (
             float(np.sqrt(np.mean(jrh[far_mask] ** 2))) if np.any(far_mask) else 0.0
+        ),
+        "rms_operator_normalized_JR_H": float(np.sqrt(np.mean(norm_res * norm_res))),
+        "core_r_lt_7p5_rms_operator_normalized_JR_H": (
+            float(np.sqrt(np.mean(norm_res[core_mask] ** 2)))
+            if np.any(core_mask)
+            else 0.0
         ),
         "theta_inner_parity_loss": float(parity_mse),
         "outer_robin_rms": float(np.sqrt(np.mean(rob_res * rob_res))),
         "outer_robin_max_abs": float(np.max(np.abs(rob_res))),
+    }
+
+
+def blind_self_convergence_2d(
+    prev_params: Mapping[str, Any] | None,
+    curr_params: Mapping[str, Any],
+    solver_config: config.SolverConfig,
+    *,
+    nxx0: int = 256,
+    nxx1: int = 128,
+) -> dict[str, float]:
+    """Equation-only stage-to-stage volume-weighted L2 self-convergence certificate."""
+
+    geometry = solver_config.geometry
+    collocation = solver_config.collocation
+    x0_lo = float(collocation["xx0_min"])
+    x0_hi = float(collocation["xx0_max"])
+    x1_lo = float(collocation["xx1_min"])
+    x1_hi = float(collocation["xx1_max"])
+    x0_1d = make_audit_grid_1d(x0_lo, x0_hi, count=nxx0)
+    x1_1d = make_audit_grid_1d(x1_lo, x1_hi, count=nxx1)
+    g0, g1 = np.meshgrid(x0_1d, x1_1d, indexing="ij")
+    xx0_f = g0.reshape(-1)
+    xx1_f = g1.reshape(-1)
+    native = np.column_stack((xx0_f, xx1_f))
+
+    gkw = {
+        "amax": float(geometry["AMAX"]),
+        "bscale": float(geometry["bScale"]),
+        "sinhwaa": float(geometry["SINHWAA"]),
+    }
+    u_curr = model.forward_numpy(curr_params, native, **gkw)[:, 0]
+    if prev_params is None or (
+        model.is_multistage_params(prev_params) and not prev_params["stages"]
+    ):
+        u_prev = np.zeros_like(u_curr)
+    else:
+        u_prev = model.forward_numpy(prev_params, native, **gkw)[:, 0]
+
+    vol_j = coordinates.volume_element_from_xx(xx0_f, xx1_f, **gkw, xp=np)
+    weights = vol_j * ((x0_hi - x0_lo) / float(nxx0)) * ((x1_hi - x1_lo) / float(nxx1))
+    r_sph = coordinates.spherical_radius_from_xx(xx0_f, xx1_f, **gkw, xp=np)
+    diff = u_curr - u_prev
+
+    def _region_metrics(mask: np.ndarray) -> tuple[float, float]:
+        if not np.any(mask):
+            return 0.0, 0.0
+        w_m = weights[mask]
+        d_m = diff[mask]
+        u_m = u_curr[mask]
+        num = float(np.sum(w_m * (d_m * d_m)))
+        den = float(np.sum(w_m * (u_m * u_m)))
+        rel = math.sqrt(num / max(den, 1.0e-30))
+        return rel, float(np.max(np.abs(d_m)))
+
+    all_mask = np.ones_like(r_sph, dtype=bool)
+    rel_7p5, max_7p5 = _region_metrics(r_sph < 7.5)
+    rel_50, max_50 = _region_metrics(r_sph < 50.0)
+    rel_all, max_all = _region_metrics(all_mask)
+    return {
+        "rel_l2_r_lt_7p5": rel_7p5,
+        "max_abs_r_lt_7p5": max_7p5,
+        "rel_l2_r_lt_50": rel_50,
+        "max_abs_r_lt_50": max_50,
+        "rel_l2_full": rel_all,
+        "max_abs_full": max_all,
     }
 
 
@@ -1273,8 +1429,10 @@ def run_multistage_training(
     save_stages = bool(solver_config.training["save_stage_checkpoints"])
     start_index = len(stages)
 
+    last_self_conv: dict[str, float] | None = None
     for stage_index in range(start_index, total_stages):
         spec = stage_specs[stage_index]
+        prev_params = {"kind": "multistage", "stages": list(stages)}
         stage_record, stage_meta = fit_single_stage(
             stage_index=stage_index,
             base_stages=stages,
@@ -1284,8 +1442,12 @@ def run_multistage_training(
         stages.append(stage_record)
         current_params = {"kind": "multistage", "stages": stages}
         offgrid = audit_physics_2d(current_params, solver_config)
+        self_conv = blind_self_convergence_2d(prev_params, current_params, solver_config)
+        last_self_conv = self_conv
         stage_meta["offgrid_rms_JR_H"] = offgrid["rms_JR_H"]
         stage_meta["offgrid_core_rms_JR_H"] = offgrid["core_r_lt_7p5_rms_JR_H"]
+        stage_meta["blind_self_rel_l2_r_lt_7p5"] = self_conv["rel_l2_r_lt_7p5"]
+        stage_meta["blind_self_rel_l2_r_lt_50"] = self_conv["rel_l2_r_lt_50"]
         stage_summaries.append(stage_meta)
 
         print(
@@ -1293,6 +1455,7 @@ def run_multistage_training(
             f"eps={stage_meta['eps']:.3e} | "
             f"weighted_norm={stage_meta['norm_start']:.3e}->{stage_meta['norm_final']:.3e} | "
             f"offgrid_JR_H={offgrid['rms_JR_H']:.3e} (r<7.5: {offgrid['core_r_lt_7p5_rms_JR_H']:.3e}) | "
+            f"self_dL2(r<7.5)={self_conv['rel_l2_r_lt_7p5']:.3e} | "
             f"elapsed={stage_meta['elapsed_seconds']:.2f}s ({stage_meta['stop_reason']})",
             flush=True,
         )
@@ -1311,6 +1474,7 @@ def run_multistage_training(
                     "total_loss": total_loss,
                     "components": components,
                     "offgrid_audit": offgrid,
+                    "blind_self_convergence": self_conv,
                     "stages": stage_summaries,
                 },
             )
@@ -1323,6 +1487,13 @@ def run_multistage_training(
     final_params = {"kind": "multistage", "stages": stages}
     total_loss, components = _standard_loss_diagnostics(final_params, solver_config)
     final_offgrid = audit_physics_2d(final_params, solver_config)
+    if last_self_conv is None:
+        prev_for_final = (
+            {"kind": "multistage", "stages": stages[:-1]} if len(stages) > 1 else None
+        )
+        last_self_conv = blind_self_convergence_2d(
+            prev_for_final, final_params, solver_config
+        )
     total_elapsed = float(perf_counter() - t_all)
     final_metadata = checkpoint.build_metadata(
         solver_config,
@@ -1334,6 +1505,7 @@ def run_multistage_training(
             "total_loss": total_loss,
             "components": components,
             "offgrid_audit": final_offgrid,
+            "blind_self_convergence": last_self_conv,
             "stages": stage_summaries,
             "total_elapsed_seconds": total_elapsed,
         },

@@ -146,22 +146,26 @@ axis regularity, and scaled outer Robin boundary condition `(1 + r)(r u_r + u) =
    harmonics for unequal puncture spins (`S0_z != S1_z`):
    - `tapered_cosine_rf_tanh`: hyperbolic-cross tensor basis combining
      `xx0`-even reflected radial `tanh` features
-     `0.5 * (tanh(w_j xx0 + b_j) + tanh(-w_j xx0 + b_j))` (outer centers kept
-     within `xx0 <= 0.68` for smooth asymptotic saturation) with `cos(m xx1)`
+     `0.5 * (tanh(w_j xx0 + b_j) + tanh(-w_j xx0 + b_j))` with `cos(m xx1)`
      harmonics. Low harmonics `0 <= m <= m_full` pair with all `1 + n_core + n_outer`
      radial features, while puncture-localized high harmonics `m_full < m <= m_max`
-     pair with the `1 + n_core` core radial features.
+     pair with the `1 + n_core` core radial features. Setting optional
+     `radial_basis = "overlap"` caps radial transition slopes to the local
+     center spacing (`w_j <= 1.35 / dc`) and extends smooth outer coverage up to
+     `xx0 = 0.76`, eliminating mid/far-field picket-fence gaps (while omitted
+     or `radial_basis = "legacy"` preserves historical `C005`/`C006` behavior).
    - `rf_tanh_2d`: non-separable 2D polar-even `tanh` ridge features in
      `(xx0, cos(xx1))`, symmetrized in `xx0 -> -xx0`.
 
 3. **Axis-balanced row weighting (`loss.residual_weighting`):** Because every
-   term in `J R_H` carries the azimuthal factor `sin(xx1)`, setting
-   `loss.residual_weighting = "sqrt_axis_balanced"` scales interior residual rows
-   by `1 / sqrt(max(sin(xx1), 1e-6))` (with `"axis_balanced"` and `"unweighted"`
-   available for ablations) so z-axis puncture neighborhoods and equatorial
-   samples carry balanced least-squares weight.
+   term in `J R_H` vanishes on both the polar rays (`sin(xx1) -> 0`) and the
+   inter-puncture focal line (`xx0 -> 0`), `loss.residual_weighting` supports
+   `"sqrt_axis_balanced"` (`1 / sqrt(max(sin(xx1), 1e-6))`),
+   `"cylindrical_axis_balanced"`
+   (`1 / sqrt(max(tanh(xx0 / SINHWAA), 1e-4) * max(sin(xx1), 1e-6))`),
+   `"axis_balanced"`, and `"unweighted"`.
 
-4. **QR+SVD Variable Projection, nonlinear refinement, and 2D anti-aliasing:**
+4. **QR+SVD Variable Projection, nonlinear refinement, 2D anti-aliasing, and blind self-certification:**
    Frozen-trunk stages (`freeze_trunk = true`, `optimizer = "varpro"`) solve
    exact analytical-Jacobian damped Gauss--Newton steps via column-scaled reduced
    QR followed by an `M x M` SVD, enforcing `eps_k * ||W_k||_inf <= max_stage_amplitude`,
@@ -169,7 +173,11 @@ axis regularity, and scaled outer Robin boundary condition `(1 + r)(r u_r + u) =
    holdout guard (`training.anti_alias_guard = true`). Trainable-trunk stages
    (`freeze_trunk = false`) support both `optimizer = "varpro_lm"` (column-scaled
    Levenberg--Marquardt) and `optimizer = "ssbroyden"` (via the pinned shared
-   runtime under `vendor/ssbroyden/`).
+   runtime under `vendor/ssbroyden/`). After every stage, training logs and stores
+   equation-only blind self-certification diagnostics: consecutive-stage
+   volume-weighted self-convergence `||u^(k) - u^(k-1)||_{L2,rel}` on `r < 7.5M`,
+   `r < 50M`, and the full domain, alongside regional and operator-normalized
+   off-grid PDE residuals.
 
 ### Multi-stage training, continuation, and evaluation
 
@@ -180,6 +188,8 @@ same unequal-spin binary-puncture problem as `C002` and `C004`:
   local cascade up to `384x168`, `m_max = 64`)
 - `configs/punctures_2d/C006_multistage_hybrid_4stage.toml` (fast 4-stage local
   cascade up to `256x112`, `m_max = 46`)
+- `configs/punctures_2d/C007_multistage_overlap_5stage.toml` (5-stage overlap
+  radial basis + `cylindrical_axis_balanced` weighting up to `384x168`, `m_max = 64`)
 
 They use the exact same CLI training, continuation, evaluation, and NRPyElliptic
 comparison commands as the single-stage configurations:

@@ -184,6 +184,15 @@ def run_training(
     output_dir: str | Path,
     resume_checkpoint: str | Path | None,
 ) -> Path:
+    if run.is_multistage:
+        from . import multistage
+
+        return multistage.run_multistage_training(
+            run,
+            output_dir=output_dir,
+            resume_checkpoint=resume_checkpoint,
+        )
+
     config.enable_jax_x64()
     import jax
     import jax.numpy as jnp
