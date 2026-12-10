@@ -3,6 +3,7 @@ from pathlib import Path
 from time import perf_counter
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 
 from . import config, global_model, multistage
@@ -33,7 +34,7 @@ def train(run, *, output_dir, resume_checkpoint=None):
         grids = None
         if patch_run:
             grids = tuple(build_global_patch_grid(run, spec, patch_run, settings.patch_counts[index],
-                                                  shifted=shifted) for shifted in (False, True))
+                                                  shifted=shifted, xp=jnp) for shifted in (False, True))
         fitted, diag = fit_global_stage(stage_index=index, base_stages=global_model.device_effective_stages(run, stages),
                                        stage_spec=spec, run=run, grids=grids,
                                        branch_prefit=settings.branch_prefit)

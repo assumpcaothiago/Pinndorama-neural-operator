@@ -88,7 +88,7 @@ def _stage_scale(stages, run):
     axes = [multistage._cell_centers_1d(getattr(col, f"xx{i}_min"), getattr(col, f"xx{i}_max"),
                                        getattr(col, f"spectrum_Nxx{i}")) for i in range(3)]
     grid = _device_grid(multistage._precompute_3d_grid_system(
-        *axes, xx0_max=col.xx0_max, geometry=run.geometry, physics=run.physics, loss_cfg=run.loss))
+        *axes, xx0_max=col.xx0_max, geometry=run.geometry, physics=run.physics, loss_cfg=run.loss, xp=jnp))
     state = _base_state(stages, grid)
     eq = global_fit._equation_inputs(grid)
     residual, _, _ = global_fit._residual(state, *eq)
@@ -178,7 +178,7 @@ def fit_global_stage(*, stage_index, base_stages, stage_spec, run, grids=None, b
         raise ValueError("global JAX fit requires guarded frozen Fourier VarPro stages")
     start = perf_counter()
     if grids is None:
-        grids = global_fit._native_grids(run, stage_spec)
+        grids = global_fit._native_grids(run, stage_spec, xp=jnp)
     train, guard = map(_device_grid, grids)
     eps = _stage_scale(base_stages, run)
     theta = multistage.init_stage_trunk(stage_spec, run.training.seed + 1009 * stage_index)

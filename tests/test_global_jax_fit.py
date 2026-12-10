@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -79,6 +80,44 @@ def _small_problem():
     grids = tuple(global_sampling.build_global_patch_grid(run, spec, patch, (6, 7, 14, 11),
                                                           shifted=shift) for shift in (False, True))
     return run, spec, grids
+
+
+@pytest.mark.parametrize("shifted", [False, True], ids=["train", "guard"])
+def test_three_patch_jax_quadrature_matches_reference(shifted):
+    config.enable_jax_x64()
+    cfg = solver_config_dir("punctures_3d") / "G08_deeponet_hidden.toml"
+    run = config.load(cfg)
+    spec = dict(run.architecture.stages[0], Nxx1=13, Nxx2=12)
+    patch = patch_config.load(cfg.parent / run.global_operator.patch_config)
+    args = (run, spec, patch, (6, 7, 14, 11))
+    reference = global_sampling.build_global_patch_grid(*args, shifted=shifted)
+    result = global_sampling.build_global_patch_grid(*args, shifted=shifted, xp=jnp)
+    assert result.keys() == reference.keys()
+    assert result["counts"] == reference["counts"]
+    assert all(count > 0 for count in reference["counts"])
+    assert result["xx0_max"] == reference["xx0_max"]
+
+    def check_array(actual, expected, label, *, device=True):
+        if device:
+            assert isinstance(actual, jax.Array), label
+        assert actual.dtype == np.float64, label
+        np.testing.assert_allclose(actual, expected, rtol=3e-11, atol=1e-13, err_msg=label)
+
+    for name in ("xx0_flat", "xx1_flat", "xx2_1d", "out_xx1", "w_bc_1d"):
+        check_array(result[name], reference[name], name, device=False)
+    for name in ("w_int_2d", "src_3d"):
+        check_array(result[name], reference[name], name)
+    for group in ("pde", "rob"):
+        assert result[group].keys() == reference[group].keys()
+        for name, expected in reference[group].items():
+            if name != "src_modes":
+                check_array(result[group][name], expected, f"{group}.{name}")
+    # A symmetry-forbidden mode can cancel at machine precision even where the
+    # unregularized source is large. Use the local monopole as its physical scale.
+    modes = reference["pde"]["src_modes"]
+    local_scale = np.maximum(np.abs(modes[0]), np.finfo(np.float64).tiny)
+    for m, (actual, expected) in enumerate(zip(result["pde"]["src_modes"], modes, strict=True)):
+        check_array(actual / local_scale, expected / local_scale, f"src_modes[{m}]")
 
 
 def test_three_patch_fit_and_frozen_correction_match_reference():

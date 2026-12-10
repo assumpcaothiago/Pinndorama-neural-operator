@@ -299,21 +299,22 @@ def _interior_row_weights_2d(
     n_phi: int,
     interior_weight: float,
     residual_weighting: str,
+    xp=np,
 ) -> np.ndarray:
     """Return 2D meridian residual row weights normalized by total 3D sample count."""
 
     scale = math.sqrt(float(interior_weight) / float(sin1.size * int(n_phi)))
     if residual_weighting == "unweighted":
-        return np.full_like(sin1, scale, dtype=np.float64)
+        return xp.full_like(sin1, scale, dtype=np.float64)
     if residual_weighting == "sqrt_axis_balanced":
-        return (scale / np.sqrt(np.maximum(sin1, 1.0e-6))).astype(
+        return (scale / xp.sqrt(xp.maximum(sin1, 1.0e-6))).astype(
             np.float64, copy=False
         )
     if residual_weighting == "cylindrical_axis_balanced":
-        denom = np.sqrt(np.maximum(tanh0, 1.0e-4) * np.maximum(sin1, 1.0e-6))
+        denom = xp.sqrt(xp.maximum(tanh0, 1.0e-4) * xp.maximum(sin1, 1.0e-6))
         return (scale / denom).astype(np.float64, copy=False)
     if residual_weighting == "axis_balanced":
-        return (scale / np.maximum(sin1, 1.0e-6)).astype(np.float64, copy=False)
+        return (scale / xp.maximum(sin1, 1.0e-6)).astype(np.float64, copy=False)
     raise ValueError(f"unknown residual_weighting: {residual_weighting!r}")
 
 
@@ -336,6 +337,7 @@ def _precompute_3d_grid_system(
     geometry: config.Geometry,
     physics: config.Physics,
     loss_cfg: config.MultistageLoss,
+    xp=np,
 ) -> dict[str, Any]:
     g0, g1 = np.meshgrid(xx0_1d, xx1_1d, indexing="ij")
     xx0_flat = g0.reshape(-1)
@@ -344,13 +346,13 @@ def _precompute_3d_grid_system(
     out_xx1 = xx1_1d.astype(np.float64, copy=False)
 
     pde = operator.precompute_2d_meridian_coefficients(
-        xx0_flat, xx1_flat, geometry, physics, compute_source=True, xp=np
+        xx0_flat, xx1_flat, geometry, physics, compute_source=True, xp=xp
     )
     rob = operator.precompute_outer_robin_2d_coefficients(
-        out_xx0, out_xx1, geometry, xp=np
+        out_xx0, out_xx1, geometry, xp=xp
     )
     src_3d = operator.evaluate_source_coeff_on_phi_grid(
-        pde["src_modes"], xx2_1d, xp=np
+        pde["src_modes"], xx2_1d, xp=xp
     )
     w_int_2d = _interior_row_weights_2d(
         pde["sin1"],
@@ -358,6 +360,7 @@ def _precompute_3d_grid_system(
         n_phi=xx2_1d.size,
         interior_weight=loss_cfg.interior_weight,
         residual_weighting=loss_cfg.residual_weighting,
+        xp=xp,
     )
     w_bc_1d = _outer_robin_weights_1d(
         out_xx1.size, xx2_1d.size, outer_robin_weight=loss_cfg.outer_robin_weight

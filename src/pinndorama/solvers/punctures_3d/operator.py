@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import math
 from typing import Any, Mapping
 
@@ -46,6 +47,26 @@ def precompute_2d_meridian_coefficients(
     polynomial in ``xx2`` for arbitrary 3D puncture momenta and spins.
     """
 
+    if xp is np:
+        return _meridian_coefficients(xx0, xx1, geometry, physics, compute_source=compute_source, xp=xp)
+    config.enable_jax_x64()
+    return _compiled_meridian(geometry, physics, compute_source)(xx0, xx1)
+
+
+@lru_cache(maxsize=16)
+def _compiled_meridian(geometry, physics, compute_source):
+    """Fuse the meridian coefficients and five-angle source projection on-device."""
+    import jax
+    import jax.numpy as jnp
+
+    @jax.jit
+    def coefficients(xx0, xx1):
+        return _meridian_coefficients(xx0, xx1, geometry, physics, compute_source=compute_source, xp=jnp)
+
+    return coefficients
+
+
+def _meridian_coefficients(xx0, xx1, geometry, physics, *, compute_source, xp):
     dtype = xp.float64
     xx0_flat = xp.asarray(xx0, dtype=dtype).reshape(-1)
     xx1_flat = xp.asarray(xx1, dtype=dtype).reshape(-1)
@@ -119,43 +140,38 @@ def precompute_2d_meridian_coefficients(
         config.enable_jax_x64()
         import jax.numpy as jnp
 
-        xx0_np = np.asarray(xx0_flat, dtype=np.float64)
-        xx1_np = np.asarray(xx1_flat, dtype=np.float64)
-        xx0_j = jnp.asarray(xx0_np, dtype=jnp.float64)
-        xx1_j = jnp.asarray(xx1_np, dtype=jnp.float64)
-        phi5 = np.linspace(-math.pi, math.pi, 5, endpoint=False, dtype=np.float64)
+        import jax
 
-        auu_slices: list[np.ndarray] = []
-        psi_bg_np: np.ndarray | None = None
-        for idx, phi_val in enumerate(phi5):
-            psi_j, auu_j = generated_expressions.source_terms_jax(
-                xx0_j,
-                xx1_j,
-                jnp.full(xx0_np.shape, float(phi_val), dtype=jnp.float64),
-                geometry,
-                physics,
-            )
-            if idx == 0:
-                psi_bg_np = np.asarray(psi_j, dtype=np.float64).reshape(-1)
-            auu_slices.append(np.asarray(auu_j, dtype=np.float64).reshape(-1))
-
-        assert psi_bg_np is not None
-        auu_mat = np.stack(auu_slices, axis=-1)
-        scale_j = 0.125 * np.asarray(vol_j, dtype=np.float64)
-        a0 = scale_j * np.mean(auu_mat, axis=-1)
-        a1c = scale_j * (0.4 * (auu_mat @ np.cos(phi5)))
-        a1s = scale_j * (0.4 * (auu_mat @ np.sin(phi5)))
-        a2c = scale_j * (0.4 * (auu_mat @ np.cos(2.0 * phi5)))
-        a2s = scale_j * (0.4 * (auu_mat @ np.sin(2.0 * phi5)))
-
+        phi5 = xp.asarray(np.linspace(-math.pi, math.pi, 5, endpoint=False, dtype=np.float64))
         if xp is np:
-            result["psi_background"] = psi_bg_np
-            result["src_modes"] = (a0, a1c, a1s, a2c, a2s)
+            # Legacy NumPy solvers and independent host audits use the pinned
+            # symbolic JAX source, then explicitly retrieve its sampled values.
+            x0, x1 = jnp.asarray(xx0_flat), jnp.asarray(xx1_flat)
+            auu_slices = []
+            for idx, phi_val in enumerate(phi5):
+                psi, auu = generated_expressions.source_terms_jax(
+                    x0, x1, jnp.full_like(x0, phi_val), geometry, physics)
+                if idx == 0:
+                    psi_background = jax.device_get(psi).reshape(-1)
+                auu_slices.append(jax.device_get(auu).reshape(-1))
+            auu_mat = np.stack(auu_slices, axis=-1)
         else:
-            result["psi_background"] = xp.asarray(psi_bg_np, dtype=dtype)
-            result["src_modes"] = tuple(
-                xp.asarray(mode, dtype=dtype) for mode in (a0, a1c, a1s, a2c, a2s)
-            )
+            def at_angle(phi):
+                return generated_expressions.source_terms_jax(
+                    xx0_flat, xx1_flat, jnp.full_like(xx0_flat, phi), geometry, physics)
+
+            psi, auu_mat = jax.vmap(at_angle, out_axes=-1)(phi5)
+            psi_background = psi[:, 0]
+
+        scale_j = 0.125 * vol_j
+        result["psi_background"] = psi_background
+        result["src_modes"] = (
+            scale_j * xp.mean(auu_mat, axis=-1),
+            scale_j * (0.4 * (auu_mat @ xp.cos(phi5))),
+            scale_j * (0.4 * (auu_mat @ xp.sin(phi5))),
+            scale_j * (0.4 * (auu_mat @ xp.cos(2.0 * phi5))),
+            scale_j * (0.4 * (auu_mat @ xp.sin(2.0 * phi5))),
+        )
 
     return result
 

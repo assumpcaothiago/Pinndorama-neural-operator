@@ -41,7 +41,7 @@ def _extend_to_outer_spheroid(rho, z, volume, *, outer_radius, focal_length, bal
     return rho * stretch, z * stretch, volume * stretch**2 * radial_derivative
 
 
-def build_global_patch_grid(run, stage_spec, patch_config, counts, *, shifted=False):
+def build_global_patch_grid(run, stage_spec, patch_config, counts, *, shifted=False, xp=np):
     """Construct C06's global operator with three-chart interior quadrature.
 
     The native objective averages (J_native R_H)² / D in native coordinates,
@@ -81,24 +81,24 @@ def build_global_patch_grid(run, stage_spec, patch_config, counts, *, shifted=Fa
         volumes.append(volume)
         active.append(rho.size * nphi)
     xx0, xx1 = (np.concatenate(values) for values in zip(*coords, strict=True))
-    pde = operator.precompute_2d_meridian_coefficients(xx0, xx1, run.geometry, run.physics)
+    pde = operator.precompute_2d_meridian_coefficients(xx0, xx1, run.geometry, run.physics, xp=xp)
     phi = multistage._cell_centers_1d(col.xx2_min, col.xx2_max, nphi)
     outer_theta = multistage._cell_centers_1d(col.xx1_min, col.xx1_max, int(stage_spec["Nxx1"]))
     if shifted:
         phi = multistage._midpoint_periodic_1d(phi, col.xx2_min, col.xx2_max)
         outer_theta = multistage._midpoint_1d(outer_theta, col.xx1_min, col.xx1_max)
     rob = operator.precompute_outer_robin_2d_coefficients(
-        np.full_like(outer_theta, col.xx0_max), outer_theta, run.geometry,
+        np.full_like(outer_theta, col.xx0_max), outer_theta, run.geometry, xp=xp,
     )
-    denominator = np.maximum(pde["tanh0"], 1e-4) * np.maximum(pde["sin1"], 1e-6)
-    weights = np.sqrt(
-        run.loss.interior_weight * np.concatenate(volumes)
+    denominator = xp.maximum(pde["tanh0"], 1e-4) * xp.maximum(pde["sin1"], 1e-6)
+    weights = xp.sqrt(
+        run.loss.interior_weight * xp.asarray(np.concatenate(volumes))
         / ((2 * math.pi**2) * denominator * pde["J"])
     )
     return {
         "xx0_flat": xx0, "xx1_flat": xx1, "out_xx1": outer_theta, "xx2_1d": phi,
         "xx0_max": col.xx0_max, "pde": pde, "rob": rob, "counts": tuple(active),
-        "src_3d": operator.evaluate_source_coeff_on_phi_grid(pde["src_modes"], phi),
+        "src_3d": operator.evaluate_source_coeff_on_phi_grid(pde["src_modes"], phi, xp=xp),
         "w_int_2d": weights,
         "w_bc_1d": multistage._outer_robin_weights_1d(
             outer_theta.size, nphi, outer_robin_weight=run.loss.outer_robin_weight,

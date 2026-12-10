@@ -19,7 +19,7 @@ import numpy as np
 from . import config, global_model, model, multistage, operator
 
 
-def _native_grids(run, spec):
+def _native_grids(run, spec, *, xp=np):
     col = run.collocation
     limits = [(col.xx0_min, col.xx0_max), (col.xx1_min, col.xx1_max),
               (col.xx2_min, col.xx2_max)]
@@ -29,7 +29,7 @@ def _native_grids(run, spec):
     shifted.append(multistage._midpoint_periodic_1d(centers[2], *limits[2]))
     return tuple(multistage._precompute_3d_grid_system(
         *axes, xx0_max=col.xx0_max, geometry=run.geometry, physics=run.physics,
-        loss_cfg=run.loss) for axes in (centers, shifted))
+        loss_cfg=run.loss, xp=xp) for axes in (centers, shifted))
 
 
 def _feature_indices(k_full, k_max, n_all, n_core):
