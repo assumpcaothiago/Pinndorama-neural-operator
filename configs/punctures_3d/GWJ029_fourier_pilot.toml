@@ -1,0 +1,4 @@
+# Retain every real Fourier channel through the maximum in the frozen parent.
+m_max = 8
+base = [288, 224, 48]
+fine = [432, 336, 64]

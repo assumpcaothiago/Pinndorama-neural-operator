@@ -9,8 +9,8 @@ from scipy.sparse.linalg import spsolve
 from . import coordinates, multistage, operator
 
 
-def _solve_raw_correction(grid, radial_step, polar_step, reaction, residual, robin_defect):
-    """Solve the phi-projected linearization for raw = delta_u * sqrt(1 + r²)."""
+def _raw_mode_matrix(grid, radial_step, polar_step, reaction, mode=0):
+    """Centered meridian operator for a single real Fourier amplitude of the raw field."""
     n0, n1 = len(grid["xx0_1d"]), len(grid["xx1_1d"])
     pde, robin = grid["pde"], grid["rob"]
     # Add one radial ghost ring for the second-order face Robin equation.
@@ -23,12 +23,16 @@ def _solve_raw_correction(grid, radial_step, polar_step, reaction, residual, rob
     a1 = pde["k11"] / polar_step**2
     b0 = pde["k0"] / (2 * radial_step)
     b1 = pde["k1"] / (2 * polar_step)
-    # Even reflection at the focal segment and both angular axes identifies
-    # the missing neighbor with the adjacent cell for an axisymmetric field.
+    # A reflection at the focal segment or either axis shifts phi by pi.
+    parity = -1 if mode % 2 else 1
     rows = [centers] * 5
     cols = [centers, left, centers + n1, down, up]
-    data = [pde["k_f"] + reaction * pde["inv_s"] - 2 * (a0 + a1),
-            a0 - b0, a0 + b0, a1 - b1, a1 + b1]
+    diagonal = pde["k_f"] + reaction * pde["inv_s"] - 2 * (a0 + a1)
+    if mode:
+        diagonal -= mode**2 * pde["k22"]
+    data = [diagonal, (a0 - b0) * np.where(centers < n1, parity, 1), a0 + b0,
+            (a1 - b1) * np.where(centers == down, parity, 1),
+            (a1 + b1) * np.where(centers == up, parity, 1)]
 
     boundary = cells[-1]
     # The face field and tangential derivative are the averages of the last
@@ -37,11 +41,18 @@ def _solve_raw_correction(grid, radial_step, polar_step, reaction, residual, rob
         rows.extend([boundary] * 3)
         cols.extend([ring, np.maximum(ring[0], ring - 1), np.minimum(ring[-1], ring + 1)])
         data.extend([0.5 * robin["rob_cf"] + sign * robin["rob_c0"] / radial_step,
-                     -robin["rob_c1"] / (4 * polar_step), robin["rob_c1"] / (4 * polar_step)])
+                     -robin["rob_c1"] / (4 * polar_step) * np.where(ring == ring[0], parity, 1),
+                     robin["rob_c1"] / (4 * polar_step) * np.where(ring == ring[-1], parity, 1)])
 
-    matrix = coo_matrix((np.concatenate(data), (np.concatenate(rows), np.concatenate(cols))),
+    return coo_matrix((np.concatenate(data), (np.concatenate(rows), np.concatenate(cols))),
                         shape=(cells.size, cells.size)).tocsc()
-    raw = spsolve(matrix, -np.concatenate([residual, robin_defect]))[:centers.size]
+
+
+def _solve_raw_correction(grid, radial_step, polar_step, reaction, residual, robin_defect):
+    """Solve the phi-projected linearization for raw = delta_u * sqrt(1 + r²)."""
+    matrix = _raw_mode_matrix(grid, radial_step, polar_step, reaction)
+    n0, n1 = len(grid["xx0_1d"]), len(grid["xx1_1d"])
+    raw = spsolve(matrix, -np.concatenate([residual, robin_defect]))[:n0*n1]
     if not np.all(np.isfinite(raw)):
         raise FloatingPointError("nonfinite coarse linearized correction")
     return raw.reshape(n0, n1)

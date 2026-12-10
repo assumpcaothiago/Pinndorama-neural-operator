@@ -648,6 +648,11 @@ def _base_state_for_grid(
             du, dlin, dbc = _eval_azimuthal_stage_on_tensor_grid(
                 w_vec, theta, stage, grid, eps=eps_s
             )
+        elif arch == "rf_tanh_3d" and stage["m_phi_max"] == 0:
+            # Every azimuth has the same frozen field, PDE jet and Robin trace.
+            field, linear, robin = axisymmetric_readout.meridian_basis(theta, stage, grid)
+            amplitudes = eps_s * w_vec
+            du, dlin, dbc = ((amplitudes @ basis)[:, None] for basis in (field, linear, robin))
         else:
             du, dlin, dbc = _eval_rf3d_stage_on_tensor_grid(
                 w_vec, theta, stage, grid, eps=eps_s
