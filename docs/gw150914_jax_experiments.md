@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** Running GWJ-001. The dedicated experiment branch is published. The first question is whether the float64 JAX residual and Robin operator reproduce the trusted three-patch implementation on a known field. The baseline source revision is `15f4f14001efd63bc8ceb82e51cdf714d0831629`. Historical spectral measurements are in the [multipatch experiment log](punctures_3d_multipatch_experiments.md). The [execution roadmap](3d_puncture_operator_execution_roadmap.md) defines the training target, review points and stopping rule.
+**Status:** GWJ-002 running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -29,3 +29,9 @@ PYTHONPATH=src "$PY" -m pytest -q tests/test_punctures_3d_multipatch.py
 ```
 
 The MP01 TP60 and TP72 binaries and their sidecars are retained in `runs/gwj/references/`. SHA-256 in binary/sidecar order is `441204821d4957ed86f2747f2c69c5787f641d07650594835811b5980c7f18aa` / `ed50db887610ad23764f603c6dfe2f5da0c5e7fdec47b2c284d2624e19c60072` for TP60 and `62e2f391126c81b759d0b4a65df48d0137f18f800abe69113836a1b1a4ff3060` / `8fb1a993c7a02f1585d5b849f77e56cde0c2beef45e7765055f5b401ed0935a9` for TP72.
+
+GWJ-001 passed at 14:59 UTC, 17 tests in 6.22 s. This establishes a working numerical comparator. The next test checks the production JAX formulas rather than repeating the spectral fit.
+
+## GWJ-002 — JAX operator parity
+
+Opened 15:01 UTC. Revision `28836545d3fb8cc1b5f4a1ce7c3aac6cea2e5f54`. Use the detached source and local float64 JAX CPU. Run `PYTHONPATH=src "$PY" -m pytest -q tests/test_gwj_operator.py` and compile the changed modules. Require the blended Cartesian Laplacian to match a fourth-order stencil in both transition annuli and at the centers, and the Robin and weighted nonlinear source rows and JVP to match the analytic/NumPy controls. This changes the implementation of the derivatives and retains the MP01 equation and quadrature.
