@@ -4,7 +4,7 @@ from pathlib import Path
 import time
 
 from ...reproducibility.compare import atomic_json
-from . import checkpoint, jax_checkpoint, jax_fit, jax_grid, jax_model
+from . import jax_checkpoint, jax_fit, jax_grid, jax_model
 
 
 def train(run, output_dir, resume_checkpoint=None):
@@ -34,6 +34,13 @@ def train(run, output_dir, resume_checkpoint=None):
                 zero_readout=i > 0,
             )
         active, fit = jax_fit.fit_stage(run, i, active, previous, train_rows)
+        if spec.readout_steps:
+            from . import jax_readout
+
+            active, fit["readout"] = jax_readout.refine(
+                run, i, active, previous, train_rows,
+                steps=spec.readout_steps, svd_rel_cutoff=spec.readout_cutoff,
+            )
         stages.append(active)
         audit = jax_fit.audit(run, previous + [(active, spec.scale)], audit_rows)
         history.append(

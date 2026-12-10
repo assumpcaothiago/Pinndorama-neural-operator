@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-005A/B running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-005 closed. GWJ-003 remains the better development checkpoint. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -63,3 +63,5 @@ GWJ-004 ended 15:05 UTC. At radius 15 on the 96 grid the stage errors were 0.805
 ## GWJ-005 — Equal-time control and deterministic optimizer
 
 Opened 15:06 UTC. Tested revision `beac7a6ea7f22eb89ba54343d1c715d6d2ac191b`. Compile the changed modules and repeat the GWJ-003 focused tests. Run A then B in separate cold processes, each with the train and 96-grid scoring commands of GWJ-003. A uses `OUT="$RUN/GWJ-005A"`, `GWJ_control.toml`, and `--resume-checkpoint "$RUN/GWJ-003/checkpoint_stage_01.npz"`: give the single stage the observed 2.195 s stage-two fit budget. B uses `OUT="$RUN/GWJ-005B"`, `GWJ02.toml`, and `--resume-checkpoint "$RUN/GWJ-003/checkpoint_final.npz"`: fit the active correction on all existing weighted rows with 150 L-BFGS iterations and 240 evaluations maximum. Keep the architecture, physics, collocation and development aperture fixed. Compare field errors, residuals, and actual incremental wall time. Audit grid drift and full-domain error for B on the 128 grid as in GWJ-004.
+
+GWJ-005 ended 15:08 UTC. Compilation and 22 focused tests passed in 10.77 s. The stage-1 control A ran 359 Adam updates in 2.196 s and reached 0.80240 inside radius 15, versus 0.79338 for the 2.195 s stage-2 fit. This is a modest advantage at one seed. Its PDE norm was 0.21380, Robin 3.00e-8, and minimum ψ 1.00000061. Control SHA-256 `871ce878cfc5874574a6e96640b10a2da21ff56d059137a273e09cab69795218`. B completed 150 L-BFGS iterations / 160 evaluations in 16.42 s (20.59 s through development scoring). Training loss decreased from 0.04485 to 0.01818 and off-grid PDE norm fell to 0.14594. The field error worsened to 0.84463 (0.84466 on the finer inner grid, 0.88107 full domain). SHA-256 `12013b930cdb414a1afe29e3c2f3ee423f4565e81df5fa7aac5aabf335dc719e`. Reject B; the issue persists without minibatch noise. Follow the independent review's proposed exact-subspace diagnostic: optimize only the last neural readout on the full grid, and compare the outer monopole to the enclosed nonlinear source on two quadratures.

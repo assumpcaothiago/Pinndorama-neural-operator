@@ -1,0 +1,108 @@
+"""Check the integral Hamiltonian constraint and outer Robin monopole of a JAX checkpoint."""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict
+import math
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from ...reproducibility.compare import atomic_json
+from . import checkpoint, jax_checkpoint, jax_config, jax_grid, jax_model, multistage, operator
+
+
+def source_monopole(patches, density):
+    """Integrate N dV / (4π) with the physical measure covered once across all charts."""
+    result = 0.0
+    for patch, values in zip(patches, density, strict=True):
+        dvolume = patch["p_coverage"] * patch["J"] * patch["dxi"]
+        result += np.sum(dvolume[:, None] * values)
+    return float(result / (4.0 * math.pi))
+
+
+def surface_monopoles(value_fn, xyz, radius, domega_fraction):
+    """Return R〈u〉 and the outward derivative flux −R²〈∂r u〉 on one sphere.
+
+    domega_fraction contains dΩ / (4π). The derivative tangent is x = R n.
+    """
+    points = jnp.asarray(xyz)
+    values, r_du_dr = jax.jvp(value_fn, (points,), (points,))
+    return (
+        float(radius * np.dot(domega_fraction, np.asarray(values))),
+        float(-radius * np.dot(domega_fraction, np.asarray(r_du_dr))),
+    )
+
+
+def measure(run, stages):
+    config_grid = asdict(run.collocation)
+    grid = multistage.get_grid_system(
+        **config_grid, geometry=run.geometry, physics=run.physics, loss_cfg=run.loss,
+        kind="audit",
+    )
+    phi = grid["phi_1d"]
+    density = []
+    for patch, source in zip(grid["patches"], grid["sources"], strict=True):
+        pu = patch["pu"]
+        xyz = jax_grid._cartesian(pu["rho"], pu["z"], phi)
+        u = jax_checkpoint.predict(run, stages, xyz).reshape(-1, phi.size)
+        nonlinear, _, positive, _ = operator.evaluate_nonlinear_source_and_du(u, source)
+        if not positive:
+            raise ValueError("nonpositive conformal factor in flux integration")
+        density.append(nonlinear)
+    amp_source = source_monopole(grid["patches"], density)
+
+    robin = grid["rob"]
+    xyz = jax_grid._cartesian(robin["r"] * robin["sin_theta"], robin["r"] * robin["cos_theta"], phi)
+    dtheta = math.pi / run.collocation.ext_n1
+    domega = np.repeat(robin["sin_theta"] * dtheta * grid["dphi"] / (4.0 * math.pi), phi.size)
+    radius = run.geometry.AMAX
+    amp_robin = 0.0
+    amp_flux = 0.0
+    for stage, spec in zip(stages, run.stages):
+        values, _, _ = jax_model.make_stage_functions(run.geometry, run.physics, spec.scale)
+        a, f = surface_monopoles(lambda x: values(stage, x), xyz, radius, domega)
+        amp_robin += a
+        amp_flux += f
+    return {
+        "grid_kind": "one_third_cell_offset",
+        "collocation": config_grid,
+        "outer_radius": radius,
+        "solid_angle_over_4pi": float(np.sum(domega)),
+        "source_integral_over_4pi": amp_source,
+        "minus_outward_flux_over_4pi": amp_flux,
+        "outer_robin_amplitude": amp_robin,
+        # ∫ R_H dV / (4π) = ∫ N dV / (4π) − (−∮ ∂r u dS / (4π)).
+        "hamiltonian_source_minus_flux": amp_source - amp_flux,
+        # R〈R ∂r u + u〉 on the finite sphere.
+        "boundary_robin_minus_flux": amp_robin - amp_flux,
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--checkpoint", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    for key in ("Nxx0", "Nxx1", "Nxx2"):
+        parser.add_argument(f"--{key}", type=int)
+    args = parser.parse_args(argv)
+    run = jax_config.with_overrides(
+        jax_config.load(args.config), Nxx0=args.Nxx0, Nxx1=args.Nxx1, Nxx2=args.Nxx2,
+    )
+    stages, _, digest = jax_checkpoint.load(run, args.checkpoint)
+    metrics = measure(run, stages)
+    atomic_json(args.output, {
+        "checkpoint_sha256": digest,
+        "config_sha256": checkpoint.sha256(args.config),
+        "physics": run.physics.to_dict(),
+        **metrics,
+    })
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

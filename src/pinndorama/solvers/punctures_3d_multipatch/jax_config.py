@@ -25,6 +25,8 @@ class NeuralStage:
     lbfgs_gtol: float = 1e-12
     lbfgs_ftol: float = 0.0
     lbfgs_line_search: int = 12
+    readout_steps: int = 0
+    readout_cutoff: float = 1e-10
 
 
 @dataclass(frozen=True)
@@ -69,12 +71,21 @@ class NeuralRun:
             },
             "collocation": {"sampling": "cell_centered", **asdict(self.collocation)},
             "training": {
-                "optimizer": "adam_lbfgs" if any(s.lbfgs_steps for s in self.stages) else "adam",
+                "optimizer": _optimizer_name(self.stages),
                 "seed": self.seed,
                 "batch_size": self.batch_size,
                 "resume_mode": self.resume_mode,
             },
         }
+
+
+def _optimizer_name(stages):
+    parts = ["adam"]
+    if any(stage.lbfgs_steps for stage in stages):
+        parts.append("lbfgs")
+    if any(stage.readout_steps for stage in stages):
+        parts.append("readout")
+    return "_".join(parts)
 
 
 def _positive_int(table: Mapping[str, Any], key: str, section: str) -> int:
@@ -93,7 +104,7 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         "lbfgs_line_search",
     }
     config._check_keys(table, section, {"width", "depth", "rank", "scale", "steps", "learning_rate"},
-                       lbfgs_fields | {"max_seconds"})
+                       lbfgs_fields | {"max_seconds", "readout_steps", "readout_cutoff"})
     scale = config._require_float(table, "scale", section)
     learning_rate = config._require_float(table, "learning_rate", section)
     if min(scale, learning_rate) <= 0:
@@ -112,9 +123,16 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
             lbfgs[key] = config._require_float(table, key, section)
             if lbfgs[key] < 0:
                 raise ValueError(f"{section}.{key} must be nonnegative")
+    readout = {}
+    if "readout_steps" in table or "readout_cutoff" in table:
+        readout["readout_steps"] = _positive_int(table, "readout_steps", section)
+        cutoff = config._require_float(table, "readout_cutoff", section)
+        if not 0 < cutoff < 1:
+            raise ValueError(f"{section}.readout_cutoff must be between zero and one")
+        readout["readout_cutoff"] = cutoff
     steps = config._require_int(table, "steps", section)
-    if steps < 0 or (steps == 0 and not lbfgs):
-        raise ValueError(f"{section} needs at least one Adam or L-BFGS step")
+    if steps < 0 or (steps == 0 and not lbfgs and not readout):
+        raise ValueError(f"{section} needs at least one configured fitting step")
     max_seconds = None
     if "max_seconds" in table:
         max_seconds = config._require_float(table, "max_seconds", section)
@@ -129,6 +147,7 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         learning_rate=learning_rate,
         max_seconds=max_seconds,
         **lbfgs,
+        **readout,
     )
 
 
@@ -189,7 +208,7 @@ def load(path: str | Path) -> NeuralRun:
     config._check_keys(
         training, "training", {"optimizer", "seed", "batch_size"}, {"resume_mode"}
     )
-    optimizer = "adam_lbfgs" if any(stage.lbfgs_steps for stage in stages) else "adam"
+    optimizer = _optimizer_name(stages)
     if training["optimizer"] != optimizer:
         raise ValueError(f"training.optimizer must be {optimizer!r} for the configured stages")
     seed = config._require_int(training, "seed", "training")
