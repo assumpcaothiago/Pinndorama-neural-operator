@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-002 passed. Preparing the first JAX training run. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-003 running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -37,3 +37,17 @@ GWJ-001 passed at 14:59 UTC, 17 tests in 6.22 s. This establishes a working nume
 Opened 15:01 UTC. Revision `28836545d3fb8cc1b5f4a1ce7c3aac6cea2e5f54`. Use the detached source and local float64 JAX CPU. Run `PYTHONPATH=src "$PY" -m pytest -q tests/test_gwj_operator.py` and compile the changed modules. Require the blended Cartesian Laplacian to match a fourth-order stencil in both transition annuli and at the centers, and the Robin and weighted nonlinear source rows and JVP to match the analytic/NumPy controls. This changes the implementation of the derivatives and retains the MP01 equation and quadrature.
 
 GWJ-002 passed at 15:01 UTC. Compilation succeeded and all three tests passed in 1.20 s. The nonlinear rows and their amplitude derivative agreed with the canonical implementation within `rtol=1e-12, atol=1e-14`; the manufactured Laplacian passed `rtol=1e-7, atol=3e-9`. These tests establish formula parity. They leave representation error and optimizer convergence open. Next, train two small stages and score both against independent field values.
+
+## GWJ-003 — First staged neural fit
+
+Opened 15:03 UTC. Pinned `fe2fa765338676f71d01974d2e4c24d1384a8a0f`. Change from GWJ-002 adds the trainable Cartesian branch/trunk, frozen derivative cache, Adam, versioned NPZ and the normal train/evaluate/score dispatch. GWJ01 imports MP01 first-order Robin physics and geometry. Use seed 507, width 24, depth 2, rank 12, batch 256, 1000+500 updates and stage scales 1 and 0.1. Record stagewise development field errors against TP72 on 96 × 96 × 24 at radius 15, the TP60 drift, and off-grid checks. Target a better field after stage 2 with positive ψ. Use full public reload/compatibility smokes. The reserved 256 × 256 × 64 grid is excluded from tuning.
+
+```bash
+CFG=configs/punctures_3d_multipatch/GWJ01.toml
+OUT="$RUN/GWJ-003"
+"$PY" -m pytest -q tests/test_gwj_neural.py tests/test_gwj_operator.py tests/test_punctures_3d_multipatch.py
+"$PY" -m pinndorama.solvers.punctures_3d_multipatch.train --config "$CFG" --output-dir "$OUT"
+"$PY" -m pinndorama.solvers.punctures_3d_multipatch.relative_l2_twopunctures "$OUT"/checkpoint_stage_*.npz --config "$CFG" --tp-binary "$RUN/references/mp01_72x72x32.bin" --tp-reference-config "$RUN/references/mp01_72x72x32.tp_reference.toml" --other-tp-binary "$RUN/references/mp01_60x60x28.bin" --python-cancellation-free-tp --Nxx0 96 --Nxx1 96 --Nxx2 24 --radius 15 --output "$OUT/dev.tsv"
+```
+
+Store output and the process identifier under `runs/gwj/GWJ-003/`. Include cold process start, checkpoint writes and development scoring in elapsed time.
