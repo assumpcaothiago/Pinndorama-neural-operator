@@ -87,6 +87,54 @@ def even_legendre_basis_and_jets(
     return g, g_ds, g_d2s, g_ds_over_s
 
 
+def shifted_legendre_basis_and_jets(
+    t: np.ndarray, n_rad: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return ``(g, g_dt, g_d2t)`` for ``g_k(t) = sqrt(2k+1) P_k(2t - 1)`` on ``t in [0, 1]``."""
+
+    t_arr = np.asarray(t, dtype=np.float64).reshape(-1)
+    n_pts = t_arr.size
+    n_rad = int(n_rad)
+    if n_rad < 1:
+        raise ValueError("n_rad must be >= 1")
+
+    x = 2.0 * t_arr - 1.0
+    g = np.empty((n_rad, n_pts), dtype=np.float64)
+    g_dt = np.empty((n_rad, n_pts), dtype=np.float64)
+    g_d2t = np.empty((n_rad, n_pts), dtype=np.float64)
+
+    p_prev = np.ones(n_pts, dtype=np.float64)
+    dp_prev = np.zeros(n_pts, dtype=np.float64)
+    d2p_prev = np.zeros(n_pts, dtype=np.float64)
+    g[0] = p_prev
+    g_dt[0] = dp_prev
+    g_d2t[0] = d2p_prev
+    if n_rad == 1:
+        return g, g_dt, g_d2t
+
+    p_cur = x.copy()
+    dp_cur = np.ones(n_pts, dtype=np.float64)
+    d2p_cur = np.zeros(n_pts, dtype=np.float64)
+    s3 = math.sqrt(3.0)
+    g[1] = s3 * p_cur
+    g_dt[1] = 2.0 * s3 * dp_cur
+    g_d2t[1] = 0.0
+
+    for k in range(1, n_rad - 1):
+        p_next = ((2 * k + 1) * x * p_cur - k * p_prev) / float(k + 1)
+        dp_next = (2 * k + 1) * p_cur + dp_prev
+        d2p_next = (2 * k + 1) * dp_cur + d2p_prev
+        p_prev, p_cur = p_cur, p_next
+        dp_prev, dp_cur = dp_cur, dp_next
+        d2p_prev, d2p_cur = d2p_cur, d2p_next
+        norm = math.sqrt(float(2 * (k + 1) + 1))
+        g[k + 1] = norm * p_cur
+        g_dt[k + 1] = 2.0 * norm * dp_cur
+        g_d2t[k + 1] = 4.0 * norm * d2p_cur
+
+    return g, g_dt, g_d2t
+
+
 def normalized_associated_legendre_and_sin_dtheta(
     cos_theta: np.ndarray, sin_theta: np.ndarray, l_max: int, m: int
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -162,6 +210,8 @@ def ball_cusp_powers_for_l(l_val: int, stage_spec: Mapping[str, Any]) -> tuple[i
 
     if not bool(stage_spec["cusp_enrichment"]):
         return ()
+    if str(stage_spec.get("cusp_kind", "polynomial")) != "polynomial":
+        return ()
     cusp_l_max = int(stage_spec["cusp_l_max"])
     cusp_n_max = int(stage_spec["cusp_n_max"])
     if l_val > cusp_l_max:
@@ -172,6 +222,24 @@ def ball_cusp_powers_for_l(l_val: int, stage_spec: Mapping[str, Any]) -> tuple[i
     if start > cusp_n_max:
         return ()
     return tuple(range(start, cusp_n_max + 1, 2))
+
+
+def ball_spectral_cusp_n_rad_for_l(
+    l_val: int, m: int, stage_spec: Mapping[str, Any]
+) -> int:
+    """Return spectral odd-parity cusp radial count for ball harmonic ``(l, m)``."""
+
+    if not bool(stage_spec["cusp_enrichment"]):
+        return 0
+    if str(stage_spec.get("cusp_kind", "polynomial")) != "spectral":
+        return 0
+    cusp_l_max = int(stage_spec["cusp_l_max"])
+    if l_val > cusp_l_max:
+        return 0
+    base_n = int(stage_spec.get("cusp_n_rad", 0))
+    if base_n <= 0:
+        return 0
+    return base_n if m <= 4 else max(4, (3 * base_n) // 4)
 
 
 def mode_patch_descriptors(
@@ -191,6 +259,8 @@ def mode_patch_descriptors(
     ext_l_full = int(stage_spec["ext_l_full"])
     ext_l_max = int(stage_spec["ext_l_max"])
     ext_tail = bool(stage_spec["ext_tail_feature"])
+    ext_mp_n_rad = int(stage_spec.get("ext_mp_n_rad", 0))
+    ext_mp_l_max = int(stage_spec.get("ext_mp_l_max", 0))
 
     # Gentle radial tapering for higher m while preserving full coverage on m <= 4.
     if m <= 4:
@@ -200,6 +270,8 @@ def mode_patch_descriptors(
         b_lmax = ball_l_max
         e_lmax = ext_l_max
         e_lfull = ext_l_full
+        emp_n = ext_mp_n_rad
+        emp_lmax = ext_mp_l_max
     else:
         b_n = max(4, (3 * ball_n_rad) // 4)
         e_in = max(6, (3 * ext_n_rad_inner) // 4)
@@ -207,6 +279,8 @@ def mode_patch_descriptors(
         b_lmax = max(m, ball_l_max)
         e_lmax = max(m, min(ext_l_max, max(m + 8, (3 * ext_l_max) // 4)))
         e_lfull = min(ext_l_full, e_lmax)
+        emp_n = max(4, (3 * ext_mp_n_rad) // 4) if ext_mp_n_rad > 0 else 0
+        emp_lmax = ext_mp_l_max
 
     blocks: list[dict[str, Any]] = []
     offset = 0
@@ -237,6 +311,19 @@ def mode_patch_descriptors(
                     }
                 )
                 offset += len(cusp_ns)
+            cusp_spec_n = ball_spectral_cusp_n_rad_for_l(l_val, m, stage_spec)
+            if cusp_spec_n > 0:
+                blocks.append(
+                    {
+                        "patch": patch,
+                        "l": l_val,
+                        "kind": "cusp_spectral",
+                        "n_rad": cusp_spec_n,
+                        "start": offset,
+                        "stop": offset + cusp_spec_n,
+                    }
+                )
+                offset += cusp_spec_n
 
     for l_val in range(m, e_lmax + 1):
         n_r = e_in if l_val <= e_lfull else e_out
@@ -262,6 +349,21 @@ def mode_patch_descriptors(
                 }
             )
             offset += 1
+
+    if emp_n > 0 and emp_lmax >= m:
+        for patch in ("ext_p0", "ext_p1"):
+            for l_val in range(m, emp_lmax + 1):
+                blocks.append(
+                    {
+                        "patch": patch,
+                        "l": l_val,
+                        "kind": "ext_mp",
+                        "n_rad": emp_n,
+                        "start": offset,
+                        "stop": offset + emp_n,
+                    }
+                )
+                offset += emp_n
 
     return blocks
 
@@ -311,6 +413,7 @@ def eval_stage_values_meridian_channel(
         return np.zeros(n_pts, dtype=np.float64)
 
     f_tot = np.zeros(n_pts, dtype=np.float64)
+    u_direct = np.zeros(n_pts, dtype=np.float64)
 
     for patch in ("ball_0", "ball_1", "ext"):
         patch_blocks = [b for b in blocks if b["patch"] == patch]
@@ -347,7 +450,10 @@ def eval_stage_values_meridian_channel(
         sa_th = sin_loc[active]
         s_a = coordinates.sinh_map_s_from_r(ra, length=length, width=width)
 
-        max_n_rad = max((b["n_rad"] for b in patch_blocks if b["kind"] == "smooth"), default=1)
+        max_n_rad = max(
+            (b["n_rad"] for b in patch_blocks if b["kind"] in ("smooth", "cusp_spectral")),
+            default=1,
+        )
         l_max_p = max(b["l"] for b in patch_blocks)
         g_rad, _, _, _ = even_legendre_basis_and_jets(s_a, max_n_rad)
         plm, _ = normalized_associated_legendre_and_sin_dtheta(ca, sa_th, l_max_p, m)
@@ -370,6 +476,10 @@ def eval_stage_values_meridian_channel(
                 for coef, pwr in zip(w_b, b["powers"]):
                     if coef != 0.0:
                         rad_val += float(coef) * (rho_dim**pwr)
+            elif b["kind"] == "cusp_spectral":
+                p_exp = 3 if l_val <= 1 else 1
+                s_pow = (s_a * s_a * s_a) if p_exp == 3 else s_a
+                rad_val = (sigma**l_val) * s_pow * (w_b @ g_rad[: b["n_rad"]])
             elif b["kind"] == "tail":
                 assert inv_s_glob is not None
                 rad_val = float(w_b[0]) * (sigma**l_val) * inv_s_glob
@@ -379,8 +489,42 @@ def eval_stage_values_meridian_channel(
 
         f_tot[active] += chi[active] * f_patch
 
+    # Puncture-centered exterior inverse-radius multipoles active on chi_ext > 0.
+    chi_ext = pu["chi_ext"]
+    active_ext = chi_ext > 0.0
+    if np.any(active_ext):
+        for patch in ("ext_p0", "ext_p1"):
+            patch_blocks = [b for b in blocks if b["patch"] == patch]
+            if not patch_blocks:
+                continue
+            if not any(np.any(w_ch[b["start"] : b["stop"]] != 0.0) for b in patch_blocks):
+                continue
+            if patch == "ext_p0":
+                ra = pu["r_0"][active_ext]
+                ca = pu["cos_0"][active_ext]
+                sa_th = pu["sin_0"][active_ext]
+                r1_scale = geometry.R1_0
+            else:
+                ra = pu["r_1"][active_ext]
+                ca = pu["cos_1"][active_ext]
+                sa_th = pu["sin_1"][active_ext]
+                r1_scale = geometry.R1_1
+            t_a = r1_scale / ra
+            max_n_t = max(b["n_rad"] for b in patch_blocks)
+            l_max_mp = max(b["l"] for b in patch_blocks)
+            g_t, _, _ = shifted_legendre_basis_and_jets(t_a, max_n_t)
+            plm, _ = normalized_associated_legendre_and_sin_dtheta(ca, sa_th, l_max_mp, m)
+            u_mp = np.zeros(ra.size, dtype=np.float64)
+            for b in patch_blocks:
+                w_b = w_ch[b["start"] : b["stop"]]
+                if not np.any(w_b != 0.0):
+                    continue
+                l_val = b["l"]
+                u_mp += ((t_a ** (l_val + 1)) * (w_b @ g_t[: b["n_rad"]])) * plm[l_val - m]
+            u_direct[active_ext] += chi_ext[active_ext] * u_mp
+
     w_env = 1.0 / np.sqrt(1.0 + pu["r_ext"] * pu["r_ext"])
-    return w_env * f_tot
+    return w_env * f_tot + u_direct
 
 
 def forward_cartesian_numpy(

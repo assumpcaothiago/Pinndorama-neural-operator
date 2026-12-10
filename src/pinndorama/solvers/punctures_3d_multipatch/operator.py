@@ -377,6 +377,71 @@ def _radial_cusp_jets(
     return r_val, dr_val, r_over_r, lap_val
 
 
+def _radial_spectral_cusp_jets(
+    s: np.ndarray,
+    r: np.ndarray,
+    dr_ds: np.ndarray,
+    d2r_ds2: np.ndarray,
+    s_over_r_dr: np.ndarray,
+    g: np.ndarray,
+    g_ds: np.ndarray,
+    g_d2s: np.ndarray,
+    g_ds_over_s: np.ndarray,
+    l_val: int,
+    r0_scale: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Return singularity-free ``(R, dR_dr, R_over_r, lap_R_radial)`` for ``sigma^l s^p g_n(s)``.
+
+    Uses ``p = 3`` for ``l <= 1`` (matching ``r^3`` at ``l=0`` and ``r^4`` at ``l=1``) and
+    ``p = 1`` for ``l >= 2`` (matching ``r^{l+1}`` for all ``l >= 2``), keeping every
+    basis function ``C^2`` and every Laplacian term bounded at ``r = 0``.
+    """
+
+    if l_val <= 1:
+        s2 = s * s
+        s3 = s2 * s
+        h = s3[None, :] * g
+        h_ds = (3.0 * s2)[None, :] * g + s3[None, :] * g_ds
+        h_d2s = (6.0 * s)[None, :] * g + (6.0 * s2)[None, :] * g_ds + s3[None, :] * g_d2s
+        h_ds_over_s = (3.0 * s)[None, :] * g + s2[None, :] * g_ds
+        return _radial_solid_harmonic_jets(
+            r, dr_ds, d2r_ds2, s_over_r_dr, h, h_ds, h_d2s, h_ds_over_s, l_val, r0_scale
+        )
+
+    r0_sq = float(r0_scale * r0_scale)
+    r2 = r * r
+    denom = r2 + r0_sq
+    inv_denom = 1.0 / denom
+    sqrt_denom = np.sqrt(denom)
+    sigma = r / sqrt_denom
+
+    inv_dr = 1.0 / dr_ds
+    inv_dr2 = inv_dr * inv_dr
+    h = s[None, :] * g
+    h_ds = g + s[None, :] * g_ds
+    h_d2s = 2.0 * g_ds + s[None, :] * g_d2s
+    h_dr = h_ds * inv_dr[None, :]
+    h_d2r = h_d2s * inv_dr2[None, :] - h_ds * (d2r_ds2 * inv_dr2 * inv_dr)[None, :]
+
+    sig_l = sigma**l_val
+    sig_lm1 = sigma ** (l_val - 1)
+    r_val = sig_l[None, :] * h
+    r_over_r = (sig_lm1 / sqrt_denom)[None, :] * h
+    dsig_l_dr = float(l_val) * sig_lm1 * r0_sq / (denom * sqrt_denom)
+    dr_val = dsig_l_dr[None, :] * h + sig_l[None, :] * h_dr
+
+    c_first = 2.0 * (r2 + float(l_val + 1) * r0_sq) * inv_denom
+    c_zero = (
+        float(l_val * (2 * l_val + 3)) * r0_sq + float(l_val * (l_val + 1)) * r2
+    ) * (inv_denom * inv_denom)
+    # sigma^l * (h_dr / r) = (sigma^{l-1} / sqrt(r^2 + R0^2)) * h_dr — bounded for l >= 2!
+    lap_val = (
+        sig_l[None, :] * (h_d2r - c_zero[None, :] * h)
+        + ((sig_lm1 / sqrt_denom) * c_first)[None, :] * h_dr
+    )
+    return r_val, dr_val, r_over_r, lap_val
+
+
 def build_mode_blended_basis_on_meridian(
     m: int,
     stage_spec: Mapping[str, Any],
@@ -471,7 +536,7 @@ def build_mode_blended_basis_on_meridian(
             s_a, length=length, width=width
         )
         max_n_rad = max(
-            (blk["n_rad"] for blk in patch_blocks if blk["kind"] == "smooth"),
+            (blk["n_rad"] for blk in patch_blocks if blk["kind"] in ("smooth", "cusp_spectral")),
             default=1,
         )
         l_max_p = max(blk["l"] for blk in patch_blocks)
@@ -553,6 +618,21 @@ def build_mode_blended_basis_on_meridian(
                 r_f, dr_f, r_over_r_f, lap_r_f = _radial_cusp_jets(
                     ra, l_val, blk["powers"], r0_scale
                 )
+            elif blk["kind"] == "cusp_spectral":
+                n_r = blk["n_rad"]
+                r_f, dr_f, r_over_r_f, lap_r_f = _radial_spectral_cusp_jets(
+                    s_a,
+                    ra,
+                    dr_ds_a,
+                    d2r_ds2_a,
+                    srd_a,
+                    g_rad[:n_r],
+                    g_ds[:n_r],
+                    g_d2s[:n_r],
+                    g_ds_over_s[:n_r],
+                    l_val,
+                    r0_scale,
+                )
             elif blk["kind"] == "tail":
                 r_f, dr_f, r_over_r_f, lap_r_f = _radial_tail_jets(
                     ra, l_val, r0_scale
@@ -606,6 +686,103 @@ def build_mode_blended_basis_on_meridian(
             u_mat[s0_idx:s1_idx, active] = u_blk
             lap_mat[s0_idx:s1_idx, active] = lap_u_blk
 
+    # Puncture-centered exterior inverse-radius multipoles active on chi_ext > 0.
+    ext_mp_patches = [
+        p for p in ("ext_p0", "ext_p1") if any(blk["patch"] == p for blk in blocks)
+    ]
+    if ext_mp_patches:
+        chi_ext = pu["chi_ext"]
+        active_ext = chi_ext > 0.0
+        if np.any(active_ext):
+            chi_e = chi_ext[active_ext]
+            r0_a = pu["r_0"][active_ext]
+            r1_a = pu["r_1"][active_ext]
+            dchi0_a = pu["dchi_0"][active_ext]
+            dchi1_a = pu["dchi_1"][active_ext]
+            lap0_a = pu["lap_chi_0"][active_ext]
+            lap1_a = pu["lap_chi_1"][active_ext]
+            ann0 = (r0_a > geometry.R1_0) & (r0_a < geometry.R2_0)
+            ann1 = (r1_a > geometry.R1_1) & (r1_a < geometry.R2_1)
+            lap_chi_e = np.zeros_like(chi_e)
+            lap_chi_e[ann0] = -lap0_a[ann0]
+            lap_chi_e[ann1] = -lap1_a[ann1]
+
+            for patch in ext_mp_patches:
+                patch_blocks = [blk for blk in blocks if blk["patch"] == patch]
+                if patch == "ext_p0":
+                    ra = r0_a
+                    ca = pu["cos_0"][active_ext]
+                    sa_th = pu["sin_0"][active_ext]
+                    r1_scale = geometry.R1_0
+                    c_rad = np.zeros_like(ra)
+                    c_ang = np.zeros_like(ra)
+                    if np.any(ann0):
+                        c_rad[ann0] = -dchi0_a[ann0]
+                    if np.any(ann1):
+                        c_rad[ann1] = -dchi1_a[ann1] * (
+                            (ra[ann1] + 2.0 * b * ca[ann1]) / r1_a[ann1]
+                        )
+                        c_ang[ann1] = -dchi1_a[ann1] * (-2.0 * b / r1_a[ann1])
+                else:
+                    ra = r1_a
+                    ca = pu["cos_1"][active_ext]
+                    sa_th = pu["sin_1"][active_ext]
+                    r1_scale = geometry.R1_1
+                    c_rad = np.zeros_like(ra)
+                    c_ang = np.zeros_like(ra)
+                    if np.any(ann1):
+                        c_rad[ann1] = -dchi1_a[ann1]
+                    if np.any(ann0):
+                        c_rad[ann0] = -dchi0_a[ann0] * (
+                            (ra[ann0] - 2.0 * b * ca[ann0]) / r0_a[ann0]
+                        )
+                        c_ang[ann0] = -dchi0_a[ann0] * (2.0 * b / r0_a[ann0])
+
+                t_a = r1_scale / ra
+                inv_r1 = 1.0 / r1_scale
+                inv_r1_2 = inv_r1 * inv_r1
+                max_n_t = max(blk["n_rad"] for blk in patch_blocks)
+                l_max_mp = max(blk["l"] for blk in patch_blocks)
+                g_t, gd_t, gd2_t = model.shifted_legendre_basis_and_jets(t_a, max_n_t)
+                plm, sin_dplm = model.normalized_associated_legendre_and_sin_dtheta(
+                    ca, sa_th, l_max_mp, m
+                )
+
+                for blk in patch_blocks:
+                    l_val = blk["l"]
+                    n_t = blk["n_rad"]
+                    y_mer = plm[l_val - m]
+                    sd_y = sin_dplm[l_val - m]
+                    tl1 = t_a ** (l_val + 1)
+                    tl2 = tl1 * t_a
+                    tl3 = tl2 * t_a
+                    gk = g_t[:n_t]
+                    gdk = gd_t[:n_t]
+                    gd2k = gd2_t[:n_t]
+                    r_f = tl1[None, :] * gk
+                    dr_f = (-inv_r1 * tl2)[None, :] * (
+                        float(l_val + 1) * gk + t_a[None, :] * gdk
+                    )
+                    r_over_r_f = (inv_r1 * tl2)[None, :] * gk
+                    lap_r_f = (inv_r1_2 * tl3)[None, :] * (
+                        (t_a * t_a)[None, :] * gd2k
+                        + (float(2 * (l_val + 1)) * t_a)[None, :] * gdk
+                    )
+                    psi_f = r_f * y_mer[None, :]
+                    lap_psi = lap_r_f * y_mer[None, :]
+                    grad_dot = (
+                        (c_rad * y_mer)[None, :] * dr_f
+                        + (c_ang * sd_y)[None, :] * r_over_r_f
+                    )
+                    lap_tot = (
+                        chi_e[None, :] * lap_psi
+                        + 2.0 * grad_dot
+                        + lap_chi_e[None, :] * psi_f
+                    )
+                    s0_idx, s1_idx = blk["start"], blk["stop"]
+                    u_mat[s0_idx:s1_idx, active_ext] = chi_e[None, :] * psi_f
+                    lap_mat[s0_idx:s1_idx, active_ext] = lap_tot
+
     return u_mat, lap_mat
 
 
@@ -615,10 +792,12 @@ def build_mode_outer_robin_basis(
     rob_meridian: Mapping[str, Any],
     geometry: config.Geometry,
     loss_cfg: config.LossConfig,
+    z_punc: float = 0.0,
 ) -> np.ndarray:
     """Build outer Robin operator matrix ``(n_cols, N_theta)`` at ``s_ext = 1.0``.
 
-    Only Exterior patch columns are non-zero on ``r = AMAX`` since
+    Only Exterior patch columns (global ``ext`` plus optional puncture-centered
+    ``ext_p0`` / ``ext_p1``) are non-zero on ``r = AMAX`` since
     ``zPunc + max(R2_0, R2_1) < AMAX``. Supports both:
     - ``"monopole_first_order"``: ``(1 + r) * (r d_r u + u)``,
     - ``"multipole_consistent"``: ``(1 + r) * (r d_r u_lm + (l + 1) u_lm)``.
@@ -633,7 +812,10 @@ def build_mode_outer_robin_basis(
         return bc_mat
 
     ext_blocks = [blk for blk in blocks if blk["patch"] == "ext"]
-    if not ext_blocks:
+    ext_mp_patches = [
+        p for p in ("ext_p0", "ext_p1") if any(blk["patch"] == p for blk in blocks)
+    ]
+    if not ext_blocks and not ext_mp_patches:
         return bc_mat
 
     s_one = rob_meridian["s"]
@@ -643,53 +825,112 @@ def build_mode_outer_robin_basis(
     cos_th = rob_meridian["cos_theta"]
     sin_th = rob_meridian["sin_theta"]
 
-    max_n_rad = max(
-        (blk["n_rad"] for blk in ext_blocks if blk["kind"] == "smooth"),
-        default=1,
-    )
-    l_max_e = max(blk["l"] for blk in ext_blocks)
-    g_rad, g_ds, g_d2s, g_ds_over_s = model.even_legendre_basis_and_jets(
-        s_one, max_n_rad
-    )
-    plm, _ = model.normalized_associated_legendre_and_sin_dtheta(
-        cos_th, sin_th, l_max_e, m
-    )
-
     s2 = 1.0 + r * r
     inv_s = 1.0 / np.sqrt(s2)
     inv_s3 = inv_s / s2
-    # Cancellation-free Robin identity for u = f / sqrt(1 + r^2):
-    #   r d_r u + u = r * f_r / sqrt(1+r^2) + f / (1+r^2)^(3/2)
-    #   r d_r u + (l+1) u = r * f_r / sqrt(1+r^2) + (1 / (1+r^2)^(3/2) + l / sqrt(1+r^2)) * f
     scale_1pr = 1.0 + r
     is_multipole = loss_cfg.outer_robin_mode == "multipole_consistent"
 
-    for blk in ext_blocks:
-        l_val = blk["l"]
-        y_mer = plm[l_val - m]
-        if blk["kind"] == "smooth":
-            n_r = blk["n_rad"]
-            r_f, dr_f, _, _ = _radial_solid_harmonic_jets(
-                r,
-                dr_ds,
-                d2r_ds2,
-                srd,
-                g_rad[:n_r],
-                g_ds[:n_r],
-                g_d2s[:n_r],
-                g_ds_over_s[:n_r],
-                l_val,
-                geometry.R0_ext,
-            )
-        elif blk["kind"] == "tail":
-            r_f, dr_f, _, _ = _radial_tail_jets(r, l_val, geometry.R0_ext)
-        else:
-            raise ValueError(f"unexpected exterior block kind: {blk['kind']!r}")
-
-        l_extra = float(l_val) * inv_s if is_multipole else 0.0
-        rob_rad = scale_1pr[None, :] * (
-            (r * inv_s)[None, :] * dr_f + (inv_s3 + l_extra)[None, :] * r_f
+    if ext_blocks:
+        max_n_rad = max(
+            (blk["n_rad"] for blk in ext_blocks if blk["kind"] == "smooth"),
+            default=1,
         )
-        bc_mat[blk["start"] : blk["stop"], :] = rob_rad * y_mer[None, :]
+        l_max_e = max(blk["l"] for blk in ext_blocks)
+        g_rad, g_ds, g_d2s, g_ds_over_s = model.even_legendre_basis_and_jets(
+            s_one, max_n_rad
+        )
+        plm, _ = model.normalized_associated_legendre_and_sin_dtheta(
+            cos_th, sin_th, l_max_e, m
+        )
+
+        # Cancellation-free Robin identity for u = f / sqrt(1 + r^2):
+        #   r d_r u + u = r * f_r / sqrt(1+r^2) + f / (1+r^2)^(3/2)
+        #   r d_r u + (l+1) u = r * f_r / sqrt(1+r^2) + (1 / (1+r^2)^(3/2) + l / sqrt(1+r^2)) * f
+        for blk in ext_blocks:
+            l_val = blk["l"]
+            y_mer = plm[l_val - m]
+            if blk["kind"] == "smooth":
+                n_r = blk["n_rad"]
+                r_f, dr_f, _, _ = _radial_solid_harmonic_jets(
+                    r,
+                    dr_ds,
+                    d2r_ds2,
+                    srd,
+                    g_rad[:n_r],
+                    g_ds[:n_r],
+                    g_d2s[:n_r],
+                    g_ds_over_s[:n_r],
+                    l_val,
+                    geometry.R0_ext,
+                )
+            elif blk["kind"] == "tail":
+                r_f, dr_f, _, _ = _radial_tail_jets(r, l_val, geometry.R0_ext)
+            else:
+                raise ValueError(f"unexpected exterior block kind: {blk['kind']!r}")
+
+            l_extra = float(l_val) * inv_s if is_multipole else 0.0
+            rob_rad = scale_1pr[None, :] * (
+                (r * inv_s)[None, :] * dr_f + (inv_s3 + l_extra)[None, :] * r_f
+            )
+            bc_mat[blk["start"] : blk["stop"], :] = rob_rad * y_mer[None, :]
+
+    if ext_mp_patches:
+        b = float(z_punc)
+        if not (b > 0.0):
+            raise ValueError("z_punc > 0 is required when ext_mp_n_rad > 0")
+        rho = r * sin_th
+        z = r * cos_th
+        for patch in ext_mp_patches:
+            patch_blocks = [blk for blk in blocks if blk["patch"] == patch]
+            if patch == "ext_p0":
+                z_c, r1_scale = b, geometry.R1_0
+            else:
+                z_c, r1_scale = -b, geometry.R1_1
+            ra = np.hypot(rho, z - z_c)
+            ca = (z - z_c) / ra
+            sa_p = rho / ra
+            t_a = r1_scale / ra
+            max_n_t = max(blk["n_rad"] for blk in patch_blocks)
+            l_max_mp = max(blk["l"] for blk in patch_blocks)
+            g_t, gd_t, _ = model.shifted_legendre_basis_and_jets(t_a, max_n_t)
+            plm_p, sin_dplm_p = model.normalized_associated_legendre_and_sin_dtheta(
+                ca, sa_p, l_max_mp, m
+            )
+            # Cancellation-free: r d_r(t_a) + t_a = R1 * z_c * (z_c - z) / r_a^3
+            rdt_plus_t = r1_scale * z_c * (z_c - z) / (ra**3)
+            rdt = -t_a + rdt_plus_t
+            g0_vec = np.array(
+                [((-1.0) ** k) * math.sqrt(float(2 * k + 1)) for k in range(max_n_t)],
+                dtype=np.float64,
+            )[:, None]
+
+            for blk in patch_blocks:
+                l_val = blk["l"]
+                n_t = blk["n_rad"]
+                y_mer = plm_p[l_val - m]
+                sd_y = sin_dplm_p[l_val - m]
+                tl = t_a**l_val
+                tl1 = tl * t_a
+                gk = g_t[:n_t]
+                gdk = gd_t[:n_t]
+                if is_multipole:
+                    # The harmonic part g_k(0) * t_a^{l+1} Y_lm(th_a) satisfies B_mul === 0
+                    # identically for every global multipole L >= l! Apply B_mul to dg = g - g(0).
+                    dg = gk - g0_vec[:n_t]
+                    term_rad = (
+                        (float(l_val + 1) * tl * rdt_plus_t)[None, :] * dg
+                        + (tl1 * rdt)[None, :] * gdk
+                    )
+                    term_ang = (-(z_c / ra) * tl1)[None, :] * dg
+                else:
+                    term_rad = (
+                        (float(l_val + 1) * tl * rdt_plus_t - float(l_val) * tl1)[None, :] * gk
+                        + (tl1 * rdt)[None, :] * gdk
+                    )
+                    term_ang = (-(z_c / ra) * tl1)[None, :] * gk
+                bc_mat[blk["start"] : blk["stop"], :] = scale_1pr[None, :] * (
+                    term_rad * y_mer[None, :] + term_ang * sd_y[None, :]
+                )
 
     return bc_mat

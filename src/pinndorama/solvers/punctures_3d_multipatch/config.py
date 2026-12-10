@@ -17,6 +17,7 @@ SUPPORTED_SAMPLING = "cell_centered"
 SUPPORTED_OUTER_ROBIN_MODES = ("monopole_first_order", "multipole_consistent")
 SUPPORTED_STAGE_ARCHS = ("multipatch_legendre_ylm",)
 SUPPORTED_STAGE_OPTIMIZERS = ("varpro",)
+SUPPORTED_CUSP_KINDS = ("polynomial", "spectral")
 RETIRED_TRANSVERSE_SEPARATION_NAME = "x" + "Punc"
 
 
@@ -136,9 +137,13 @@ class StageSpec:
     ext_l_max: int
     m_phi_max: int
     cusp_enrichment: bool
+    cusp_kind: str
     cusp_l_max: int
     cusp_n_max: int
+    cusp_n_rad: int
     ext_tail_feature: bool
+    ext_mp_n_rad: int
+    ext_mp_l_max: int
     ball_Nxx0: int
     ball_Nxx1: int
     ext_Nxx0: int
@@ -161,9 +166,13 @@ class StageSpec:
             "ext_l_max": self.ext_l_max,
             "m_phi_max": self.m_phi_max,
             "cusp_enrichment": self.cusp_enrichment,
+            "cusp_kind": self.cusp_kind,
             "cusp_l_max": self.cusp_l_max,
             "cusp_n_max": self.cusp_n_max,
+            "cusp_n_rad": self.cusp_n_rad,
             "ext_tail_feature": self.ext_tail_feature,
+            "ext_mp_n_rad": self.ext_mp_n_rad,
+            "ext_mp_l_max": self.ext_mp_l_max,
             "ball_Nxx0": self.ball_Nxx0,
             "ball_Nxx1": self.ball_Nxx1,
             "ext_Nxx0": self.ext_Nxx0,
@@ -363,9 +372,13 @@ def _parse_stage(raw: Mapping[str, Any], index: int) -> StageSpec:
         "v_cycles",
     }
     optional = {
+        "cusp_kind",
         "cusp_l_max",
         "cusp_n_max",
+        "cusp_n_rad",
         "ext_tail_feature",
+        "ext_mp_n_rad",
+        "ext_mp_l_max",
         "even_polish_sweeps",
         "max_stage_amplitude",
         "svd_rel_cutoff",
@@ -387,16 +400,28 @@ def _parse_stage(raw: Mapping[str, Any], index: int) -> StageSpec:
     ext_l_max = _require_int(raw, "ext_l_max", sec)
     m_phi_max = _require_int(raw, "m_phi_max", sec)
     cusp_enrichment = _require_bool(raw, "cusp_enrichment", sec)
+    cusp_kind = str(raw["cusp_kind"]) if "cusp_kind" in raw else "spectral"
+    if cusp_kind not in SUPPORTED_CUSP_KINDS:
+        raise ValueError(f"{sec}.cusp_kind must be one of {SUPPORTED_CUSP_KINDS}")
     cusp_l_max = (
         _require_int(raw, "cusp_l_max", sec) if "cusp_l_max" in raw else 4
     )
     cusp_n_max = (
         _require_int(raw, "cusp_n_max", sec) if "cusp_n_max" in raw else 5
     )
+    cusp_n_rad = (
+        _require_int(raw, "cusp_n_rad", sec) if "cusp_n_rad" in raw else 8
+    )
     ext_tail_feature = (
         _require_bool(raw, "ext_tail_feature", sec)
         if "ext_tail_feature" in raw
         else True
+    )
+    ext_mp_n_rad = (
+        _require_int(raw, "ext_mp_n_rad", sec) if "ext_mp_n_rad" in raw else 0
+    )
+    ext_mp_l_max = (
+        _require_int(raw, "ext_mp_l_max", sec) if "ext_mp_l_max" in raw else 0
     )
     ball_Nxx0 = _require_int(raw, "ball_Nxx0", sec)
     ball_Nxx1 = _require_int(raw, "ball_Nxx1", sec)
@@ -435,8 +460,12 @@ def _parse_stage(raw: Mapping[str, Any], index: int) -> StageSpec:
     if cusp_enrichment:
         if cusp_l_max < 0 or cusp_l_max > ball_l_max:
             raise ValueError(f"{sec}: cusp_l_max must satisfy 0 <= cusp_l_max <= ball_l_max")
-        if cusp_n_max < 3:
-            raise ValueError(f"{sec}: cusp_n_max must be >= 3 when cusp_enrichment=true")
+        if cusp_kind == "polynomial" and cusp_n_max < 3:
+            raise ValueError(f"{sec}: cusp_n_max must be >= 3 for polynomial cusp_enrichment")
+        if cusp_kind == "spectral" and cusp_n_rad < 1:
+            raise ValueError(f"{sec}: cusp_n_rad must be >= 1 for spectral cusp_enrichment")
+    if ext_mp_n_rad < 0 or ext_mp_l_max < 0:
+        raise ValueError(f"{sec}: ext_mp_n_rad and ext_mp_l_max must be >= 0")
     if min(ball_Nxx0, ball_Nxx1, ext_Nxx0, ext_Nxx1, Nxx2) < 4:
         raise ValueError(f"{sec}: collocation counts must be >= 4")
     if Nxx2 <= 2 * m_phi_max:
@@ -459,9 +488,13 @@ def _parse_stage(raw: Mapping[str, Any], index: int) -> StageSpec:
         ext_l_max=ext_l_max,
         m_phi_max=m_phi_max,
         cusp_enrichment=cusp_enrichment,
+        cusp_kind=cusp_kind,
         cusp_l_max=cusp_l_max,
         cusp_n_max=cusp_n_max,
+        cusp_n_rad=cusp_n_rad,
         ext_tail_feature=ext_tail_feature,
+        ext_mp_n_rad=ext_mp_n_rad,
+        ext_mp_l_max=ext_mp_l_max,
         ball_Nxx0=ball_Nxx0,
         ball_Nxx1=ball_Nxx1,
         ext_Nxx0=ext_Nxx0,

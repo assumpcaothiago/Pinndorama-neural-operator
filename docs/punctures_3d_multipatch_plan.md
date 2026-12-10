@@ -201,7 +201,16 @@ $$R_{n,\ell}^{(\alpha)}(r_\alpha) = \sigma_\alpha(r_\alpha)^\ell \, g_n(s_\alpha
 for $n = 0, \dots, N_{\mathrm{rad},\alpha}(\ell)$, multiplying orthonormal real
 spherical harmonics $Y_{\ell m,\sigma}(\theta_\alpha, \phi) = \tilde{P}_\ell^m(\cos\theta_\alpha)\, h_{m\sigma}(\phi)$,
 plus an explicit subleading far-field decay feature $g_{\mathrm{tail}}(r) = (1 + r^2)^{-1/2}$
-on the Exterior patch. On 256 uniform cell centers, $g_n(s) = \sqrt{4n+1}\,P_{2n}(s)$
+on the Exterior patch. When `ext_mp_n_rad > 0` and `ext_mp_l_max >= m`, the
+Exterior patch additionally includes puncture-centered inverse-radius multipoles
+active strictly on $\mathrm{supp}(\chi_{\mathrm{ext}})$ ($r_\alpha \ge R_{1,\alpha}$,
+where $t_\alpha \equiv R_{1,\alpha} / r_\alpha \in (0, 1]$ is $C^\infty$ and bounded):
+$$\chi_{\mathrm{ext}}(\mathbf{x})\, t_\alpha^{\ell+1} \sqrt{2k+1}\, P_k(2 t_\alpha - 1)\, Y_{\ell m,\sigma}(\theta_\alpha, \phi), \qquad \alpha \in \{0, 1\},$$
+whose exact Laplacian $\Delta(t_\alpha^{\ell+1} g(t_\alpha) Y_{\ell m}) = (t_\alpha^{\ell+3}/R_{1,\alpha}^2)[t_\alpha^2 g'' + 2(\ell+1)t_\alpha g'] Y_{\ell m}$
+eliminates the single-center $r = z_{\mathrm{Punc}}$ complex-plane bottleneck at
+$A_{\max} = 10^6$ while preserving exact azimuthal $m$-decoupling, the bounded
+$u = \mathrm{raw}/\sqrt{1+r^2}$ output transform, and exact harmonic annihilation
+under `"multipole_consistent"` outer Robin. On 256 uniform cell centers, $g_n(s) = \sqrt{4n+1}\,P_{2n}(s)$
 is identically $s$-even at $r = 0$, unconstrained in value and slope at $s = 1$
 ($P_{2n}'(1) = n(2n+1) \ne 0$), and achieves value-matrix condition number
 $\kappa_2 = 1.33$ at $n_{\max} = 20$ and $\kappa_2 = 2.99$ at $n_{\max} = 28$.
@@ -257,11 +266,14 @@ expansion and shrinking-shell cusp-on vs. cusp-off comparisons:
 - When `cusp_enrichment = true` (configurable per stage in TOML to enable clean
   cusp-on vs. cusp-off ablations on shrinking shells for pure-spin,
   pure-momentum, and mixed data), Balls $0$ and $1$ augment low multipoles
-  ($\ell \le \ell_{\mathrm{cusp}}$) strictly with the dimensionless
-  opposite-parity polynomial cusp powers
+  ($\ell \le \ell_{\mathrm{cusp}}$) with either `"polynomial"` dimensionless
+  opposite-parity powers
   $$\left(\frac{r_\alpha}{R_{0,\alpha}}\right)^n Y_{\ell m,\sigma}(\theta_\alpha, \phi), \qquad n = \ell + 1 + 2j \ge 3, \quad n \le n_{\mathrm{cusp,max}},$$
   whose exact closed-form Laplacian is
-  $$\Delta_\alpha\!\left[\left(\frac{r_\alpha}{R_{0,\alpha}}\right)^n Y_{\ell m,\sigma}\right] = \frac{n(n+1) - \ell(\ell+1)}{R_{0,\alpha}^2} \left(\frac{r_\alpha}{R_{0,\alpha}}\right)^{n-2} Y_{\ell m,\sigma}.$$
+  $$\Delta_\alpha\!\left[\left(\frac{r_\alpha}{R_{0,\alpha}}\right)^n Y_{\ell m,\sigma}\right] = \frac{n(n+1) - \ell(\ell+1)}{R_{0,\alpha}^2} \left(\frac{r_\alpha}{R_{0,\alpha}}\right)^{n-2} Y_{\ell m,\sigma},$$
+  or `"spectral"` bounded odd-parity functions
+  $$\sigma_\alpha(r_\alpha)^\ell s_\alpha^{p(\ell)} g_n(s_\alpha) Y_{\ell m,\sigma}(\theta_\alpha, \phi), \qquad p(\ell) = \begin{cases} 3 & \ell \le 1, \\ 1 & \ell \ge 2, \end{cases}$$
+  which preserve $C^2$ regularity at $r_\alpha = 0$ ($\mathcal{O}(r_\alpha^3)$ for $\ell = 0$, $\mathcal{O}(r_\alpha^4)$ for $\ell = 1$, $\mathcal{O}(r_\alpha^{\ell+1})$ for $\ell \ge 2$) and converge spectrally across the $(m_\alpha/2 + r_\alpha)^{-7}$ horizon scale without high-degree monomial growth.
 - **Pre-contraction bounded source factoring near punctures:** Near puncture
   $\alpha$ (with companion $\beta = 1 - \alpha$), form the bounded **total**
   two-puncture tensor

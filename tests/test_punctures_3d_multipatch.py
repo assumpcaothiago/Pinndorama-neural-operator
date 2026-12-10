@@ -477,3 +477,232 @@ def test_chart_independent_overlap_integral_converges_under_independent_refineme
 
     assert errors[1] < 0.5 * errors[0]
     assert errors[2] < 1.0e-3
+
+
+def test_spectral_cusp_and_ext_mp_blended_laplacian_matches_cartesian_fd() -> None:
+    """Verify spectral odd-parity ball cusp and puncture-exterior multipole Laplacians for m=0,1,2."""
+
+    geom, physics, _loss = _sample_geometry_and_physics()
+    spec = _sample_stage_spec(
+        m_phi_max=2,
+        cusp_enrichment=True,
+        cusp_kind="spectral",
+        cusp_l_max=3,
+        cusp_n_rad=4,
+        ext_mp_n_rad=4,
+        ext_mp_l_max=3,
+    )
+    rng = np.random.default_rng(2026)
+    w_vec = rng.normal(0.0, 0.2, size=model.stage_param_size(spec))
+    params = {"kind": "multipatch", "stages": [{"spec": spec, "W": w_vec}]}
+
+    probes = np.asarray(
+        [
+            [0.25, -0.18, 5.35],    # Ball 0 core
+            [1.65, 1.35, 6.20],     # Ball 0 annulus (ext_p0 own annulus + ext_p1 companion annulus)
+            [-0.30, 0.22, -4.55],   # Ball 1 core
+            [-1.70, -1.20, -6.40],  # Ball 1 annulus
+            [0.80, -0.60, 0.25],    # Exterior near origin
+            [11.5, -8.2, 6.1],      # Exterior mid-field
+            [0.0, 0.0, 7.40],       # North polar axis in Ball 0 annulus
+            [-2.20, 1.0e-12, 5.80], # Azimuth seam +pi
+            [-2.20, -1.0e-12, 5.80],# Azimuth seam -pi
+        ],
+        dtype=np.float64,
+    )
+    x, y, z = probes[:, 0], probes[:, 1], probes[:, 2]
+    pu = coordinates.partition_of_unity_meridian(np.hypot(x, y), z, geom, physics.zPunc)
+    phi = np.arctan2(y, x)
+
+    u_analytic = np.zeros(x.size, dtype=np.float64)
+    lap_analytic = np.zeros(x.size, dtype=np.float64)
+    for m, trig, start, stop in model.stage_channel_slices(spec):
+        u_b, lap_b = operator.build_mode_blended_basis_on_meridian(
+            m, spec, pu, geom, physics.zPunc
+        )
+        az = model.azimuthal_trig_value(m, trig, phi)
+        u_analytic += (w_vec[start:stop] @ u_b) * az
+        lap_analytic += (w_vec[start:stop] @ lap_b) * az
+
+    u_direct = model.forward_cartesian_numpy(params, x, y, z, geom, physics.zPunc)
+    assert np.allclose(u_analytic, u_direct, rtol=1.0e-13, atol=1.0e-14)
+
+    lap_fd = _cartesian_fd_laplacian(
+        lambda xx, yy, zz: model.forward_cartesian_numpy(params, xx, yy, zz, geom, physics.zPunc),
+        x,
+        y,
+        z,
+        h=1.0e-3,
+    )
+    assert np.allclose(lap_analytic, lap_fd, rtol=1.0e-8, atol=1.0e-8)
+    assert abs(u_analytic[7] - u_analytic[8]) < 1.0e-11
+    assert abs(lap_analytic[7] - lap_analytic[8]) < 1.0e-10
+
+
+def test_ext_mp_outer_robin_fd_and_exact_harmonic_annihilation() -> None:
+    """Verify ext_mp outer Robin matches radial FD (monopole) and annihilates harmonics (multipole)."""
+
+    geom, physics, loss_mp = _sample_geometry_and_physics()
+    loss_mono = config.LossConfig(
+        interior_residual=loss_mp.interior_residual,
+        outer_robin_mode="monopole_first_order",
+        outer_robin_weight=1.0,
+        q_transition_r_start=loss_mp.q_transition_r_start,
+        q_transition_r_end=loss_mp.q_transition_r_end,
+    )
+    spec = _sample_stage_spec(
+        m_phi_max=2,
+        cusp_enrichment=False,
+        ext_mp_n_rad=4,
+        ext_mp_l_max=3,
+    )
+    rob = coordinates.build_outer_robin_meridian(12, 16, geom, loss_mono)
+
+    with pytest.raises(ValueError, match="z_punc > 0"):
+        operator.build_mode_outer_robin_basis(0, spec, rob, geom, loss_mono)
+
+    rng = np.random.default_rng(99)
+    w_vec = rng.normal(0.0, 0.25, size=model.stage_param_size(spec))
+    params = {"kind": "multipatch", "stages": [{"spec": spec, "W": w_vec}]}
+    phi_val = 0.71
+
+    bc_analytic = np.zeros(rob["r"].size, dtype=np.float64)
+    for m, trig, start, stop in model.stage_channel_slices(spec):
+        bc_m = operator.build_mode_outer_robin_basis(
+            m, spec, rob, geom, loss_mono, z_punc=physics.zPunc
+        )
+        az = float(model.azimuthal_trig_value(m, trig, np.asarray([phi_val]))[0])
+        bc_analytic += (w_vec[start:stop] @ bc_m) * az
+
+    r0 = rob["r"]
+    th = rob["theta"]
+    dr = 1.0e-2
+    u_0 = model.forward_cartesian_numpy(
+        params, r0 * np.sin(th) * math.cos(phi_val), r0 * np.sin(th) * math.sin(phi_val), r0 * np.cos(th), geom, physics.zPunc
+    )
+    u_p = model.forward_cartesian_numpy(
+        params, (r0 + dr) * np.sin(th) * math.cos(phi_val), (r0 + dr) * np.sin(th) * math.sin(phi_val), (r0 + dr) * np.cos(th), geom, physics.zPunc
+    )
+    u_m = model.forward_cartesian_numpy(
+        params, (r0 - dr) * np.sin(th) * math.cos(phi_val), (r0 - dr) * np.sin(th) * math.sin(phi_val), (r0 - dr) * np.cos(th), geom, physics.zPunc
+    )
+    bc_fd = (1.0 + r0) * (r0 * (u_p - u_m) / (2.0 * dr) + u_0)
+    assert np.allclose(bc_analytic, bc_fd, rtol=1.0e-6, atol=1.0e-7)
+
+    # Under multipole_consistent, k = 0 harmonic columns t_alpha^{l+1} Y_lm must vanish identically!
+    for m in (0, 1, 2):
+        blocks = model.mode_patch_descriptors(spec, m)
+        bc_mul = operator.build_mode_outer_robin_basis(
+            m, spec, rob, geom, loss_mp, z_punc=physics.zPunc
+        )
+        for blk in blocks:
+            if blk["kind"] == "ext_mp":
+                assert float(np.max(np.abs(bc_mul[blk["start"]]))) < 1.0e-15
+
+
+def test_weighted_operator_rank_and_manufactured_axisymmetric_poisson() -> None:
+    """Verify full operator rank and spectral convergence on manufactured Poisson at AMAX=1e6."""
+
+    geom = config.Geometry(
+        coordinate_system=config.SUPPORTED_COORDINATE_SYSTEM,
+        AMAX=1.0e6,
+        sinhw_ext=0.065,
+        R0_ext=5.0,
+        r_in_0=0.0,
+        R1_0=1.8,
+        R2_0=3.7,
+        sinhw_0=0.35,
+        R0_0=1.0,
+        r_in_1=0.0,
+        R1_1=1.8,
+        R2_1=3.7,
+        sinhw_1=0.35,
+        R0_1=1.0,
+    )
+    z_punc = 5.0
+    loss = config.LossConfig(
+        interior_residual=config.SUPPORTED_RESIDUAL,
+        outer_robin_mode="multipole_consistent",
+        outer_robin_weight=1.0,
+        q_transition_r_start=15.0,
+        q_transition_r_end=40.0,
+    )
+    spec = _sample_stage_spec(
+        ball_n_rad=16,
+        ball_l_max=10,
+        ext_n_rad_inner=16,
+        ext_n_rad_outer=16,
+        ext_l_full=10,
+        ext_l_max=10,
+        m_phi_max=0,
+        cusp_enrichment=False,
+        ext_tail_feature=True,
+        ext_mp_n_rad=10,
+        ext_mp_l_max=6,
+    )
+
+    train_patches = (
+        coordinates.build_patch_meridian_grid("ball_0", 64, 24, 8, geom, z_punc, loss),
+        coordinates.build_patch_meridian_grid("ball_1", 64, 24, 8, geom, z_punc, loss),
+        coordinates.build_patch_meridian_grid("ext", 72, 40, 8, geom, z_punc, loss),
+    )
+    rob = coordinates.build_outer_robin_meridian(40, 8, geom, loss)
+    guard_patches = (
+        coordinates.build_patch_meridian_grid("ball_0", 40, 20, 8, geom, z_punc, loss, shifted=True),
+        coordinates.build_patch_meridian_grid("ball_1", 40, 20, 8, geom, z_punc, loss, shifted=True),
+        coordinates.build_patch_meridian_grid("ext", 48, 32, 8, geom, z_punc, loss, shifted=True),
+    )
+
+    a_blocks = []
+    for p in train_patches:
+        _, lap_b = operator.build_mode_blended_basis_on_meridian(0, spec, p["pu"], geom, z_punc)
+        a_blocks.append(p["row_weight_on_rh"][:, None] * lap_b.T)
+    bc_b = operator.build_mode_outer_robin_basis(0, spec, rob, geom, loss, z_punc=z_punc)
+    a_mat = np.vstack((*a_blocks, rob["row_weight"][:, None] * bc_b.T))
+    col_norm = np.linalg.norm(a_mat, axis=0)
+    col_norm = np.where(col_norm > 0.0, col_norm, 1.0)
+    a_eq = a_mat / col_norm[None, :]
+
+    # Verify full numerical rank and bounded condition number after column equilibration.
+    s_vals = np.linalg.svd(a_eq, compute_uv=False)
+    assert float(s_vals[-1] / s_vals[0]) > 1.0e-12
+
+    # 1. Exact smooth global envelope 1/sqrt(1 + r^2) solved to machine precision.
+    b_exact = np.concatenate(
+        [
+            *[
+                p["row_weight_on_rh"] * (-3.0 / ((1.0 + p["pu"]["r_ext"] ** 2) ** 2.5))
+                for p in train_patches
+            ],
+            np.zeros(rob["r"].size, dtype=np.float64),
+        ]
+    )
+    c_exact = np.linalg.lstsq(a_eq, b_exact, rcond=1.0e-13)[0] / col_norm
+    for p in guard_patches:
+        u_b, _ = operator.build_mode_blended_basis_on_meridian(0, spec, p["pu"], geom, z_punc)
+        u_ref = 1.0 / np.sqrt(1.0 + p["pu"]["r_ext"] ** 2)
+        assert float(np.max(np.abs(u_b.T @ c_exact - u_ref))) < 1.0e-13
+
+    # 2. Multi-center smooth Poisson across all 3 patches achieves < 1e-5 off-grid at AMAX = 1e6.
+    def _multi_u_lap(rho: np.ndarray, z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        d0 = 1.0 + rho * rho + z * z
+        d1 = 0.6 + rho * rho + (z - z_punc) ** 2
+        d2 = 0.4 + rho * rho + (z + z_punc) ** 2
+        u = 1.0 / np.sqrt(d0) + 0.3 / np.sqrt(d1) - 0.2 / np.sqrt(d2)
+        lap = -3.0 / (d0**2.5) - 0.54 / (d1**2.5) + 0.24 / (d2**2.5)
+        return u, lap
+
+    b_multi = np.concatenate(
+        [
+            *[
+                p["row_weight_on_rh"] * _multi_u_lap(p["pu"]["rho"], p["pu"]["z"])[1]
+                for p in train_patches
+            ],
+            np.zeros(rob["r"].size, dtype=np.float64),
+        ]
+    )
+    c_multi = np.linalg.lstsq(a_eq, b_multi, rcond=1.0e-13)[0] / col_norm
+    for p in guard_patches:
+        u_b, _ = operator.build_mode_blended_basis_on_meridian(0, spec, p["pu"], geom, z_punc)
+        u_ref, _ = _multi_u_lap(p["pu"]["rho"], p["pu"]["z"])
+        assert float(np.max(np.abs(u_b.T @ c_multi - u_ref))) < 1.0e-5
