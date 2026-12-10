@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-004 closed. The longer Adam schedule was rejected. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-005A/B running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -59,3 +59,7 @@ GWJ-003 completed at 15:03:56 UTC. All changed modules compiled and 22 tests pas
 Opened 15:04 UTC, same pinned revision and seed as GWJ-003. Repeat its commands with `OUT="$RUN/GWJ-004"` and `--adam-steps 5000` on the train command. The only scientific change is the number of Adam updates per stage. Score the same development grid, and score each stage also at 128 × 128 × 32, radius 15 and radius 1e6, using the same TP binaries. If a tenfold stage-2 increase leaves a large field error, try a deterministic full-grid optimizer and inspect which regions dominate before changing the network.
 
 GWJ-004 ended 15:05 UTC. At radius 15 on the 96 grid the stage errors were 0.80596 and 0.81857. At 128 they were 0.80599 and 0.81859. Full-domain scores on the latter grid were 0.83101 and 0.84822. The field regression is larger than quadrature drift even though the shifted-grid residual fell from 0.15583 to 0.14654. Cold wall including first score 23.97 s. Final SHA-256 `111adcf68f61b8136912ade6e3cd9ccbdadbb47142605fb365097bd7fc98c2b8`. Reject the longer schedule. The 1.0 zero-field error is an analytic comparator; stage 1 of GWJ-003/004 started from a small random branch readout. Next distinguish insufficient optimizer convergence from inadequate spatial features using deterministic full-grid L-BFGS from the better GWJ-003 checkpoint and the queued equal-time control.
+
+## GWJ-005 — Equal-time control and deterministic optimizer
+
+Opened 15:06 UTC. Tested revision `beac7a6ea7f22eb89ba54343d1c715d6d2ac191b`. Compile the changed modules and repeat the GWJ-003 focused tests. Run A then B in separate cold processes, each with the train and 96-grid scoring commands of GWJ-003. A uses `OUT="$RUN/GWJ-005A"`, `GWJ_control.toml`, and `--resume-checkpoint "$RUN/GWJ-003/checkpoint_stage_01.npz"`: give the single stage the observed 2.195 s stage-two fit budget. B uses `OUT="$RUN/GWJ-005B"`, `GWJ02.toml`, and `--resume-checkpoint "$RUN/GWJ-003/checkpoint_final.npz"`: fit the active correction on all existing weighted rows with 150 L-BFGS iterations and 240 evaluations maximum. Keep the architecture, physics, collocation and development aperture fixed. Compare field errors, residuals, and actual incremental wall time. Audit grid drift and full-domain error for B on the 128 grid as in GWJ-004.
