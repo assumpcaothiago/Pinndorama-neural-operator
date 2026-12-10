@@ -28,6 +28,7 @@ class NeuralStage:
     readout_steps: int = 0
     readout_cutoff: float = 1e-10
     feature_map: str = "local"
+    gauss_moment_weight: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -107,7 +108,7 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         "lbfgs_line_search",
     }
     config._check_keys(table, section, {"width", "depth", "rank", "scale", "steps", "learning_rate"},
-                       lbfgs_fields | {"max_seconds", "readout_steps", "readout_cutoff", "feature_map"})
+                       lbfgs_fields | {"max_seconds", "readout_steps", "readout_cutoff", "feature_map", "gauss_moment_weight"})
     scale = config._require_float(table, "scale", section)
     learning_rate = config._require_float(table, "learning_rate", section)
     if min(scale, learning_rate) <= 0:
@@ -133,6 +134,11 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         if not 0 < cutoff < 1:
             raise ValueError(f"{section}.readout_cutoff must be between zero and one")
         readout["readout_cutoff"] = cutoff
+    weight = 0.0
+    if "gauss_moment_weight" in table:
+        weight = config._require_float(table, "gauss_moment_weight", section)
+        if weight < 0 or (weight > 0 and not readout):
+            raise ValueError(f"{section}.gauss_moment_weight must be nonnegative and requires readout_steps when positive")
     steps = config._require_int(table, "steps", section)
     if steps < 0 or (steps == 0 and not lbfgs and not readout):
         raise ValueError(f"{section} needs at least one configured fitting step")
@@ -146,6 +152,7 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         raise ValueError(f"{section}.feature_map must be local or two_center")
     return NeuralStage(
         feature_map=feature_map,
+        gauss_moment_weight=weight,
         width=_positive_int(table, "width", section),
         depth=_positive_int(table, "depth", section),
         rank=_positive_int(table, "rank", section),

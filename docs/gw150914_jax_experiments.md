@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-008 rejected. GWJ-009 cold fit running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-009 completed. Stage one retained. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -93,3 +93,5 @@ GWJ-008 completed 15:18 UTC. Inner field error rose to 0.71601 from 0.39789 in G
 ## GWJ-009 — Cold two-stage run from zero
 
 Opened 15:18 UTC. Pin `b36723bb8f25086b57ed7613f7e78cb6cbf7a76c`. Starting from zero as specified in the roadmap, train two puncture-centered neural stages from scratch, using the accepted GWJ-007B architecture and original grid. Both get 2000 Adam steps and up to five equation-only readout refinements. GWJ-003 through GWJ-008 used the historical small random field for their first stage and zero for appended stages. This first cold run consolidates several selected changes and provides stagewise errors and an end-to-end time. Run the GWJ-003 train and score commands without a parent, with `GWJ05_cold.toml` and `OUT="$RUN/GWJ-009"`. Compile jax_config.py, jax_train.py and tests/test_gwj_two_center.py and run `"$PY" -m pytest -q tests/test_gwj_{neural,two_center}.py`. Inspect stage monotonicity, regional/off-grid diagnostics and agreement with the 128 inner and full-domain checks.
+
+GWJ-009 completed 15:19 UTC. Compilation and five configuration/training/reload tests passed in 3.33 s. Stage 1 reached 0.21641 at 8.54 s trainer time. Stage 2 reached 0.22780 at 17.06 s, or 18.31 s cold through scoring both stages, with 570 MiB peak trainer RSS. At 128 the inner errors were 0.21642 and 0.22780, full-domain errors 0.23116 and 0.22116. PDE norms fell from 0.14865 to 0.14526, Robin norms were 4.97e-8 and 5.24e-8, and minimum ψ exceeded 1 on both. Retain stage one, SHA-256 `4c7fcff7e10e4772926b47d8f8de6684596dd7706ccfc364d0d6db24337fcb18`. Reject stage two for the primary inner target, SHA-256 `798e8c3e6bf2d86c5e507548c6d9bdc7c57d114cdba8e7c6b746517ef4b5f7cd`. Next, isolate the physical monopole defect in GWJ-007B on its already-converged last-stage readout, following the fresh review.

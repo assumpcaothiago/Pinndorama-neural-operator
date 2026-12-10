@@ -9,7 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import jax_fit, jax_model, multistage
+from . import jax_fit, jax_model, jax_moment, multistage
 
 
 def _readout_update(run, index, active):
@@ -100,7 +100,7 @@ def refine(
     interior, boundary = grid
     spec = run.stages[index]
     apply, size = _readout_update(run, index, active)
-    _, jets, robin = jax_model.make_stage_functions(
+    values, jets, robin = jax_model.make_stage_functions(
         run.geometry, run.physics, spec.scale
     )
     du, dlap = _columns(jets, apply, active, interior["xyz"], size, chunk_size)
@@ -111,14 +111,37 @@ def refine(
     )
     w, wb = interior["weight_on_rh"], boundary["row_weight"]
 
+    moment_weight = spec.gauss_moment_weight
+    if moment_weight:
+        volume, solid_angle = jax_moment.physical_quadrature(run, grid)
+        flux_fn = jax_moment.outward_flux(values, run.geometry.AMAX)
+        prefix_flux = 0.0
+        for frozen, frozen_scale in previous:
+            frozen_values, _, _ = jax_model.make_stage_functions(
+                run.geometry, run.physics, frozen_scale
+            )
+            frozen_flux = jax_moment.outward_flux(frozen_values, run.geometry.AMAX)
+            prefix_flux += float(
+                solid_angle @ np.asarray(frozen_flux(frozen, boundary["xyz"]))
+            )
+        (surface_columns,) = _columns(
+            flux_fn, apply, active, boundary["xyz"], size, chunk_size
+        )
+        flux_jac = solid_angle @ surface_columns
+        del surface_columns
+
     def network_fields(candidate):
         current = jax_fit._cache_prefix(
             run, [(candidate, spec.scale)], grid, chunk_size
         )
-        return tuple(a + b for a, b in zip(current, prefix, strict=True))
+        combined = tuple(a + b for a, b in zip(current, prefix, strict=True))
+        if moment_weight:
+            flux = float(solid_angle @ np.asarray(flux_fn(candidate, boundary["xyz"])))
+            combined += (prefix_flux + flux,)
+        return combined
 
     def residual(fields):
-        u, lap, rb = fields
+        u, lap, rb = fields[:3]
         scaled_psi = bg + scale * u
         minimum = float(np.min(scaled_psi / scale))
         if not math.isfinite(minimum) or minimum <= 0:
@@ -127,13 +150,18 @@ def refine(
         interior_r = w * (lap + source)
         boundary_r = wb * rb
         loss = float(interior_r @ interior_r + boundary_r @ boundary_r)
-        return (interior_r, boundary_r), loss, minimum
+        moment = None
+        if moment_weight:
+            moment = float(jax_moment.gauss_defect(volume, source, fields[3]))
+            loss += moment_weight * moment**2
+        return (interior_r, boundary_r, moment), loss, minimum
 
     fields = network_fields(active)
     rows, loss, min_psi = residual(fields)
     if not math.isfinite(loss):
         raise FloatingPointError("invalid initial field in readout refinement")
     initial_loss = loss
+    initial_moment = rows[2]
     history = []
     accepted = 0
     for _ in range(steps):
@@ -148,12 +176,20 @@ def refine(
             for start in range(0, len(wb), chunk_size):
                 sl = slice(start, start + chunk_size)
                 yield wb[sl, None] * db[sl], -rows[1][sl]
+            if moment_weight:
+                derivative = jax_moment.gauss_defect(volume * dsource, du, flux_jac)
+                sqrt_weight = math.sqrt(moment_weight)
+                yield sqrt_weight * derivative[None, :], np.array(
+                    [-sqrt_weight * rows[2]]
+                )
 
         factors = multistage.streamed_qr_svd_factor(chunks, size)
         singular = factors[1]
         delta = multistage.solve_from_svd(*factors, svd_rel_cutoff=svd_rel_cutoff)
         rank = int(np.sum(singular > max(1e-30, svd_rel_cutoff * singular[0])))
         increment = (du @ delta, dlap @ delta, db @ delta)
+        if moment_weight:
+            increment += (float(flux_jac @ delta),)
         accepted_fraction = 0.0
         for backtrack in range(max_backtracks + 1):
             fraction = 0.5**backtrack
@@ -176,7 +212,14 @@ def refine(
                 accepted_fraction = fraction
                 accepted += 1
                 break
-        history.append({"rank": rank, "fraction": accepted_fraction, "loss": loss})
+        history.append(
+            {
+                "rank": rank,
+                "fraction": accepted_fraction,
+                "loss": loss,
+                "gauss_moment": rows[2],
+            }
+        )
         if not accepted_fraction:
             break
     return active, {
@@ -185,6 +228,9 @@ def refine(
         "accepted_steps": accepted,
         "effective_columns": size,
         "min_psi": min_psi,
+        "gauss_moment_weight": moment_weight,
+        "initial_gauss_moment": initial_moment,
+        "accepted_gauss_moment": rows[2],
         "svd_rel_cutoff": svd_rel_cutoff,
         "elapsed_s": time.monotonic() - started,
         "history": history,
