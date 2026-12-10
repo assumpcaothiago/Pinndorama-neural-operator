@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-014 cold runs complete. Pinning the shell audit. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-016 C06 fixed-case control and three-patch port in progress. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -175,3 +175,11 @@ GWJ-014A/B/C completed 15:38 UTC. A reproduced the accepted parent and correctio
 | GWJ-014C | 0.0670829 | 0.032411 | 0.10265 | 0.0488087 | 0.0624861 | 0.0665258 | 0.0670605 | 0.00157076 | 0.0398591/0.0396862 | 14.867 |
 
 Use A, the one-command cold reproduction of the accepted Fourier model, for the reviewer's shell diagnostic. For a field with the stated first-order Robin condition at outer radius L, the Green kernel for degree l is `min(r,R)^l/max(r,R)^(l+1) + [l/(l+1)](rR)^l/L^(2l+1)`. The source integral is computed without TP data. Inspect it against the frozen network field before comparing both to independent TP shell projections.
+
+## GWJ-015 — Shell diagnostic deferred
+
+The diagnostic code and manufactured checks were pinned at `16dd5733f683f747174e310dc3fd95a9411b5044`. No shell scoring or fit had started when the campaign was redirected. The requested C06-derived from-zero baseline takes precedence. GWJ-014A remains the previous neural comparator.
+
+## GWJ-016 — Reconstruct the original C06 stage-one control
+
+Opened 15:41 UTC. Pin `16dd5733f683f747174e310dc3fd95a9411b5044`. Use the original saved C06 seed-503 stage-one and final fields solely for evaluation. The historical trainer numbers stages from zero. Time a fresh local stage-one-only replay of the original C06 training config. In an ignored copy of `configs/punctures_3d/C06_multistage_3d.toml` remove only the second through fifth `[[architecture.stages]]` blocks. Retain all global physics, geometry, grid, optimizer and initialization settings. Run `"$PY" -m pinndorama.solvers.punctures_3d.train --config "$RUN/GWJ-016/C06_stage1.toml" --output-dir "$RUN/GWJ-016/replay"` and compare its parameters to the archived stage-one checkpoint. Measure process launch through checkpoint write separately from all evaluation. Re-evaluate the original checkpoints on common Cartesian points with authenticated TP72, including stage-one and final. Neither field enters the new neural trainer. The new solve must start at exact zero and first fit a branch-conditioned readout on frozen C06-derived spatial features.
