@@ -12,7 +12,7 @@ from ..punctures_3d import config as fixed_config
 from ..punctures_3d import coordinates as fixed_coordinates
 from ..punctures_3d import model as fixed_model
 from ..punctures_3d.relative_l2_twopunctures import build_evaluation_grid_3d
-from . import config, jax_checkpoint, jax_config
+from . import config, jax_checkpoint, jax_config, jax_tensor_evaluate
 from . import relative_l2_twopunctures as comparison
 
 
@@ -106,7 +106,7 @@ def main(argv=None):
         record(control, reference)
     for path in args.checkpoint:
         params, meta, digest = jax_checkpoint.load(run, path)
-        candidate = Field("jax", path, digest, jax_hash, meta["stage"], jax_checkpoint.predict(run, params, grid.cartesian))
+        candidate = Field("jax", path, digest, jax_hash, meta["stage"], jax_tensor_evaluate.predict_grid(run, params, grid))
         record(candidate, reference)
         for control in controls:
             record(candidate, control)

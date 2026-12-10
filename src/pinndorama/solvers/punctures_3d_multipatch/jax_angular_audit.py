@@ -10,7 +10,7 @@ import numpy as np
 
 from ...reproducibility.compare import atomic_json
 from ...reproducibility.twopunctures import assert_same_tp_physics, load_tp_reference_metadata
-from . import checkpoint, config, jax_checkpoint, jax_config
+from . import checkpoint, config, jax_checkpoint, jax_config, jax_tensor_evaluate
 from . import relative_l2_twopunctures as comparison
 
 
@@ -74,7 +74,7 @@ def main(argv=None):
             args.Nxx0, args.Nxx1, args.Nxx2, z_punc=run.physics.zPunc, radius_limit=args.radius
         )
         reference = comparison.evaluate_tpspec01_cancellation_free(tp.binary_path, grid.cartesian)
-        prediction = jax_checkpoint.predict(run, stages, grid.cartesian)
+        prediction = jax_tensor_evaluate.predict_grid(run, stages, grid)
         regions = azimuthal_error_metrics(prediction, reference, grid, run.geometry, run.physics.zPunc)
         atomic_json(args.output, {
             "config_sha256": checkpoint.sha256(args.config),

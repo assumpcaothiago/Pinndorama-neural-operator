@@ -451,10 +451,10 @@ def analyze(
 
     for ckpt_path in checkpoint_paths:
         if isinstance(run, jax_config.NeuralRun):
-            from . import jax_checkpoint
+            from . import jax_checkpoint, jax_tensor_evaluate
 
             params, meta, digest = jax_checkpoint.load(run, ckpt_path)
-            pred = jax_checkpoint.predict(run, params, grid.cartesian)
+            pred = jax_tensor_evaluate.predict_grid(run, params, grid)
         else:
             params, meta, digest = checkpoint.load_for_run(run, ckpt_path)
             pred = model.forward_meridian_phi_numpy(
