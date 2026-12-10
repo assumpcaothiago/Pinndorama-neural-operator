@@ -184,26 +184,14 @@ def assert_same_problem(
                 )
 
 
-def load_solver_problem(
+def load_solver_physics(
     solver_toml: str | Path, *, equal_spin_sz: float | None = None
-) -> tuple[dict[str, float], dict[str, float]]:
-    """Extract publication geometry/physics from a checked-in solver TOML."""
+) -> dict[str, float]:
+    """Extract chart-independent Bowen--York physics from any publication solver TOML."""
 
     solver_toml = Path(solver_toml)
     with solver_toml.open("rb") as stream:
         document = tomllib.load(stream)
-    geometry_document = document.get("geometry")
-    if not isinstance(geometry_document, Mapping):
-        raise ValueError("solver TOML requires a [geometry] table")
-    coordinate_system = geometry_document.get("coordinate_system", "SinhSymTP")
-    if coordinate_system != "SinhSymTP":
-        raise ValueError("solver geometry.coordinate_system must be SinhSymTP")
-    numeric_geometry = {
-        key: value
-        for key, value in geometry_document.items()
-        if key != "coordinate_system"
-    }
-    geometry = _numeric_table({"geometry": numeric_geometry}, "geometry", GEOMETRY_KEYS)
     physics_table = document.get("physics")
     if not isinstance(physics_table, Mapping):
         raise ValueError("solver TOML requires a [physics] table")
@@ -245,5 +233,28 @@ def load_solver_problem(
     if equal_spin_sz is not None:
         numeric_physics["S0_z"] = equal_spin_sz
         numeric_physics["S1_z"] = equal_spin_sz
-    physics = _numeric_table({"physics": numeric_physics}, "physics", PHYSICS_KEYS)
+    return _numeric_table({"physics": numeric_physics}, "physics", PHYSICS_KEYS)
+
+
+def load_solver_problem(
+    solver_toml: str | Path, *, equal_spin_sz: float | None = None
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Extract publication SinhSymTP geometry and physics from a solver TOML."""
+
+    solver_toml = Path(solver_toml)
+    with solver_toml.open("rb") as stream:
+        document = tomllib.load(stream)
+    geometry_document = document.get("geometry")
+    if not isinstance(geometry_document, Mapping):
+        raise ValueError("solver TOML requires a [geometry] table")
+    coordinate_system = geometry_document.get("coordinate_system", "SinhSymTP")
+    if coordinate_system != "SinhSymTP":
+        raise ValueError("solver geometry.coordinate_system must be SinhSymTP")
+    numeric_geometry = {
+        key: value
+        for key, value in geometry_document.items()
+        if key != "coordinate_system"
+    }
+    geometry = _numeric_table({"geometry": numeric_geometry}, "geometry", GEOMETRY_KEYS)
+    physics = load_solver_physics(solver_toml, equal_spin_sz=equal_spin_sz)
     return geometry, physics

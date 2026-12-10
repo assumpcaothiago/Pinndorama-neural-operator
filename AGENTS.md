@@ -10,9 +10,9 @@ ansatz, optimizer stage, checkpoint contract, or interpolation convention.
 
 ## Repository responsibilities
 
-- `src/pinndorama/solvers/` contains four independent JAX solver packages:
-  `toy_problem_1d`, `punctures_2d`, `punctures_2d_parametric`, and
-  `punctures_3d`.
+- `src/pinndorama/solvers/` contains five independent solver packages:
+  `toy_problem_1d`, `punctures_2d`, `punctures_2d_parametric`,
+  `punctures_3d`, and `punctures_3d_multipatch`.
 - `src/pinndorama/reproducibility/` contains checkpoint evaluation, NRPy
   reference metadata, interpolation orchestration, and comparison metrics.
 - `configs/` contains explicit TOML inputs grouped by solver name.
@@ -40,8 +40,9 @@ shared abstraction.
   `r^3 (u_r + u/r) - 2m`. Either may be enforced only at `xx0=1` or over the
   configured physical-radius band plus that endpoint. The manufactured exact
   solution is validation data, not a training target or network input.
-- Work in native SinhSymTP coordinates and use only the pinned NRPy z-axis
-  puncture-separation model.
+- Work in native `SinhSymTP` coordinates (or three smoothly blended
+  `MultiPatchSinhSpherical` charts for `punctures_3d_multipatch`) and use only
+  the pinned NRPy z-axis puncture-separation model.
 - Train the divergence-form, Jacobian-regularized Hamiltonian residual
   `J R_H`. Do not restore raw-residual or alternative-normalization modes.
 - Preserve theta parity or axis regularity, 3D phi periodicity, and the scaled
@@ -91,8 +92,8 @@ python -m pinndorama.reproducibility.evaluate <solver-name> \
 ```
 
 The evaluator names are `toy-problem-1d`, `punctures-2d`,
-`punctures-2d-parametric`, and `punctures-3d`. The parametric form also
-requires `--equal-spin-sz`.
+`punctures-2d-parametric`, `punctures-3d`, and `punctures-3d-multipatch`. The
+parametric form also requires `--equal-spin-sz`.
 
 Every trainer writes `OUTPUT_DIR/checkpoint_final.npz`. Keep the versioned,
 atomic NPZ format: float64 parameter arrays plus JSON metadata encoded as a

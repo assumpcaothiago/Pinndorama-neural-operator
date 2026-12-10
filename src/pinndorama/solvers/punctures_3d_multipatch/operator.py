@@ -934,3 +934,291 @@ def build_mode_outer_robin_basis(
                 )
 
     return bc_mat
+
+
+def eval_stage_value_and_lap_meridian_channel(
+    w_ch: np.ndarray,
+    m: int,
+    stage_spec: Mapping[str, Any],
+    pu: Mapping[str, np.ndarray],
+    geometry: config.Geometry,
+    z_punc: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Memory-free ``O(N_pts)`` contraction of ``(u_m, Lap u_m)`` on a meridian.
+
+    Produces values bit-for-bit equivalent (within float64 summation order) to
+    ``w_ch @ U_mat`` and ``w_ch @ Lap_mat`` without allocating ``(n_cols, N_pts)``
+    basis matrices, keeping guard and audit peak RSS below a few MiB.
+    """
+
+    n_pts = pu["r_ext"].size
+    blocks = model.mode_patch_descriptors(stage_spec, m)
+    u_tot = np.zeros(n_pts, dtype=np.float64)
+    lap_tot = np.zeros(n_pts, dtype=np.float64)
+    if not blocks or n_pts == 0 or not np.any(w_ch != 0.0):
+        return u_tot, lap_tot
+
+    r_ext = pu["r_ext"]
+    cos_ext = pu["cos_ext"]
+    sin_ext = pu["sin_ext"]
+    s2 = 1.0 + r_ext * r_ext
+    w_env = 1.0 / np.sqrt(s2)
+    w3 = w_env / s2
+    w5 = w3 / s2
+    b = float(z_punc)
+
+    for patch in ("ball_0", "ball_1", "ext"):
+        patch_blocks = [
+            blk
+            for blk in blocks
+            if blk["patch"] == patch and np.any(w_ch[blk["start"] : blk["stop"]] != 0.0)
+        ]
+        if not patch_blocks:
+            continue
+
+        if patch == "ball_0":
+            chi, dchi, lap_chi = pu["chi_0"], pu["dchi_0"], pu["lap_chi_0"]
+            r_loc, cos_loc, sin_loc = pu["r_0"], pu["cos_0"], pu["sin_0"]
+            length, width, r0_scale, z_c = geometry.R2_0, geometry.sinhw_0, geometry.R0_0, b
+        elif patch == "ball_1":
+            chi, dchi, lap_chi = pu["chi_1"], pu["dchi_1"], pu["lap_chi_1"]
+            r_loc, cos_loc, sin_loc = pu["r_1"], pu["cos_1"], pu["sin_1"]
+            length, width, r0_scale, z_c = geometry.R2_1, geometry.sinhw_1, geometry.R0_1, -b
+        else:
+            chi, dchi, lap_chi = pu["chi_ext"], None, None
+            r_loc, cos_loc, sin_loc = r_ext, cos_ext, sin_ext
+            length, width, r0_scale, z_c = geometry.AMAX, geometry.sinhw_ext, geometry.R0_ext, 0.0
+
+        active = chi > 0.0
+        if not np.any(active):
+            continue
+
+        ra = r_loc[active]
+        ca = cos_loc[active]
+        sa_th = sin_loc[active]
+        chi_a = chi[active]
+        wa = w_env[active]
+        w3a = w3[active]
+        w5a = w5[active]
+
+        s_a = coordinates.sinh_map_s_from_r(ra, length=length, width=width)
+        _, dr_ds_a, d2r_ds2_a, srd_a = coordinates.sinh_map_r_and_derivs(
+            s_a, length=length, width=width
+        )
+        max_n_rad = max(
+            (blk["n_rad"] for blk in patch_blocks if blk["kind"] in ("smooth", "cusp_spectral")),
+            default=1,
+        )
+        l_max_p = max(blk["l"] for blk in patch_blocks)
+        g_rad, g_ds, g_d2s, g_ds_over_s = model.even_legendre_basis_and_jets(s_a, max_n_rad)
+        plm, sin_dplm = model.normalized_associated_legendre_and_sin_dtheta(ca, sa_th, l_max_p, m)
+
+        if patch in ("ball_0", "ball_1"):
+            assert dchi is not None and lap_chi is not None
+            dchi_a = dchi[active]
+            lap_chi_a = lap_chi[active]
+            x_dot_rhat = ra + z_c * ca
+            x_dot_grad_chi = x_dot_rhat * dchi_a
+        else:
+            r0_a = pu["r_0"][active]
+            r1_a = pu["r_1"][active]
+            dchi0_a = pu["dchi_0"][active]
+            dchi1_a = pu["dchi_1"][active]
+            lap0_a = pu["lap_chi_0"][active]
+            lap1_a = pu["lap_chi_1"][active]
+            re_a = r_ext[active]
+            ce_a = cos_ext[active]
+            ann0 = (r0_a > geometry.R1_0) & (r0_a < geometry.R2_0)
+            ann1 = (r1_a > geometry.R1_1) & (r1_a < geometry.R2_1)
+            lap_chi_ext_a = np.zeros_like(ra)
+            c_rad_ann = np.zeros_like(ra)
+            c_ang_ann = np.zeros_like(ra)
+            x_dot_grad_chi_ext = np.zeros_like(ra)
+            if np.any(ann0):
+                r0_sub, re_sub, ce_sub, dc_sub = r0_a[ann0], re_a[ann0], ce_a[ann0], dchi0_a[ann0]
+                lap_chi_ext_a[ann0] = -lap0_a[ann0]
+                c_rad_ann[ann0] = -dc_sub * ((re_sub - b * ce_sub) / r0_sub)
+                c_ang_ann[ann0] = -dc_sub * (b / r0_sub)
+                x_dot_grad_chi_ext[ann0] = -dc_sub * ((re_sub * re_sub - b * re_sub * ce_sub) / r0_sub)
+            if np.any(ann1):
+                r1_sub, re_sub, ce_sub, dc_sub = r1_a[ann1], re_a[ann1], ce_a[ann1], dchi1_a[ann1]
+                lap_chi_ext_a[ann1] = -lap1_a[ann1]
+                c_rad_ann[ann1] = -dc_sub * ((re_sub + b * ce_sub) / r1_sub)
+                c_ang_ann[ann1] = -dc_sub * (-b / r1_sub)
+                x_dot_grad_chi_ext[ann1] = -dc_sub * ((re_sub * re_sub + b * re_sub * ce_sub) / r1_sub)
+
+        u_acc = np.zeros(ra.size, dtype=np.float64)
+        lap_acc = np.zeros(ra.size, dtype=np.float64)
+        for blk in patch_blocks:
+            w_b = w_ch[blk["start"] : blk["stop"]]
+            l_val = blk["l"]
+            y_mer = plm[l_val - m]
+            sd_y = sin_dplm[l_val - m]
+            if blk["kind"] == "smooth":
+                n_r = blk["n_rad"]
+                r_f, dr_f, r_over_r_f, lap_r_f = _radial_solid_harmonic_jets(
+                    ra, dr_ds_a, d2r_ds2_a, srd_a,
+                    g_rad[:n_r], g_ds[:n_r], g_d2s[:n_r], g_ds_over_s[:n_r],
+                    l_val, r0_scale,
+                )
+            elif blk["kind"] == "cusp":
+                r_f, dr_f, r_over_r_f, lap_r_f = _radial_cusp_jets(
+                    ra, l_val, blk["powers"], r0_scale
+                )
+            elif blk["kind"] == "cusp_spectral":
+                n_r = blk["n_rad"]
+                r_f, dr_f, r_over_r_f, lap_r_f = _radial_spectral_cusp_jets(
+                    s_a, ra, dr_ds_a, d2r_ds2_a, srd_a,
+                    g_rad[:n_r], g_ds[:n_r], g_d2s[:n_r], g_ds_over_s[:n_r],
+                    l_val, r0_scale,
+                )
+            elif blk["kind"] == "tail":
+                r_f, dr_f, r_over_r_f, lap_r_f = _radial_tail_jets(ra, l_val, r0_scale)
+            else:
+                raise ValueError(f"unknown block kind: {blk['kind']!r}")
+
+            r_c = w_b @ r_f
+            dr_c = w_b @ dr_f
+            ror_c = w_b @ r_over_r_f
+            lap_r_c = w_b @ lap_r_f
+
+            psi_c = r_c * y_mer
+            lap_psi_c = lap_r_c * y_mer
+            h_c = chi_a * psi_c
+            if patch in ("ball_0", "ball_1"):
+                grad_dot = (dchi_a * y_mer) * dr_c
+                lap_h_c = chi_a * lap_psi_c + 2.0 * grad_dot + lap_chi_a * psi_c
+                x_dot_psi = (x_dot_rhat * y_mer) * dr_c - (z_c * sd_y) * ror_c
+                x_dot_h = chi_a * x_dot_psi + x_dot_grad_chi * psi_c
+            else:
+                grad_dot = (c_rad_ann * y_mer) * dr_c + (c_ang_ann * sd_y) * ror_c
+                lap_h_c = chi_a * lap_psi_c + 2.0 * grad_dot + lap_chi_ext_a * psi_c
+                x_dot_psi = (ra * y_mer) * dr_c
+                x_dot_h = chi_a * x_dot_psi + x_dot_grad_chi_ext * psi_c
+
+            u_acc += wa * h_c
+            lap_acc += wa * lap_h_c - 2.0 * w3a * x_dot_h - 3.0 * w5a * h_c
+
+        u_tot[active] += u_acc
+        lap_tot[active] += lap_acc
+
+    # Puncture-centered exterior multipole blocks.
+    ext_mp_patches = [
+        p
+        for p in ("ext_p0", "ext_p1")
+        if any(
+            blk["patch"] == p and np.any(w_ch[blk["start"] : blk["stop"]] != 0.0)
+            for blk in blocks
+        )
+    ]
+    if ext_mp_patches:
+        chi_ext = pu["chi_ext"]
+        active_ext = chi_ext > 0.0
+        if np.any(active_ext):
+            chi_e = chi_ext[active_ext]
+            r0_a = pu["r_0"][active_ext]
+            r1_a = pu["r_1"][active_ext]
+            dchi0_a = pu["dchi_0"][active_ext]
+            dchi1_a = pu["dchi_1"][active_ext]
+            lap0_a = pu["lap_chi_0"][active_ext]
+            lap1_a = pu["lap_chi_1"][active_ext]
+            ann0 = (r0_a > geometry.R1_0) & (r0_a < geometry.R2_0)
+            ann1 = (r1_a > geometry.R1_1) & (r1_a < geometry.R2_1)
+            lap_chi_e = np.zeros_like(chi_e)
+            lap_chi_e[ann0] = -lap0_a[ann0]
+            lap_chi_e[ann1] = -lap1_a[ann1]
+
+            u_mp_acc = np.zeros(chi_e.size, dtype=np.float64)
+            lap_mp_acc = np.zeros(chi_e.size, dtype=np.float64)
+            for patch in ext_mp_patches:
+                patch_blocks = [
+                    blk
+                    for blk in blocks
+                    if blk["patch"] == patch
+                    and np.any(w_ch[blk["start"] : blk["stop"]] != 0.0)
+                ]
+                if patch == "ext_p0":
+                    ra = r0_a
+                    ca = pu["cos_0"][active_ext]
+                    sa_th = pu["sin_0"][active_ext]
+                    r1_scale = geometry.R1_0
+                    c_rad = np.zeros_like(ra)
+                    c_ang = np.zeros_like(ra)
+                    if np.any(ann0):
+                        c_rad[ann0] = -dchi0_a[ann0]
+                    if np.any(ann1):
+                        c_rad[ann1] = -dchi1_a[ann1] * ((ra[ann1] + 2.0 * b * ca[ann1]) / r1_a[ann1])
+                        c_ang[ann1] = -dchi1_a[ann1] * (-2.0 * b / r1_a[ann1])
+                else:
+                    ra = r1_a
+                    ca = pu["cos_1"][active_ext]
+                    sa_th = pu["sin_1"][active_ext]
+                    r1_scale = geometry.R1_1
+                    c_rad = np.zeros_like(ra)
+                    c_ang = np.zeros_like(ra)
+                    if np.any(ann1):
+                        c_rad[ann1] = -dchi1_a[ann1]
+                    if np.any(ann0):
+                        c_rad[ann0] = -dchi0_a[ann0] * ((ra[ann0] - 2.0 * b * ca[ann0]) / r0_a[ann0])
+                        c_ang[ann0] = -dchi0_a[ann0] * (2.0 * b / r0_a[ann0])
+
+                t_a = r1_scale / ra
+                inv_r1 = 1.0 / r1_scale
+                inv_r1_2 = inv_r1 * inv_r1
+                max_n_t = max(blk["n_rad"] for blk in patch_blocks)
+                l_max_mp = max(blk["l"] for blk in patch_blocks)
+                g_t, gd_t, gd2_t = model.shifted_legendre_basis_and_jets(t_a, max_n_t)
+                plm, sin_dplm = model.normalized_associated_legendre_and_sin_dtheta(
+                    ca, sa_th, l_max_mp, m
+                )
+
+                for blk in patch_blocks:
+                    w_b = w_ch[blk["start"] : blk["stop"]]
+                    l_val = blk["l"]
+                    n_t = blk["n_rad"]
+                    y_mer = plm[l_val - m]
+                    sd_y = sin_dplm[l_val - m]
+                    tl1 = t_a ** (l_val + 1)
+                    tl2 = tl1 * t_a
+                    tl3 = tl2 * t_a
+                    gc = w_b @ g_t[:n_t]
+                    gdc = w_b @ gd_t[:n_t]
+                    gd2c = w_b @ gd2_t[:n_t]
+                    r_c = tl1 * gc
+                    dr_c = (-inv_r1 * tl2) * (float(l_val + 1) * gc + t_a * gdc)
+                    ror_c = (inv_r1 * tl2) * gc
+                    lap_r_c = (inv_r1_2 * tl3) * (
+                        (t_a * t_a) * gd2c + float(2 * (l_val + 1)) * t_a * gdc
+                    )
+                    psi_c = r_c * y_mer
+                    lap_psi_c = lap_r_c * y_mer
+                    grad_dot = (c_rad * y_mer) * dr_c + (c_ang * sd_y) * ror_c
+                    u_mp_acc += chi_e * psi_c
+                    lap_mp_acc += chi_e * lap_psi_c + 2.0 * grad_dot + lap_chi_e * psi_c
+
+            u_tot[active_ext] += u_mp_acc
+            lap_tot[active_ext] += lap_mp_acc
+
+    return u_tot, lap_tot
+
+
+def eval_stage_outer_robin_meridian_channel(
+    w_ch: np.ndarray,
+    m: int,
+    stage_spec: Mapping[str, Any],
+    rob_meridian: Mapping[str, Any],
+    geometry: config.Geometry,
+    loss_cfg: config.LossConfig,
+    z_punc: float = 0.0,
+) -> np.ndarray:
+    """Memory-free outer Robin contraction ``w_ch @ BC_mat`` on the 1D outer meridian."""
+
+    n_th = rob_meridian["r"].size
+    if n_th == 0 or not np.any(w_ch != 0.0):
+        return np.zeros(n_th, dtype=np.float64)
+    # Outer meridian has tiny N_theta (~32-128), so contracting via build_mode_outer_robin_basis
+    # uses < 1 MiB and guarantees bit-exact parity with the assembled Robin matrix.
+    bc_mat = build_mode_outer_robin_basis(
+        m, stage_spec, rob_meridian, geometry, loss_cfg, z_punc=z_punc
+    )
+    return w_ch @ bc_mat

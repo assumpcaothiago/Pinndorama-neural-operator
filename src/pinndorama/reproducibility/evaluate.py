@@ -14,6 +14,7 @@ SOLVER_MODULES = {
     "punctures-2d": "pinndorama.solvers.punctures_2d.evaluate",
     "punctures-2d-parametric": "pinndorama.solvers.punctures_2d_parametric.evaluate",
     "punctures-3d": "pinndorama.solvers.punctures_3d.evaluate",
+    "punctures-3d-multipatch": "pinndorama.solvers.punctures_3d_multipatch.evaluate",
 }
 
 

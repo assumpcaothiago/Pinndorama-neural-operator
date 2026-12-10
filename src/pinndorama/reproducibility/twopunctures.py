@@ -19,7 +19,7 @@ from .._paths import TWOPUNCTURES_READER, TWOPUNCTURES_SOLVER
 from .reference import (
     PHYSICS_KEYS,
     RETIRED_TRANSVERSE_SEPARATION_NAME,
-    load_solver_problem,
+    load_solver_physics,
     sha256_file,
 )
 
@@ -445,7 +445,7 @@ def solve_twopunctures_reference(
     if newton_maxit < 1:
         raise ValueError("newton_maxit must be >= 1")
 
-    _geometry, physics = load_solver_problem(
+    physics = load_solver_physics(
         solver_config, equal_spin_sz=equal_spin_sz
     )
     binary_path = Path(output_binary).expanduser().resolve()

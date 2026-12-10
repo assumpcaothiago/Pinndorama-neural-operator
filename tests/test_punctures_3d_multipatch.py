@@ -8,11 +8,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from pinndorama.reproducibility.reference import load_solver_physics
 from pinndorama.solvers.punctures_3d_multipatch import (
+    checkpoint,
     config,
     coordinates,
+    evaluate,
     model,
+    multistage,
     operator,
+    ssbroyden_trainer,
 )
 
 
@@ -706,3 +711,536 @@ def test_weighted_operator_rank_and_manufactured_axisymmetric_poisson() -> None:
         u_b, _ = operator.build_mode_blended_basis_on_meridian(0, spec, p["pu"], geom, z_punc)
         u_ref, _ = _multi_u_lap(p["pu"]["rho"], p["pu"]["z"])
         assert float(np.max(np.abs(u_b.T @ c_multi - u_ref))) < 1.0e-5
+
+
+def _write_sample_toml(
+    path: Path,
+    *,
+    stages_toml: str,
+    outer_robin_mode: str = "multipole_consistent",
+    physics_overrides: dict[str, float] | None = None,
+) -> Path:
+    phys = {
+        "bare_mass_0": 0.55,
+        "bare_mass_1": 0.35,
+        "zPunc": 5.0,
+        "P0_x": 0.04,
+        "P0_y": -0.015,
+        "P0_z": 0.005,
+        "P1_x": -0.035,
+        "P1_y": 0.012,
+        "P1_z": -0.004,
+        "S0_x": 0.06,
+        "S0_y": -0.05,
+        "S0_z": 0.04,
+        "S1_x": -0.02,
+        "S1_y": 0.03,
+        "S1_z": -0.015,
+    }
+    if physics_overrides:
+        phys.update(physics_overrides)
+    text = f"""schema_version = 1
+name = "unit_test_multipatch"
+dtype = "float64"
+
+[geometry]
+coordinate_system = "MultiPatchSinhSpherical"
+AMAX = 1.0e6
+sinhw_ext = 0.065
+R0_ext = 5.0
+R1_0 = 1.8
+R2_0 = 3.7
+sinhw_0 = 0.25
+R0_0 = 0.6
+R1_1 = 1.8
+R2_1 = 3.7
+sinhw_1 = 0.22
+R0_1 = 0.5
+
+[physics]
+model = "bowen_york_two_punctures_z_axis"
+residual = "divergence_form_regularized_j_times_r_h"
+bare_mass_0 = {phys["bare_mass_0"]!r}
+bare_mass_1 = {phys["bare_mass_1"]!r}
+zPunc = {phys["zPunc"]!r}
+P0_x = {phys["P0_x"]!r}
+P0_y = {phys["P0_y"]!r}
+P0_z = {phys["P0_z"]!r}
+P1_x = {phys["P1_x"]!r}
+P1_y = {phys["P1_y"]!r}
+P1_z = {phys["P1_z"]!r}
+S0_x = {phys["S0_x"]!r}
+S0_y = {phys["S0_y"]!r}
+S0_z = {phys["S0_z"]!r}
+S1_x = {phys["S1_x"]!r}
+S1_y = {phys["S1_y"]!r}
+S1_z = {phys["S1_z"]!r}
+
+[ansatz]
+output_transform = "smooth_inverse_radius"
+
+[loss]
+interior_residual = "divergence_form_regularized_j_times_r_h"
+outer_robin_mode = "{outer_robin_mode}"
+outer_robin_weight = 1.0
+q_transition_r_start = 15.0
+q_transition_r_end = 40.0
+
+[architecture]
+kind = "multistage"
+
+{stages_toml}
+
+[collocation]
+sampling = "cell_centered"
+Nxx0 = 32
+Nxx1 = 20
+Nxx2 = 12
+audit_ball_Nxx0 = 16
+audit_ball_Nxx1 = 12
+audit_ext_Nxx0 = 20
+audit_ext_Nxx1 = 14
+audit_Nxx2 = 12
+
+[training]
+seed = 7
+anti_alias_guard = true
+save_stage_checkpoints = true
+qr_chunk_rows = 128
+"""
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_streamed_qr_svd_matches_dense_on_rank_deficient_fixture() -> None:
+    """Verify two-pass row-block streamed QR+SVD matches dense QR+SVD on rank-deficient matrix."""
+
+    rng = np.random.default_rng(314)
+    n_rows, n_cols = 430, 36
+    # Rank-28 matrix with widely varying column scales (1e-4 to 1e+5) + exact collinear columns.
+    u_base = rng.normal(size=(n_rows, 28))
+    v_base = rng.normal(size=(28, n_cols))
+    a_dense = u_base @ v_base
+    col_scales_true = 10.0 ** np.linspace(-4.0, 5.0, n_cols)
+    a_dense = a_dense * col_scales_true[None, :]
+    a_dense[:, -1] = 3.0 * a_dense[:, 0] - 2.0 * a_dense[:, 5]
+    a_dense[:, -2] = 0.0  # Exact zero column
+    b_dense = a_dense @ rng.normal(size=n_cols) + 1.0e-3 * rng.normal(size=n_rows)
+
+    def chunks():
+        for s0 in range(0, n_rows, 64):
+            yield a_dense[s0 : s0 + 64], b_dense[s0 : s0 + 64]
+
+    u_r, s_vals, vt_mat, qtr, col_scale = multistage.streamed_qr_svd_factor(chunks, n_cols)
+    x_stream = multistage.solve_from_svd(
+        u_r, s_vals, vt_mat, qtr, col_scale, rel_ridge=1.0e-10, svd_rel_cutoff=1.0e-12
+    )
+    x_stream_pinv = multistage.solve_from_svd(
+        u_r, s_vals, vt_mat, qtr, col_scale, rel_ridge=0.0, svd_rel_cutoff=1.0e-12
+    )
+
+    # Dense equilibrated reference with identical nullspace truncation
+    cn = np.linalg.norm(a_dense, axis=0)
+    c_ref = np.maximum(cn, max(1.0e-12 * float(np.max(cn)), 1.0e-15))
+    u_d, s_d, vt_d = np.linalg.svd(a_dense / c_ref[None, :], full_matrices=False)
+    smax = float(s_d[0])
+    mask = s_d > 1.0e-12 * smax
+    lam = 1.0e-10 * smax
+    x_dense = (
+        vt_d.T @ (np.where(mask, s_d / (s_d * s_d + lam * lam), 0.0) * (u_d.T @ b_dense))
+    ) / c_ref
+    x_dense_pinv = (
+        vt_d.T @ (np.where(mask, 1.0 / np.where(mask, s_d, 1.0), 0.0) * (u_d.T @ b_dense))
+    ) / c_ref
+
+    assert np.allclose(s_vals, s_d, rtol=1.0e-12, atol=1.0e-12)
+    assert np.allclose(x_stream, x_dense, rtol=1.0e-11, atol=1.0e-11)
+    assert np.allclose(x_stream_pinv, x_dense_pinv, rtol=1.0e-10, atol=1.0e-10)
+
+
+def test_coupled_2x2_mode_jvp_matches_full_3d_directional_derivative() -> None:
+    """Verify exact coupled 2x2 (cos m phi, sin m phi) JVP with nonzero sin(2m phi) coupling."""
+
+    geom, physics, loss = _sample_geometry_and_physics()
+    spec = _sample_stage_spec(
+        ball_n_rad=4,
+        ball_l_max=3,
+        ext_n_rad_inner=4,
+        ext_n_rad_outer=4,
+        ext_l_full=3,
+        ext_l_max=3,
+        m_phi_max=2,
+        cusp_enrichment=True,
+        cusp_kind="spectral",
+        cusp_l_max=2,
+        cusp_n_rad=3,
+        ext_mp_n_rad=3,
+        ext_mp_l_max=2,
+    )
+    grid = multistage.get_grid_system(12, 10, 14, 12, 12, geom, physics, loss, kind="train")
+    rng = np.random.default_rng(707)
+    w_base = rng.normal(0.0, 0.01, size=model.stage_param_size(spec))
+    base_stage = [{"spec": spec, "W": w_base}]
+    u0, lap0, bc0 = multistage.evaluate_fields_on_grid(
+        base_stage, grid, geom, loss, physics.zPunc
+    )
+    st0 = multistage.evaluate_residual_state(u0, lap0, bc0, grid, need_derivs=True)
+    assert st0["ok"]
+
+    # Pick m = 1 (and verify sin(2*m*phi) coupling term d_cs is strictly nonzero for misaligned spins!).
+    m_test = 1
+    phi_1d = grid["phi_1d"]
+    projs = [
+        multistage.projected_mode_potentials_and_rhs(
+            m_test, r_p, dn_p, pg["row_weight_on_rh"], phi_1d
+        )
+        for r_p, dn_p, pg in zip(st0["res_list"], st0["dn_list"], grid["patches"])
+    ]
+    assert max(float(np.max(np.abs(pr["d_cs"]))) for pr in projs) > 1.0e-4
+    rob_proj = multistage.projected_robin_rhs(m_test, bc0, grid["rob"]["row_weight"], phi_1d)
+    basis_blocks = multistage._get_mode_basis_blocks(
+        m_test, spec, grid, geom, loss, physics.zPunc
+    )
+
+    n_c = int(basis_blocks["bc_rob"].shape[0])
+    dx = rng.normal(0.0, 1.0, size=2 * n_c)
+
+    # Assemble analytic J @ dx from the streaming chunk iterator.
+    jvp_chunks = [
+        j_blk @ dx
+        for j_blk, _rhs in multistage.iter_coupled_mode_chunks(
+            m_test, basis_blocks, projs, rob_proj, qr_chunk_rows=50
+        )
+    ]
+    jvp_analytic = np.concatenate(jvp_chunks)
+
+    # Compute exact projected full-3D directional derivative via central finite difference!
+    slices = model.stage_channel_slices(spec)
+    c_sl = next((s, e) for m, t, s, e in slices if m == m_test and t == "cos")
+    s_sl = next((s, e) for m, t, s, e in slices if m == m_test and t == "sin")
+    eps_fd = 1.0e-7
+
+    def _proj_vec(sign: float) -> np.ndarray:
+        w_p = w_base.copy()
+        w_p[c_sl[0] : c_sl[1]] += sign * eps_fd * dx[:n_c]
+        w_p[s_sl[0] : s_sl[1]] += sign * eps_fd * dx[n_c:]
+        up, lp, bcp = multistage.evaluate_fields_on_grid(
+            [{"spec": spec, "W": w_p}], grid, geom, loss, physics.zPunc
+        )
+        stp = multistage.evaluate_residual_state(up, lp, bcp, grid, need_derivs=True)
+        out_parts: list[np.ndarray] = []
+        step = max(1, 50 // 2)
+        for r_p, dn_p, pg in zip(stp["res_list"], stp["dn_list"], grid["patches"]):
+            pr = multistage.projected_mode_potentials_and_rhs(
+                m_test, r_p, dn_p, pg["row_weight_on_rh"], phi_1d
+            )
+            n_pts = pr["r_cos"].size
+            for s0 in range(0, n_pts, step):
+                s1 = min(s0 + step, n_pts)
+                out_parts.append(np.concatenate((pr["r_cos"][s0:s1], pr["r_sin"][s0:s1])))
+        rp = multistage.projected_robin_rhs(m_test, bcp, grid["rob"]["row_weight"], phi_1d)
+        out_parts.append(np.concatenate((rp["rb_cos"], rp["rb_sin"])))
+        return np.concatenate(out_parts)
+
+    jvp_fd = (_proj_vec(+1.0) - _proj_vec(-1.0)) / (2.0 * eps_fd)
+    assert np.allclose(jvp_analytic, jvp_fd, rtol=1.0e-7, atol=1.0e-9)
+
+
+def test_zero_momentum_zero_spin_exact_u_zero(tmp_path: Path) -> None:
+    """Verify exact u == 0 solution when all momenta and spins vanish."""
+
+    stage1 = """[[architecture.stages]]
+arch = "multipatch_legendre_ylm"
+optimizer = "varpro"
+ball_n_rad = 6
+ball_l_max = 4
+ext_n_rad_inner = 6
+ext_n_rad_outer = 4
+ext_l_full = 3
+ext_l_max = 4
+m_phi_max = 2
+cusp_enrichment = true
+cusp_kind = "spectral"
+cusp_l_max = 2
+cusp_n_rad = 4
+ext_tail_feature = true
+ext_mp_n_rad = 4
+ext_mp_l_max = 2
+ball_Nxx0 = 16
+ball_Nxx1 = 12
+ext_Nxx0 = 20
+ext_Nxx1 = 14
+Nxx2 = 8
+v_cycles = 1
+"""
+    zeros = {k: 0.0 for k in ("P0_x", "P0_y", "P0_z", "P1_x", "P1_y", "P1_z", "S0_x", "S0_y", "S0_z", "S1_x", "S1_y", "S1_z")}
+    cfg_path = _write_sample_toml(tmp_path / "zero.toml", stages_toml=stage1, physics_overrides=zeros)
+    run = config.load(cfg_path)
+    res = multistage.train_multistage(run, tmp_path / "out_zero")
+    pts = np.asarray([[0.2, -0.3, 5.1], [2.2, 1.1, 6.0], [1.0, 2.0, -4.5], [8.0, -3.0, 4.0]])
+    u_val = model.forward_cartesian_numpy(
+        res["params"], pts[:, 0], pts[:, 1], pts[:, 2], run.geometry, run.physics.zPunc
+    )
+    assert float(np.max(np.abs(u_val))) == 0.0
+    assert res["diagnostics"]["audit"]["audit_total_weighted_l2"] == 0.0
+
+
+def test_checkpoint_roundtrip_resume_equivalence_export_and_rejection(tmp_path: Path) -> None:
+    """Verify atomic float64 checkpoints, coeff export, resumed==uninterrupted, parent SHA, and rejections."""
+
+    stage1 = """[[architecture.stages]]
+arch = "multipatch_legendre_ylm"
+optimizer = "varpro"
+ball_n_rad = 6
+ball_l_max = 4
+ext_n_rad_inner = 6
+ext_n_rad_outer = 4
+ext_l_full = 3
+ext_l_max = 4
+m_phi_max = 2
+cusp_enrichment = true
+cusp_kind = "spectral"
+cusp_l_max = 2
+cusp_n_rad = 4
+ext_tail_feature = true
+ext_mp_n_rad = 4
+ext_mp_l_max = 2
+ball_Nxx0 = 18
+ball_Nxx1 = 12
+ext_Nxx0 = 22
+ext_Nxx1 = 14
+Nxx2 = 8
+v_cycles = 1
+"""
+    stage2 = """[[architecture.stages]]
+arch = "multipatch_legendre_ylm"
+optimizer = "varpro"
+ball_n_rad = 8
+ball_l_max = 5
+ext_n_rad_inner = 8
+ext_n_rad_outer = 6
+ext_l_full = 4
+ext_l_max = 5
+m_phi_max = 2
+cusp_enrichment = true
+cusp_kind = "spectral"
+cusp_l_max = 2
+cusp_n_rad = 5
+ext_tail_feature = true
+ext_mp_n_rad = 5
+ext_mp_l_max = 3
+ball_Nxx0 = 20
+ball_Nxx1 = 14
+ext_Nxx0 = 24
+ext_Nxx1 = 16
+Nxx2 = 8
+v_cycles = 1
+"""
+    cfg1_path = _write_sample_toml(tmp_path / "s1.toml", stages_toml=stage1)
+    cfg2_path = _write_sample_toml(tmp_path / "s2.toml", stages_toml=stage1 + "\n" + stage2)
+    run1 = config.load(cfg1_path)
+    run2 = config.load(cfg2_path)
+
+    # Uninterrupted 2-stage run vs 1-stage prefix + resumed 2-stage continuation.
+    res_unint = multistage.train_multistage(run2, tmp_path / "uninterrupted")
+    res_p1 = multistage.train_multistage(run1, tmp_path / "prefix")
+    res_resumed = multistage.train_multistage(
+        run2, tmp_path / "resumed", resume_checkpoint=res_p1["checkpoint_path"]
+    )
+    assert res_resumed["metadata"]["parent_checkpoint_sha256"] == res_p1["checkpoint_sha256"]
+
+    pts = np.asarray(
+        [[0.2, -0.1, 5.3], [2.1, 1.0, 5.9], [-0.4, 0.2, -4.7], [7.5, -4.2, 2.3]],
+        dtype=np.float64,
+    )
+    u_unint = model.forward_cartesian_numpy(
+        res_unint["params"], pts[:, 0], pts[:, 1], pts[:, 2], run2.geometry, run2.physics.zPunc
+    )
+    u_resumed = model.forward_cartesian_numpy(
+        res_resumed["params"], pts[:, 0], pts[:, 1], pts[:, 2], run2.geometry, run2.physics.zPunc
+    )
+    assert np.allclose(u_unint, u_resumed, rtol=1.0e-13, atol=1.0e-14)
+
+    # Checkpoint round-trip + physical coefficient export & reconstruction.
+    loaded_params, loaded_meta, _ = checkpoint.load_for_run(run2, res_resumed["checkpoint_path"])
+    u_loaded = model.forward_cartesian_numpy(
+        loaded_params, pts[:, 0], pts[:, 1], pts[:, 2], run2.geometry, run2.physics.zPunc
+    )
+    assert np.allclose(u_loaded, u_resumed, rtol=0.0, atol=1.0e-15)
+
+    exported = checkpoint.export_physical_coefficients(loaded_params, run2)
+    rebuilt = checkpoint.reconstruct_params_from_export(exported)
+    u_rebuilt = model.forward_cartesian_numpy(
+        rebuilt, pts[:, 0], pts[:, 1], pts[:, 2], run2.geometry, run2.physics.zPunc
+    )
+    assert np.allclose(u_rebuilt, u_resumed, rtol=0.0, atol=1.0e-15)
+
+    # Reject incompatible outer_robin_mode and incompatible prefix basis spec.
+    cfg_mono = config.load(
+        _write_sample_toml(
+            tmp_path / "s2_mono.toml",
+            stages_toml=stage1 + "\n" + stage2,
+            outer_robin_mode="monopole_first_order",
+        )
+    )
+    with pytest.raises(ValueError, match="outer_robin_mode"):
+        checkpoint.validate_resume(cfg_mono, loaded_meta)
+
+    cfg_bad_basis = config.load(
+        _write_sample_toml(
+            tmp_path / "s2_bad.toml",
+            stages_toml=stage1.replace("ball_n_rad = 6", "ball_n_rad = 7") + "\n" + stage2,
+        )
+    )
+    with pytest.raises(ValueError, match="stage 0 basis"):
+        checkpoint.validate_resume(cfg_bad_basis, loaded_meta)
+
+
+def test_evaluate_cli_selects_cartesian_columns_from_6col_and_3col_and_npz(tmp_path: Path) -> None:
+    """Verify evaluate.py uses cols 3:6 for 6-col tables with deliberately distinct native vs Cartesian cols."""
+
+    stage1 = """[[architecture.stages]]
+arch = "multipatch_legendre_ylm"
+optimizer = "varpro"
+ball_n_rad = 5
+ball_l_max = 3
+ext_n_rad_inner = 5
+ext_n_rad_outer = 4
+ext_l_full = 3
+ext_l_max = 3
+m_phi_max = 1
+cusp_enrichment = false
+ext_tail_feature = true
+ext_mp_n_rad = 3
+ext_mp_l_max = 2
+ball_Nxx0 = 14
+ball_Nxx1 = 10
+ext_Nxx0 = 16
+ext_Nxx1 = 12
+Nxx2 = 6
+v_cycles = 1
+"""
+    cfg_path = _write_sample_toml(tmp_path / "eval.toml", stages_toml=stage1)
+    run = config.load(cfg_path)
+    res = multistage.train_multistage(run, tmp_path / "eval_run")
+
+    # Deliberately distinct native cols 0:3 vs Cartesian cols 3:6!
+    xyz = np.asarray([[0.3, -0.4, 5.2], [2.4, 1.2, 6.1], [9.0, -5.0, -2.0]], dtype=np.float64)
+    fake_native = np.asarray([[0.11, 0.22, 0.33], [0.44, 0.55, 0.66], [0.77, 0.88, 0.99]], dtype=np.float64)
+    expected = model.forward_cartesian_numpy(
+        res["params"], xyz[:, 0], xyz[:, 1], xyz[:, 2], run.geometry, run.physics.zPunc
+    )
+
+    p3 = tmp_path / "pts3.txt"
+    np.savetxt(p3, xyz)
+    out3 = evaluate.evaluate_checkpoint(run, res["checkpoint_path"], p3, tmp_path / "out3.txt")
+    t3 = np.loadtxt(out3, comments="#", ndmin=2)
+    assert t3.shape == (3, 4)
+    assert np.allclose(t3[:, 3], expected, rtol=1.0e-14, atol=1.0e-15)
+
+    p6 = tmp_path / "pts6.txt"
+    np.savetxt(p6, np.hstack((fake_native, xyz)))
+    out6 = evaluate.evaluate_checkpoint(run, res["checkpoint_path"], p6, tmp_path / "out6.txt")
+    t6 = np.loadtxt(out6, comments="#", ndmin=2)
+    assert t6.shape == (3, 7)
+    assert np.allclose(t6[:, :3], fake_native)
+    assert np.allclose(t6[:, 3:6], xyz)
+    assert np.allclose(t6[:, 6], expected, rtol=1.0e-14, atol=1.0e-15)
+
+    pnpz = tmp_path / "pts.npz"
+    np.savez(pnpz, x=xyz[:, 0], y=xyz[:, 1], z=xyz[:, 2])
+    out_npz = evaluate.evaluate_checkpoint(run, res["checkpoint_path"], pnpz, tmp_path / "out_npz.txt")
+    tn = np.loadtxt(out_npz, comments="#", ndmin=2)
+    assert np.allclose(tn[:, 3], expected, rtol=1.0e-14, atol=1.0e-15)
+
+
+def test_load_solver_physics_and_so2_rotation_covariance_and_ssbroyden_smoke(tmp_path: Path) -> None:
+    """Verify physics-only loader, z-axis SO(2) rotation covariance, and float64 SSBroyden smoke."""
+
+    stage1 = """[[architecture.stages]]
+arch = "multipatch_legendre_ylm"
+optimizer = "varpro"
+ball_n_rad = 6
+ball_l_max = 4
+ext_n_rad_inner = 6
+ext_n_rad_outer = 4
+ext_l_full = 3
+ext_l_max = 4
+m_phi_max = 2
+cusp_enrichment = true
+cusp_kind = "spectral"
+cusp_l_max = 2
+cusp_n_rad = 4
+ext_tail_feature = true
+ext_mp_n_rad = 4
+ext_mp_l_max = 2
+ball_Nxx0 = 18
+ball_Nxx1 = 12
+ext_Nxx0 = 22
+ext_Nxx1 = 14
+Nxx2 = 12
+v_cycles = 2
+"""
+    cfg_a = _write_sample_toml(tmp_path / "rot_a.toml", stages_toml=stage1)
+    # Physics-only loader must accept MultiPatchSinhSpherical TOML cleanly!
+    phys_loaded = load_solver_physics(cfg_a)
+    assert phys_loaded["zPunc"] == 5.0 and phys_loaded["bare_mass_0"] == 0.55
+
+    # Rotate transverse momenta and spins by phi_0 = 0.73 rad about z-axis.
+    phi0 = 0.73
+    cp, sp = math.cos(phi0), math.sin(phi0)
+
+    def _rot_xy(vx: float, vy: float) -> tuple[float, float]:
+        return cp * vx - sp * vy, sp * vx + cp * vy
+
+    p0x, p0y = _rot_xy(phys_loaded["P0_x"], phys_loaded["P0_y"])
+    p1x, p1y = _rot_xy(phys_loaded["P1_x"], phys_loaded["P1_y"])
+    s0x, s0y = _rot_xy(phys_loaded["S0_x"], phys_loaded["S0_y"])
+    s1x, s1y = _rot_xy(phys_loaded["S1_x"], phys_loaded["S1_y"])
+    cfg_b = _write_sample_toml(
+        tmp_path / "rot_b.toml",
+        stages_toml=stage1,
+        physics_overrides={
+            "P0_x": p0x, "P0_y": p0y,
+            "P1_x": p1x, "P1_y": p1y,
+            "S0_x": s0x, "S0_y": s0y,
+            "S1_x": s1x, "S1_y": s1y,
+        },
+    )
+    run_a = config.load(cfg_a)
+    run_b = config.load(cfg_b)
+    res_a = multistage.train_multistage(run_a, tmp_path / "out_a")
+    res_b = multistage.train_multistage(run_b, tmp_path / "out_b")
+
+    pts_a = np.asarray(
+        [[0.4, -0.3, 5.2], [2.1, 0.9, 6.1], [-1.3, 1.5, -3.9], [6.5, -2.1, 3.3]],
+        dtype=np.float64,
+    )
+    pts_b = np.column_stack(
+        (cp * pts_a[:, 0] - sp * pts_a[:, 1], sp * pts_a[:, 0] + cp * pts_a[:, 1], pts_a[:, 2])
+    )
+    ua = model.forward_cartesian_numpy(
+        res_a["params"], pts_a[:, 0], pts_a[:, 1], pts_a[:, 2], run_a.geometry, run_a.physics.zPunc
+    )
+    ub = model.forward_cartesian_numpy(
+        res_b["params"], pts_b[:, 0], pts_b[:, 1], pts_b[:, 2], run_b.geometry, run_b.physics.zPunc
+    )
+    rel_diff = float(np.linalg.norm(ua - ub) / np.linalg.norm(ua))
+    assert rel_diff < 1.0e-5
+
+    # Float64 SSBroyden smoke test via shared vendored runtime (2-component split >= 2 DOF).
+    grid = multistage.get_grid_system(12, 8, 14, 10, 8, run_a.geometry, run_a.physics, run_a.loss, kind="train")
+    u_p, lap_p, bc_p = multistage.evaluate_fields_on_grid(
+        res_a["params"]["stages"], grid, run_a.geometry, run_a.loss, run_a.physics.zPunc
+    )
+    sb = ssbroyden_trainer.run_ssbroyden_stage_scale_polish(
+        [np.stack((0.6 * arr, 0.4 * arr), axis=0) for arr in u_p],
+        [np.stack((0.6 * arr, 0.4 * arr), axis=0) for arr in lap_p],
+        [np.stack((0.6 * bc_p, 0.4 * bc_p), axis=0)],
+        [pg["row_weight_on_rh"] for pg in grid["patches"]],
+        grid["rob"]["row_weight"],
+        list(grid["sources"]),
+        max_steps=8,
+    )
+    assert sb["best_params"].dtype == np.float64
+    assert math.isfinite(sb["best_loss"]) and sb["best_loss"] <= sb["initial_loss"] + 1.0e-12

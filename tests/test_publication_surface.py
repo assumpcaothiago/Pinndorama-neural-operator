@@ -14,6 +14,7 @@ SOLVER_ROOTS = (
     REPO_ROOT / "src" / "pinndorama" / "solvers" / "punctures_2d",
     REPO_ROOT / "src" / "pinndorama" / "solvers" / "punctures_2d_parametric",
     REPO_ROOT / "src" / "pinndorama" / "solvers" / "punctures_3d",
+    REPO_ROOT / "src" / "pinndorama" / "solvers" / "punctures_3d_multipatch",
 )
 ACTIVE_CODE_ROOTS = (
     *SOLVER_ROOTS,
@@ -192,6 +193,19 @@ def test_all_public_python_modules_import_through_pinndorama() -> None:
         "checkpoint",
         "config",
         "coordinates",
+        "evaluate",
+        "model",
+        "multistage",
+        "operator",
+        "relative_l2_twopunctures",
+        "ssbroyden_trainer",
+        "train",
+    ):
+        importlib.import_module(f"pinndorama.solvers.punctures_3d_multipatch.{suffix}")
+    for suffix in (
+        "checkpoint",
+        "config",
+        "coordinates",
         "equation",
         "evaluate",
         "loss",
@@ -226,6 +240,7 @@ def test_evaluator_uses_only_new_solver_names() -> None:
         "punctures-2d",
         "punctures-2d-parametric",
         "punctures-3d",
+        "punctures-3d-multipatch",
     }
     for retired in ("fixed-2d", "parametric-2d", "three-d"):
         with pytest.raises(SystemExit):
@@ -252,6 +267,7 @@ def test_all_solvers_use_the_shared_ssbroyden_loader() -> None:
         "punctures_2d",
         "punctures_2d_parametric",
         "punctures_3d",
+        "punctures_3d_multipatch",
     ):
         module = importlib.import_module(
             f"pinndorama.solvers.{solver}.ssbroyden_trainer"
