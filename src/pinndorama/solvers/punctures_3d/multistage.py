@@ -18,7 +18,7 @@ from typing import Any, Callable, Mapping, Sequence
 import numpy as np
 
 from ..._ssbroyden import load_ssbroyden_api
-from . import checkpoint, config, coordinates, model, operator
+from . import axisymmetric_readout, checkpoint, config, coordinates, model, operator
 
 _STAGE_KERNEL_CACHE: dict[tuple[Any, ...], tuple[Any, ...]] = {}
 _RIDGE_LADDER = (
@@ -213,6 +213,68 @@ def _midpoint_periodic_1d(centers: np.ndarray, lo: float, hi: float) -> np.ndarr
     spacing = period / float(count)
     shifted = lo + np.mod(centers - lo + 0.5 * spacing, period)
     return shifted.astype(np.float64, copy=False)
+
+
+def _sample_meridian_cells(mass, count, rng):
+    """Stratify both quantiles, then sample the radial marginal and conditional polar CDF."""
+    if not count:
+        return np.empty(0, dtype=int), np.empty(0, dtype=int)
+    radial_quantiles = (rng.permutation(count) + rng.random(count)) / count
+    polar_quantiles = (rng.permutation(count) + rng.random(count)) / count
+    polar_cdf = np.cumsum(mass, axis=1)
+    radial_cdf = np.cumsum(polar_cdf[:, -1])
+    ii = np.searchsorted(radial_cdf / radial_cdf[-1], radial_quantiles, side="right")
+    jj = np.array([
+        np.searchsorted(polar_cdf[i] / polar_cdf[i, -1], q, side="right")
+        for i, q in zip(ii, polar_quantiles)
+    ])
+    return ii, jj
+
+
+def _place_axisymmetric_features(theta, stage_spec, run, base_stages, seed):
+    """Place existing parity-paired ridges at native meridian cells, changing only their biases."""
+    col = run.collocation
+    dims = (col.spectrum_Nxx0, col.spectrum_Nxx1, col.spectrum_Nxx2)
+    mode = stage_spec["feature_placement"]
+    radius = stage_spec["placement_radius"]
+    uniform = np.ones(dims[:2], dtype=np.float64)
+    mass = uniform
+    info = {"mode": mode, "spectrum_grid": list(dims)}
+    if mode == "defect":
+        from .defect_pilot import estimate_correction
+
+        start = perf_counter()
+        x0, x1, correction, volume, r = estimate_correction(run, base_stages, grid_shape=dims)
+        mass = np.where(r < radius, correction**2 * volume, 0.0)
+        if mass.shape != uniform.shape or not np.all(np.isfinite(mass)) or np.any(mass < 0):
+            raise ValueError("invalid predicted field-error contribution on placement grid")
+        total = float(np.sum(mass))
+        info["estimated_inner_squared_error_integral"] = total
+        info["pilot_seconds"] = perf_counter() - start
+        if total > 0:
+            info["effective_indicator_cells"] = float(1.0 / np.sum((mass / total) ** 2))
+        else:
+            mass = uniform
+    else:
+        x0 = _cell_centers_1d(col.xx0_min, col.xx0_max, dims[0])
+        x1 = _cell_centers_1d(col.xx1_min, col.xx1_max, dims[1])
+        r = coordinates.spherical_radius_from_xx(x0[:, None], x1[None, :], run.geometry)
+
+    width = stage_spec["width"]
+    rng = np.random.default_rng(seed)
+    n_global = math.ceil(width * stage_spec["placement_uniform_fraction"])
+    global_i, global_j = _sample_meridian_cells(uniform, n_global, rng)
+    extra_i, extra_j = _sample_meridian_cells(mass, width - n_global, rng)
+    # Match both the globally reserved neurons and their original slopes between arms.
+    order = rng.permutation(width)
+    ii = np.concatenate((global_i, extra_i))[order]
+    jj = np.concatenate((global_j, extra_j))[order]
+    w0, w1, _ = np.split(theta, 3)
+    biases = -(w0 * x0[ii] + w1 * np.cos(x1[jj]))
+    info["global_coverage_neurons"] = n_global
+    info["unique_center_cells"] = int(np.unique(ii * dims[1] + jj).size)
+    info["centers_inside_radius"] = int(np.count_nonzero(r[ii, jj] < radius))
+    return np.concatenate((w0, w1, biases)), info
 
 
 def _interior_row_weights_2d(
@@ -969,9 +1031,18 @@ def fit_single_stage(
     )
     base_state_mid = _base_state_for_grid(base_stages, grid_mid)
 
-    theta = init_stage_trunk(stage_spec, base_seed + 1009 * stage_index)
+    stage_seed = base_seed + 1009 * stage_index
+    theta = init_stage_trunk(stage_spec, stage_seed)
+    placement = None
+    if "feature_placement" in stage_spec:
+        theta, placement = _place_axisymmetric_features(theta, stage_spec, run, base_stages, stage_seed)
     n_lin = model.readout_param_size(stage_spec)
     w_vec = np.zeros((n_lin,), dtype=np.float64)
+
+    meridian_bases = {}
+    if arch == "rf_tanh_3d" and int(stage_spec["m_phi_max"]) == 0 and freeze_trunk:
+        for target in (grid, grid_mid):
+            meridian_bases[id(target)] = axisymmetric_readout.meridian_basis(theta, stage_spec, target)
 
     def _eval_3d_norm(
         w_cand: np.ndarray,
@@ -995,6 +1066,9 @@ def fit_single_stage(
                 cf_cache=cf_cache,
                 phi_trig_cache=phi_trig_cache,
             )
+        elif meridian_bases:
+            du, dlin, dbc = ((eps * w_cand @ matrix)[:, None]
+                             for matrix in meridian_bases[id(target_grid)])
         else:
             du, dlin, dbc = _eval_rf3d_stage_on_tensor_grid(
                 w_cand, theta_cand, stage_spec, target_grid, eps=eps
@@ -1448,9 +1522,7 @@ def fit_single_stage(
         norm_cur = norm_start
         mid_cur = mid_norm_start
 
-        def _rf3d_linear_steps(
-            w_init: np.ndarray, theta_fixed: np.ndarray, n_iters: int
-        ) -> tuple[np.ndarray, float, float, int]:
+        def _dense_linear_system(theta_fixed):
             pde = grid["pde"]
             rob = grid["rob"]
             n01 = pde["xx0"].size
@@ -1513,14 +1585,10 @@ def fit_single_stage(
             bc_b_flat = base_state["bc_base"].reshape(-1)
             j_bc = (w_bc_3d * eps)[:, None] * bc_b.T
 
-            w_cur = w_init.copy()
-            n_cur = norm_cur
-            m_cur = mid_cur
-            acc = 0
-            for _ in range(n_iters):
+            def linear_system(w_cur):
                 u_v = u_b_flat + (eps * w_cur) @ bu_b
                 if np.any(psi_bg_3d + u_v <= 0.0):
-                    break
+                    return None
                 n_val, dn_du = operator.nonlinear_source_and_du(
                     u_v, psi_bg_3d, src_3d
                 )
@@ -1533,7 +1601,30 @@ def fit_single_stage(
                 j_i = (w_int_3d * eps)[:, None] * (
                     lin_b.T + dn_du[:, None] * bu_b.T
                 )
-                jac = np.vstack((j_i, j_bc))
+                return np.vstack((j_i, j_bc)), res_cur
+
+            return linear_system
+
+        def _rf3d_linear_steps(
+            w_init: np.ndarray, theta_fixed: np.ndarray, n_iters: int
+        ) -> tuple[np.ndarray, float, float, int]:
+            if meridian_bases:
+                def linear_system(w_cur):
+                    state, _, valid = _eval_3d_norm(w_cur, theta_fixed, grid, base_state, want_state=True)
+                    if not valid:
+                        return None
+                    return axisymmetric_readout.ring_linear_system(meridian_bases[id(grid)], state, grid, eps)
+            else:
+                linear_system = _dense_linear_system(theta_fixed)
+            w_cur = w_init.copy()
+            n_cur = norm_cur
+            m_cur = mid_cur
+            acc = 0
+            for _ in range(n_iters):
+                system = linear_system(w_cur)
+                if system is None:
+                    break
+                jac, res_cur = system
                 c_norms = np.linalg.norm(jac, axis=0)
                 max_col = float(np.max(c_norms)) if c_norms.size else 1.0
                 col_scale = np.maximum(c_norms, max(1.0e-10 * max_col, 1.0e-15))
@@ -1755,6 +1846,7 @@ def fit_single_stage(
         stage_record["width"] = int(stage_spec["width"])
         stage_record["omega_ang"] = float(stage_spec["omega_ang"])
         stage_record["m_phi_max"] = int(stage_spec["m_phi_max"])
+        stage_record.update({key: stage_spec[key] for key in config.FEATURE_PLACEMENT_KEYS if key in stage_spec})
 
     stage_meta: dict[str, Any] = {
         "stage_index": int(stage_index),
@@ -1790,6 +1882,8 @@ def fit_single_stage(
         stage_meta["width"] = int(stage_spec["width"])
         stage_meta["omega_ang"] = float(stage_spec["omega_ang"])
         stage_meta["m_phi_max"] = int(stage_spec["m_phi_max"])
+        if placement is not None:
+            stage_meta["placement"] = placement
 
     return stage_record, stage_meta
 

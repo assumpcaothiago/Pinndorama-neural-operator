@@ -21,6 +21,7 @@ PHYSICS_MODEL = "bowen_york_two_punctures_z_axis"
 RESIDUAL_FORM = "divergence_form_regularized_j_times_r_h"
 XX0_SAMPLING_MODES = ("uniform", "two-zone")
 MULTISTAGE_STAGE_ARCHS = {"azimuthal_fourier_rf_tanh", "rf_tanh_3d"}
+FEATURE_PLACEMENT_KEYS = ("feature_placement", "placement_radius", "placement_uniform_fraction")
 MULTISTAGE_OPTIMIZERS = {"varpro", "varpro_lm", "ssbroyden"}
 RESIDUAL_WEIGHTINGS = {
     "cylindrical_axis_balanced",
@@ -362,11 +363,23 @@ def _validate_multistage_stage(
             "freeze_trunk",
             "max_stage_amplitude",
         }
-        _exact_keys(stage, section=prefix, required=required)
+        _exact_keys(stage, section=prefix, required=required, optional=set(FEATURE_PLACEMENT_KEYS))
         stage["width"] = _positive_int(stage["width"], f"{prefix}.width")
         stage["omega"] = _positive(stage["omega"], f"{prefix}.omega")
         stage["omega_ang"] = _positive(stage["omega_ang"], f"{prefix}.omega_ang")
         stage["m_phi_max"] = _nonnegative_int(stage["m_phi_max"], f"{prefix}.m_phi_max")
+        if "feature_placement" in stage:
+            if stage["feature_placement"] not in ("uniform", "defect"):
+                raise ValueError(f"{prefix}.feature_placement must be uniform or defect")
+            if stage["m_phi_max"] != 0 or stage["freeze_trunk"] is not True:
+                raise ValueError(f"{prefix}.feature_placement requires a frozen axisymmetric stage")
+            stage["placement_radius"] = _positive(stage.get("placement_radius", 15.0), f"{prefix}.placement_radius")
+            fraction = _positive(stage.get("placement_uniform_fraction", 0.25), f"{prefix}.placement_uniform_fraction")
+            if fraction > 1.0:
+                raise ValueError(f"{prefix}.placement_uniform_fraction must be at most one")
+            stage["placement_uniform_fraction"] = fraction
+        elif "placement_radius" in stage or "placement_uniform_fraction" in stage:
+            raise ValueError(f"{prefix} placement settings require feature_placement")
 
     core_max = _positive(stage["core_max"], f"{prefix}.core_max")
     if core_max > 1.0:

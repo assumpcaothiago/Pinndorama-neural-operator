@@ -612,6 +612,12 @@ def forward_tensor_grid_numpy(
                         else np.sin(float(m) * x2)
                     )
                     raw_3d += mode_2d[:, :, None] * az[None, None, :]
+        elif arch == "rf_tanh_3d" and int(stage["m_phi_max"]) == 0:
+            g0, g1 = np.meshgrid(x0, x1, indexing="ij")
+            field_2d = eval_stage_contracted(
+                g0.ravel(), g1.ravel(), np.zeros(g0.size), scaled_w, theta, stage, geometry, xp=np
+            )
+            raw_3d += field_2d.reshape(n0, n1, 1)
         else:
             g0, g1, g2 = np.meshgrid(x0, x1, x2, indexing="ij")
             raw_3d += eval_stage_contracted(
@@ -700,6 +706,11 @@ def _multistage_meridian(params, x0, x1, x2, geometry, *, xp):
                         else xp.sin(float(m) * x2)
                     )
                     raw += (gamma_pows[p] * ch_val)[:, None] * az[None, :]
+        elif arch == "rf_tanh_3d" and int(stage["m_phi_max"]) == 0:
+            field_2d = eval_stage_contracted(
+                x0, x1, xp.zeros_like(x0), scaled_w, theta, stage, geometry, xp=xp
+            )
+            raw += field_2d[:, None]
         else:
             for j, phi_val in enumerate(x2):
                 raw[:, j] += eval_stage_contracted(

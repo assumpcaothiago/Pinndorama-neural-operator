@@ -608,3 +608,9 @@ TP="$RUN/references/mp01_72x72x32"
     --outer-output "$RUN/C06-stage-error-maps/outer.png"
 )
 ```
+
+## GWJ-027 — Can a physics-only field-error estimate guide stage-six feature placement?
+
+Opened 2026-12-10 18:32 UTC on the original five-stage C06 seed-503 checkpoint `runs/punctures_3d_benchmarks/C06_seed503/checkpoint_stage_04.npz` (SHA-256 `c16c41efaff129ab4b8e5d62f4d37737b98f4bb9b892adb53ac193e4a3278205`). A and B append 96 frozen, axis-regular, axisymmetric tanh ridge features plus the common constant readout. Both use identical slopes, zero new readouts, the C06 stage-five 264 × 248 × 48 native cell-centered fit grid, midpoint guard, seed 503, full nonlinear 3D Hamiltonian, scaled Robin condition and one variable-projection update. Their center offsets differ. A samples uniformly in the native meridional grid. B retains the same 24 globally placed ridges as A and assigns the remaining 72 centers according to physical cell volume times the squared pilot field correction inside r < 15. The pilot solves a coarse, axisymmetric, linearized defect equation and inhomogeneous Robin condition on the 144 × 112 × 32 spectrum grid. Its field is used only to choose centers. Both checkpoints use ordinary forward-only C06 evaluation.
+
+The primary comparison is historical-grid volume-weighted relative L2 inside r < 15, with the parent and A as controls. For this single-seed test, call a gain material if B beats both by at least 1% and the full-domain error stays within 1% of the parent. Inspect both cores, both overlaps, near exterior, m=0 share, outer flux, source and forward reload. The cutoff is a practical decision threshold. Time each cold process, including the pilot for B. Evaluate TwoPunctures only after the fits.
