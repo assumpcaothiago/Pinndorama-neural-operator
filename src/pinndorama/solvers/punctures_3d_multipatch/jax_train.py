@@ -7,6 +7,18 @@ from ...reproducibility.compare import atomic_json
 from . import jax_checkpoint, jax_fit, jax_grid, jax_model
 
 
+def _initial_stage(run, index):
+    spec = run.stages[index]
+    return jax_model.init_stage(
+        run.seed + index,
+        spec.width,
+        spec.rank,
+        depth=spec.depth,
+        feature_map=spec.feature_map,
+        zero_readout=index > 0 or run.zero_initial_field,
+    )
+
+
 def train(run, output_dir, resume_checkpoint=None):
     start = time.perf_counter()
     output = Path(output_dir)
@@ -26,14 +38,7 @@ def train(run, output_dir, resume_checkpoint=None):
         spec = run.stages[i]
         previous = [(p, s.scale) for p, s in zip(stages, run.stages)]
         if active is None:
-            active = jax_model.init_stage(
-                run.seed + i,
-                spec.width,
-                spec.rank,
-                depth=spec.depth,
-                feature_map=spec.feature_map,
-                zero_readout=i > 0,
-            )
+            active = _initial_stage(run, i)
         active, fit = jax_fit.fit_stage(run, i, active, previous, train_rows)
         if spec.readout_steps:
             from . import jax_readout

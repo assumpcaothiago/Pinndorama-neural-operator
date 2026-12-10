@@ -66,3 +66,41 @@ def test_legacy_checkpoint_loads_only_for_local_prefix(tmp_path):
         np.testing.assert_array_equal(prefix[0][key], params[key])
     with pytest.raises(ValueError, match="incompatible"):
         jax_checkpoint.load(replace(run, stages=(extended.stages[1],)), path)
+
+
+def test_configured_fresh_field_and_readout_gradient():
+    import jax
+    import jax.numpy as jnp
+
+    from pinndorama.solvers.punctures_3d_multipatch import jax_train
+
+    legacy = _case()
+    assert legacy.zero_initial_field is False
+    cold = jax_config.load(
+        solver_config_dir("punctures_3d_multipatch") / "GWJ05_cold.toml"
+    )
+    assert cold.to_dict()["training"]["zero_initial_field"] is True
+    points = np.asarray(
+        [[0.1, 0.0, 5.2], [-0.1, 0.0, -5.3], [6.0, 0.3, 0.0]], dtype=np.float64
+    )
+
+    for run, index, expect_zero in (
+        (cold, 0, True),
+        (legacy, 0, False),
+        (legacy, 1, True),
+    ):
+        stage = run.stages[index]
+        params = jax_train._initial_stage(run, index)
+        values, _, _ = jax_model.make_stage_functions(
+            run.geometry, run.physics, stage.scale
+        )
+        field = np.asarray(values(params, points))
+        if expect_zero:
+            np.testing.assert_array_equal(field, np.zeros(len(points)))
+            grads = jax.grad(lambda active: jnp.sum(values(active, points)))(params)
+            assert np.linalg.norm(grads[f"branch_{stage.depth}_b"]) > 0
+            np.testing.assert_array_equal(
+                grads["trunk_0_w"], np.zeros_like(params["trunk_0_w"])
+            )
+        else:
+            assert np.any(field != 0)

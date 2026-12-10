@@ -53,6 +53,7 @@ class NeuralRun:
     seed: int
     batch_size: int
     resume_mode: str
+    zero_initial_field: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Expanded scientific contract suitable for JSON checkpoint metadata."""
@@ -76,6 +77,7 @@ class NeuralRun:
                 "seed": self.seed,
                 "batch_size": self.batch_size,
                 "resume_mode": self.resume_mode,
+                "zero_initial_field": self.zero_initial_field,
             },
         }
 
@@ -211,7 +213,7 @@ def load(path: str | Path) -> NeuralRun:
 
     training = config._require_mapping(doc, "training")
     config._check_keys(
-        training, "training", {"optimizer", "seed", "batch_size"}, {"resume_mode"}
+        training, "training", {"optimizer", "seed", "batch_size"}, {"resume_mode", "zero_initial_field"}
     )
     optimizer = _optimizer_name(stages)
     if training["optimizer"] != optimizer:
@@ -235,6 +237,10 @@ def load(path: str | Path) -> NeuralRun:
         seed=seed,
         batch_size=_positive_int(training, "batch_size", "training"),
         resume_mode=resume_mode,
+        zero_initial_field=(
+            config._require_bool(training, "zero_initial_field", "training")
+            if "zero_initial_field" in training else False
+        ),
     )
 
 
