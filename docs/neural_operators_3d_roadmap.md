@@ -166,6 +166,37 @@ Multiplying all components by $(1 + r^2)^{-1/2}$ (or the appropriate asymptotic
 $1/r$ decay for $W^i$ / $\beta^i$) guarantees smooth Cartesian vectors across
 the entire `SinhSymTP` domain identically to machine precision.
 
+### 3.3 Alternative all-spherical 3-patch spatial trunk (`punctures_3d_multipatch`)
+
+As specified in `docs/punctures_3d_multipatch_plan.md`, the multi-stage
+Trunk--Branch operator can alternatively sit on the **all-spherical 3-patch
+Partition-of-Unity spatial trunk** (two puncture-centered `SinhSpherical` balls
+plus an origin-centered `SinhSpherical` exterior sharing $\phi$, using
+even-Legendre radial trunks $\sigma_\alpha^\ell \sqrt{4n+1}\,P_{2n}(s_\alpha)$
+and real orthonormal spherical harmonics $Y_{\ell m,\sigma}$):
+
+- **Shared single-BH branch symmetry:** Sphere $0$ and Sphere $1$ can share one
+  local-BH branch network conditioned on local parameters plus low-$\ell$ tidal
+  multipoles, enforcing exact BH-exchange symmetry ($0 \leftrightarrow 1$) and
+  reducing near-zone parameter dimensionality.
+- **Horizon II readiness:** All three patches are spherical, so vector
+  spherical harmonics $(\mathbf{Y}_{\ell m}, \mathbf{\Psi}_{\ell m}, \mathbf{\Phi}_{\ell m})$
+  diagonalize the flat-background vector Killing operator $\Delta_L W^i$ block
+  by block per $(\ell, m)$, while inner balls generalize cleanly to
+  apparent-horizon excision shells ($r_{\mathrm{in},\alpha} = r_{\mathrm{AH},\alpha} > 0$)
+  as a separate Horizon II milestone.
+- **Coefficient portability across anchors:** Anchor solves must export
+  physical coefficients after undoing QR column equilibration in a versioned
+  `(patch, stage, l, m, trig, radial/cusp/tail)` layout. Because mass-adapted
+  `sinhw` maps, case-specific SVD truncation, and nearly dependent overlap
+  columns can alter raw coefficient vectors for equally accurate fields,
+  operator anchors must either share a common dimensionless chart family or
+  project reconstructed fields onto a common spatial dictionary before SVD
+  compression and branch training. Retain code units and raw Bowen--York values
+  alongside $b$-normalized branch inputs $(m/b, \mathbf{P}/b, \mathbf{S}/b^2)$,
+  and treat a branch-predicted initial field as distinct from a same-physics
+  checkpoint resume.
+
 ---
 
 ## 4. Horizon I Plan: Conformally Flat 3D Bowen--York Operator
@@ -208,11 +239,17 @@ Training remains **100% blind** to `TwoPunctures` and NRPy reference solutions:
 
 1. **Phase A — Warm-started VarPro anchors + SVD trunk compression.**
    Solve $N_{\mathrm{anc}}$ space-filling anchor configurations (Sobol or
-   Chebyshev points across the parameter domain) using the existing multi-stage
-   VarPro solver (`punctures_3d/multistage.py`), warm-starting each anchor from
-   its nearest solved neighbor so only 1--2 Gauss--Seidel sweeps are needed per
-   stage. Perform an SVD across anchor coefficient vectors for each stage $s$
-   and azimuthal harmonic $m$ to extract a compact low-rank spatial trunk of
+   Chebyshev points across the parameter domain) using either the existing
+   multi-stage `SinhSymTP` solver (`punctures_3d/multistage.py`) or the fast
+   standalone prefix (`<= 300 s`, `< 10^-8` target, `< 1 GB` peak RSS) of
+   `punctures_3d_multipatch`, caching geometry-dependent spatial basis values
+   and derivatives when the chart family matches and warm-starting nearby
+   anchors. Before training a branch network, test anchor transfer on a small
+   held-out panel (aligned/misaligned spins, unequal masses including $q = 6$,
+   varying $D/M$, and nonzero net boost) plus a reference-free $z$-axis
+   rotation covariance check. Perform SVD compression on a common dimensionless
+   chart family or common projected spatial dictionary for each stage $s$ and
+   azimuthal harmonic $m$ to extract a compact low-rank spatial trunk of
    $R_{s,m} \approx 25\text{--}50$ modes capturing spatial variability to
    $< 10^{-7}$, and initialize the float64 branch MLP $B^{(s)}(\boldsymbol{\mu})$
    by least-squares projection onto the anchor coefficients.
@@ -239,8 +276,9 @@ cost. A practical hybrid deployment combines:
 - **Fast feed-forward inference** through Stage $S-1$ (`< 3 ms` for coefficients,
   `~15--25 ms` on a full 3D grid) reaching $\sim 5 \times 10^{-6}$, followed by
 - **Optional single linear QR VarPro polish** on Stage $S$ (`~1--2 s` on CPU,
-  `< 50 ms` on GPU) that drives any arbitrary query point below `1e-6` while
-  emitting an exact off-grid $J R_H$ certificate.
+  `< 50 ms` on GPU; reported separately from branch inference time and from
+  cold per-instance solve times) that drives any arbitrary query point below
+  `1e-6` while emitting an exact off-grid $J R_H$ certificate.
 
 ### 4.4 Estimated implementation and training budgets (Horizon I)
 

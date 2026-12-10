@@ -263,12 +263,17 @@ expansion and shrinking-shell cusp-on vs. cusp-off comparisons:
   whose exact closed-form Laplacian is
   $$\Delta_\alpha\!\left[\left(\frac{r_\alpha}{R_{0,\alpha}}\right)^n Y_{\ell m,\sigma}\right] = \frac{n(n+1) - \ell(\ell+1)}{R_{0,\alpha}^2} \left(\frac{r_\alpha}{R_{0,\alpha}}\right)^{n-2} Y_{\ell m,\sigma}.$$
 - **Pre-contraction bounded source factoring near punctures:** Near puncture
-  $\alpha$, form the bounded local tensor $\hat{A}_{ij}^{(\alpha)} \equiv r_\alpha^3 \tilde{A}_{ij}^{(\alpha)}$
+  $\alpha$ (with companion $\beta = 1 - \alpha$), form the bounded **total**
+  two-puncture tensor
+  $$\hat{A}_{ij}^{[\alpha]} \equiv r_\alpha^3 \big(\tilde{A}_{ij}^{(0)} + \tilde{A}_{ij}^{(1)}\big) = \big(r_\alpha^3 \tilde{A}_{ij}^{(\alpha)}\big) + r_\alpha^3 \tilde{A}_{ij}^{(\beta)}$$
   and bounded conformal factor $\hat{\psi}_\alpha \equiv r_\alpha \psi$
   **directly before** tensor contraction and exponentiation,
-  $$\frac{1}{8}\tilde{A}_{ij}\tilde{A}^{ij} \psi^{-7} = \frac{1}{8}\big(\hat{A}_{ij}^{(\alpha)} \hat{A}^{(\alpha)ij}\big) \frac{r_\alpha}{\hat{\psi}_\alpha^7},$$
-  so every intermediate remains $\mathcal{O}(1)$ down to $r_\alpha \to 0$
-  without forming $r_\alpha^{-6}$ or $r_\alpha^7$ intermediates.
+  $$\frac{1}{8}\tilde{A}_{ij}\tilde{A}^{ij} \psi^{-7} = \frac{1}{8}\big(\hat{A}_{ij}^{[\alpha]} \hat{A}^{[\alpha]ij}\big) \frac{r_\alpha}{\hat{\psi}_\alpha^7},$$
+  so the regular companion contribution and cross term survive while every
+  intermediate remains $\mathcal{O}(1)$ down to $r_\alpha \to 0$ without
+  forming $r_\alpha^{-6}$ or $r_\alpha^7$ intermediates. Verify this factored
+  source against the pinned NRPy Bowen--York source at asymmetric, off-axis
+  points.
 
 ---
 
@@ -298,8 +303,10 @@ Specifically, $q(\mathbf{x}) \equiv 1$ throughout both ball supports
 ($r_\alpha \le R_{2,\alpha}$, including both overlap annuli so overlapping
 charts share identical physical weight), and strictly outside
 $r > z_{\mathrm{Punc}} + \max(R_{2,0}, R_{2,1})$ (where $p_{\mathrm{ext}} \equiv 1$),
-$q(r)$ transitions smoothly from $1$ to $r^2 r'_{\mathrm{ext}}(s_{\mathrm{ext}})$,
-recovering the scale-invariant far-field weighting $(J_{\mathrm{ext}} R_H)^2 \Delta\xi_{\mathrm{ext}} / \sin\theta$
+$q(r)$ transitions smoothly from $1$ to $r^2 r'_{\mathrm{ext}}(s_{\mathrm{ext}})$
+using a radial transition schedule fixed explicitly in TOML (so independent
+runs and resumed continuations measure the exact same objective), recovering
+the scale-invariant far-field weighting $(J_{\mathrm{ext}} R_H)^2 \Delta\xi_{\mathrm{ext}} / \sin\theta$
 with an explicit relative outer Robin weight in TOML. This discrete quadrature
 is verified by refining each patch independently on an analytic integrand
 spanning an overlap annulus.
@@ -325,8 +332,9 @@ TOML-configured `outer_robin_mode`:
 To separate interior chart improvements from outer boundary-operator changes,
 head-to-head `MP01` results report **both** `"monopole_first_order"` and
 `"multipole_consistent"` at identical `AMAX`, physics, basis, and sampling,
-plus `AMAX` sensitivity runs at preserved inner spacing, tagging the boundary
-mode in every reported error table.
+keeping separate checkpoint families for the two boundary conditions, plus
+`AMAX` sensitivity runs at preserved inner spacing on the common physical
+aperture, tagging the boundary mode in every reported error table.
 
 ### 4.2 Streaming joint 3-patch QR+SVD and exact $2\times 2$ `(cos, sin)` Newton block
 
@@ -388,7 +396,41 @@ fitting, blind certification uses **three distinct grids**:
 
 ---
 
-## 5. Staged Experimental Order & Empirical Acceptance Gates
+## 5. Staged Experimental Order, Milestone Ladder, & Empirical Acceptance Gates
+
+Rather than demanding a single run meet the strictest time and $10^{-10}$
+accuracy limits simultaneously, `punctures_3d_multipatch` uses **one
+multi-stage solver with a fast standalone prefix (`<= 300 s`) and a resumed
+high-accuracy continuation**, maintaining **`< 1 GB` peak process RSS**
+throughout.
+
+### 5.1 `MP01` progression from fast solves to $10^{-10}$ (GW150914)
+
+All milestones use the **same score**: physical-volume-weighted relative $L_2$
+error of $u$ on `C06`'s historical inner aperture $r_{\mathrm{code}} < 15$
+(relative to final `C06`'s measured $7.55\times 10^{-7}$), alongside
+full-domain `rel_L2` and local core/annulus/exterior `max_abs` and volume $L_2$
+errors:
+
+| Inner error (`r_code < 15`) | Gain over `C06` | Runtime objective (M2 CPU) | Role & stage criterion |
+| :--- | ---: | :--- | :--- |
+| **Below $10^{-7}$** | `7.5×` | Within `300 s` | First fast checkpoint: modest joint 3-patch basis retaining odd modes and both azimuthal phases; audit every core, annulus, and outer boundary for localized defects. |
+| **Below $10^{-8}$** | `75×` | **Primary fast target, within `300 s`** | Append targeted correction where guarded residual peaks; save and re-time this prefix cold on its own so later stages never subsidize setup or audit. |
+| **Below $10^{-9}$** | `755×` | Longer continuation allowed | Resume fast prefix checkpoint; widen limiting patch/harmonic with supporting collocation rows; confirm gain survives independent grid and reference refinement. |
+| **Below $10^{-10}$** | `7,550×` | Accuracy takes priority over `300 s` | Append fine continuation stage after checking rank, boundary sensitivity, and reference precision; require separate full-domain `rel_L2 < 10^-8` for the final `MP01` accuracy claim. |
+
+Report both the **most accurate confirmed result under `300 s`** and the
+**least cumulative time observed to each confirmed threshold** (`10^-7`,
+`10^-8`, `10^-9`, `10^-10`), keeping the `< 1 GB` peak RSS budget across both
+paths. Equation-only diagnostics select predeclared stage refinements
+(shrinking-shell residual $\to$ radial/cusp trial; annulus peak $\to$
+overlap/blending check; top-$m$ excess $\to$ oversampled phase-shifted $\phi$
+check; rank stall or worsening guard derivatives $\to$ retain earlier prefix).
+If any post-hoc comparison motivates a redesign, treat it as development
+evidence and re-confirm the updated schedule on fresh audit points and held-out
+parameter cases.
+
+### 5.2 Four gated implementation phases
 
 Development proceeds in four gated phases before promoting production configs:
 
@@ -398,14 +440,17 @@ Development proceeds in four gated phases before promoting production configs:
      Exterior, compared against independent Cartesian derivatives in both
      transition annuli, at the center via
      $\Delta[g_n Y_{00}](0) = 3\,\partial_s^2 g_n(0)\,Y_{00}/r'(0)^2$, at the
-     global origin (including an allowed asymmetric geometry $R_{1,\alpha} < z_{\mathrm{Punc}} < R_{2,\alpha}$
-     approached from multiple directions), punctures, poles, azimuth seam, and
-     approaching $R_{1,\alpha}, R_{2,\alpha}$ from both sides.
-   - Independent patch-refinement check on an analytic annulus integral
-     verifying chart-independent $W_\alpha^2 = p_\alpha q \Delta\xi_\alpha / J_\alpha$,
-     coupled $2\times 2$ Jacobian-vector product check against a full-grid
-     directional derivative with nonzero $\sin(2m\phi)$, and the exact
-     $u \equiv 0$ absolute-error smoke test at zero momenta and spins.
+     global origin (including an allowed asymmetric geometry
+     $R_{1,\alpha} < z_{\mathrm{Punc}} < R_{2,\alpha}$ approached from multiple
+     directions), punctures, poles, azimuth seam, and approaching
+     $R_{1,\alpha}, R_{2,\alpha}$ from both sides.
+   - Verify the factored source $r_\alpha^3(\tilde{A}_0 + \tilde{A}_1)$ against
+     the pinned NRPy source at asymmetric, off-axis points, run the independent
+     patch-refinement check on an analytic annulus integral verifying
+     $W_\alpha^2 = p_\alpha q \Delta\xi_\alpha / J_\alpha$, check the coupled
+     $2\times 2$ Jacobian-vector product against a full-grid directional
+     derivative with nonzero $\sin(2m\phi)$, and pass the exact $u \equiv 0$
+     absolute-error smoke test at zero momenta and spins.
    - Standalone radial-basis conditioning and operator-rank study confirming
      even-Legendre $g_n(s) = \sqrt{4n+1}\,P_{2n}(s)$ singular spectra and
      out-of-sample value/Laplacian accuracy against $\cos(n\pi s/2)$.
@@ -414,29 +459,36 @@ Development proceeds in four gated phases before promoting production configs:
      coupled $2 N_{\mathrm{cols},m}$ real columns for $m > 0$); verify streamed
      QR matches dense QR on a small rank-deficient fixture; profile the widest
      coupled real mode first, then measure cold wall-clock elapsed time from
-     process launch through final audit and checkpointing (with chip and BLAS
-     thread count, excluding post-hoc reference generation) and peak process
-     RSS on Apple M2 CPU.
+     process launch through checkpoint writing and independent audit (with chip,
+     BLAS thread count, incremental stage time, cumulative time, and peak
+     process RSS, timing post-hoc reference evaluation separately).
    - Run cusp-on vs. cusp-off ablations on shrinking shells for pure-spin,
      pure-momentum, and mixed Bowen--York data, and compare both
      `"monopole_first_order"` and `"multipole_consistent"` Robin modes across
      `AMAX` at preserved inner spacing.
 3. **Phase 3 — Reproducibility & comparison infrastructure:**
    - Implement atomic float64 checkpoint round-trip, resumed vs. uninterrupted
-     training equivalence, parent SHA-256 lineage, and incompatible-basis
-     rejection tests.
+     continuation equivalence (verifying that resuming from the fast prefix
+     reproduces the uninterrupted high-accuracy continuation to numerical
+     tolerance), parent SHA-256 lineage, and incompatible-basis rejection tests.
    - Implement Cartesian `evaluate.py` (testing 6-column tables with
      deliberately distinct native and Cartesian triples),
      `reproducibility.evaluate` registration, and `relative_l2_twopunctures.py`
      with a physics-only reference-metadata adapter and axis-rotation test on
      asymmetric spins preserving row order.
-4. **Phase 4 — Reference substantiation & promotion of `MP01` and `MP02`:**
+4. **Phase 4 — Reference calibration (`0.1 T` margin) & promotion of `MP01` and `MP02`:**
    - Substantiate `TwoPunctures` reference convergence empirically by measuring
-     `48×48×24` vs. `60×60×28` vs. `72×72×32` (and `84×84×36` plus independent
-     Newton-tolerance and integration-quadrature checks if needed) on identical
-     physical Cartesian points using `C06`'s exact $r_{\mathrm{code}} < 15$
-     mask, explicit full-domain sphere radius, explicit mass unit $M$, and
-     physical cell volumes for both `MP01` and `MP02`.
+     `48×48×24` vs. `60×60×28` vs. `72×72×32` (and `84×84×36` or finer plus
+     independent Newton-tolerance and integration-quadrature variations as
+     needed) on identical physical Cartesian points using `C06`'s exact
+     $r_{\mathrm{code}} < 15$ mask, explicit full-domain sphere radius,
+     explicit mass unit $M$, and physical cell volumes for both `MP01` and
+     `MP02`.
+   - **`0.1 T` calibration margin:** To confirm any accuracy milestone $T$,
+     require both fine-to-finer reference differences and comparison-quadrature
+     shifts in that region to lie below $0.1\,T$ (i.e., `< 10^-11` for
+     $T = 10^{-10}$). If measured errors cross $T$ under reference or
+     quadrature variations, mark the milestone unresolved.
    - **Far-shell spectral-reader cancellation cross-check:** Because
      `PunctIntPolAtArbitPosition` / `PunctIntPolAtArbitPositionFast` in
      `reference_solvers/twopunctures/TwoPunctures/TP_FuncAndJacobian.c`
@@ -444,19 +496,59 @@ Development proceeds in four gated phases before promoting production configs:
      (`sqrt(-aux1 + aux2)` and `(A - 1) * result`), resolution differences
      (`60` vs. `72`) can conceal a shared far-field reader error. Independently
      cross-check representative far-shell values before certifying full-domain
-     errors; if changing the reference or quadrature reverses a pass, report
-     the result as unresolved.
-   - Promote the two checked-in TOML configurations under
-     `configs/punctures_3d_multipatch/` once empirical measurements on a frozen
-     checkpoint meet their gates:
-     - **`MP01_gw150914_3d.toml`** (exact GW150914 physics of `C04.toml` /
-       `C06_multistage_3d.toml`): cold blind training in `<= 300 s` CPU and
-       `< 1 GB` peak RSS, with post-hoc `rel_L2(r_code < 15) < 1.0e-10` and
-       full-domain `rel_L2 < 1.0e-8`, tagging `outer_robin_mode` and reporting
-       local `max_abs` and volume $L_2$ errors in each core, annulus, and
-       exterior on a common physical grid.
+     errors.
+   - Promote checked-in TOML configurations under
+     `configs/punctures_3d_multipatch/`:
+     - **`MP01_gw150914_3d.toml`** (fast standalone prefix, `<= 300 s`,
+       `< 1 GB` peak RSS, targeting `< 10^-7` and primary fast target
+       `< 10^-8`) and its high-accuracy continuation config (resuming from the
+       fast prefix with `< 1 GB` peak RSS to pursue `< 10^-9` and `< 10^-10`
+       inner / `< 10^-8` full-domain `rel_L2`), tagging `outer_robin_mode` and
+       keeping separate checkpoint families for `"monopole_first_order"` and
+       `"multipole_consistent"`.
      - **`MP02_q6_precessing_3d.toml`** (pre-frozen bare masses, raw 3D
        momentum/spin vectors, mass unit, and lighter-core numerical criteria
        before training, with symmetric `[R1, R2]` and mass-adapted `sinhw_0`
        vs. `sinhw_1`): blind-trained and benchmarked post-hoc against converged
        3D `TwoPunctures`.
+
+---
+
+## 6. Neural-Operator Readiness, Coefficient Portability, & Transfer Checks
+
+To ensure `punctures_3d_multipatch` serves directly as the spatial trunk and
+anchor generator for the future 3D neural operator
+(`docs/neural_operators_3d_roadmap.md`), the v1 implementation enforces four
+interface invariants from the first fast stage:
+
+- **Reusable cached spatial basis:** Express every stage cleanly as a spatial
+  basis evaluated on its three charts times a coefficient vector, caching
+  geometry-dependent basis values and derivatives whenever chart geometry
+  matches and recomputing only the source and nonlinear Newton potential for
+  new parameters or fields. Report future operator inference and optional
+  residual-correction times separately from per-instance solves.
+- **Versioned, un-equilibrated physical coefficients & common-dictionary rule:**
+  Export coefficients in the physical basis after undoing QR column
+  equilibration, with versioned metadata recording patch, stage, $(\ell, m)$,
+  sine/cosine, radial/cusp/tail ordering, harmonic phase, and code units.
+  Because mass-adapted `sinhw` widths, case-specific SVD truncation, and nearly
+  dependent overlap columns can alter raw coefficient vectors for equally
+  accurate fields, operator anchors must either share a common dimensionless
+  chart family or project reconstructed fields onto a common spatial dictionary
+  before SVD compression and branch training (tested by field reconstruction on
+  common physical points). Keep a future branch-predicted initial field
+  distinct from a same-physics checkpoint resume.
+- **General 3D parameter domain from Stage 1:** Accept arbitrary bare masses,
+  separation `zPunc`, and all 12 raw Bowen--York momentum and spin components;
+  retain code units and raw values alongside any future $b$-normalized inputs
+  $(m/b, \mathbf{P}/b, \mathbf{S}/b^2)$; preserve odd modes and `(cos, sin)`
+  pairs even when `MP01` excites them weakly.
+- **Early transfer panel & blind $SO(2)$ rotation covariance test:** As soon as
+  the fast prefix works, test `MP02` ($q = 6$) alongside a small held-out panel
+  spanning aligned and misaligned spins, unequal masses, varying
+  separation-to-mass ratio, and a nonzero net boost, tracking typical/worst
+  regional errors, fraction of cases meeting the fast target within `300 s`,
+  and continuation cost. Rotate all momenta, spins, and Cartesian query points
+  about the $z$-axis by an arbitrary off-grid angle as a direct reference-free
+  covariance test. Keep v1 scalar source/boundary/center assumptions isolated
+  from Horizon II's vector fields, general conformal metrics, and excision.
