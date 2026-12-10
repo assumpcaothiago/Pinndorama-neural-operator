@@ -16,6 +16,7 @@ rank = 4
 scale = 1.0
 zero_trunk_head = true
 c06_guard = true
+c06_profile_radial = true
 n_core = 14
 n_outer = 10
 k_full = 12
@@ -23,7 +24,8 @@ k_max = 24
 m_max = 4
 omega = 36.0
 core_max = 0.14
-steps = 0
+steps = 1
+# Absolute log-dilation of all radial slopes in the two profiled trials.
 learning_rate = 0.005
 readout_steps = 4
 readout_cutoff = 1e-11
@@ -61,7 +63,7 @@ ext_n1 = 44
 n_phi = 24
 
 [training]
-optimizer = "c06_readout"
+optimizer = "c06_radial_readout"
 seed = 503
 batch_size = 256
 resume_mode = "append"

@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-019C finite hidden-feature trial pinned. GWJ-020 radial corrections queued. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** Prioritizing sampling geometry and fewer collocation points. GWJ-021A repeats the profiled stage with 16 azimuths. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -254,3 +254,13 @@ GWJ-019D ended after 70.28 s of trainer process time, 72.52 s through scoring, w
 | GWJ-019D | 0.0300562 | 0.0160451 | 0.0286831 | 0.00479155 | 0.0125571 | 0.0324797 | 0.0300579 | 0.0327899 | 0.041099/0.0397758 | 72.522 |
 
 GWJ-019C opened at pin `67d58bbe66f779999f3c2d65dcc5cbe33a0cfa52`. Use the standard from-zero command and `GWJ14_c06_profile.toml`. In one hidden search try log radial dilation ±.005 about the identical initialized trunk. Solve one full guarded readout cycle at each candidate, with the same initial zero heads, plus the unchanged control. Accept according to both training and guard physics losses and a fresh contraction of the actual saved heads. Complete the remaining three readout sweeps using the winning spatial features. Eight focused tests passed. Compare actual displacement, accuracy and cost with A/B/D before selecting a correction parent.
+
+GWJ-019C accepted a +.005 log dilation, changing every radial slope by +.50125% with exactly unchanged initial biases and branch. Fit time 63.29 s, cold through scoring 67.05 s, versus 72.52 s for the eight-readout frozen arm. C scored .02966045 on the historical C06 grid (.02795083 versus the C06 first-stage field), .0317655 on the full 128 grid and .0294624 on development. Frozen A was .03027050 on the historical grid. The profile improves accuracy by 2.0%; the reference grids agree on the ordering. The exterior and second puncture improve, the first core/overlap regress slightly. The actual saved C06-derived network matches the public Cartesian evaluator on 208 probes within 4.33e-14. Its pure forward checkpoint SHA-256 is `7e40c2c600c9f851a39299b01a0d12786b11ce5b0c9dd9fdd7ecc2a0c5c2dd9b`. The learned displacement is one shared scalar in this arm. It establishes a finite trainable-feature comparison at similar elapsed time. Absolute error remains about fifteen times the original C06 first stage.
+
+| Arm | Inner | Core 0 | Overlap 0 | Core 1 | Overlap 1 | Near exterior | Inner 128 | Full 128 | Flux/source 144 | Cold s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GWJ-019C | 0.0294624 | 0.0161748 | 0.0288112 | 0.00434846 | 0.0117701 | 0.0318208 | 0.0294638 | 0.0317655 | 0.0410583/0.0397766 | 67.051 |
+
+## GWJ-021 — Three-patch sampling before further objective or optimizer changes
+
+Per research direction, defer the queued GWJ-020 corrections and any change in objective until grid selection. Start with the same GWJ-019C trained-stage recipe, including seed, features, hidden dilation search, physical weights and guard. Record counts of active points after chart coverage, radial spacing near each puncture, through each overlap and in the r=8–14 exterior shell. Score fields on the existing independent grids. A pure sampling change must leave the pointwise network, PDE, physical weight q, Robin condition and reference grids invariant. GWJ-021A pin `67d58bbe66f779999f3c2d65dcc5cbe33a0cfa52` starts from zero with `GWJ14_c06_profile.toml --Nxx2 16`, reducing only azimuth resolution from 24. This isolates point-budget savings while retaining the m≤4 bandwidth. Compare against GWJ-019C. Follow with collocation-only sinh reallocation on the same point budget; test a leaner grid if supported. The original C06 first stage used 221,184 primary interior points. Train and separate guard costs will be reported.
