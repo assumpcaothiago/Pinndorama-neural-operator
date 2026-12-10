@@ -237,6 +237,9 @@ def _place_axisymmetric_features(theta, stage_spec, run, base_stages, seed):
     dims = (col.spectrum_Nxx0, col.spectrum_Nxx1, col.spectrum_Nxx2)
     mode = stage_spec["feature_placement"]
     radius = stage_spec["placement_radius"]
+    x0 = _cell_centers_1d(col.xx0_min, col.xx0_max, dims[0])
+    x1 = _cell_centers_1d(col.xx1_min, col.xx1_max, dims[1])
+    r = coordinates.spherical_radius_from_xx(x0[:, None], x1[None, :], run.geometry)
     uniform = np.ones(dims[:2], dtype=np.float64)
     mass = uniform
     info = {"mode": mode, "spectrum_grid": list(dims)}
@@ -244,10 +247,15 @@ def _place_axisymmetric_features(theta, stage_spec, run, base_stages, seed):
         from .defect_pilot import estimate_correction
 
         start = perf_counter()
-        x0, x1, correction, volume, r = estimate_correction(run, base_stages, grid_shape=dims)
-        mass = np.where(r < radius, correction**2 * volume, 0.0)
-        if mass.shape != uniform.shape or not np.all(np.isfinite(mass)) or np.any(mass < 0):
+        factor = stage_spec.get("placement_pilot_refinement", 1)
+        pilot_dims = (dims[0] * factor, dims[1] * factor, dims[2])
+        _, _, correction, volume, pilot_r = estimate_correction(run, base_stages, grid_shape=pilot_dims)
+        mass = np.where(pilot_r < radius, correction**2 * volume, 0.0)
+        if mass.shape != pilot_dims[:2] or not np.all(np.isfinite(mass)) or np.any(mass < 0):
             raise ValueError("invalid predicted field-error contribution on placement grid")
+        if factor > 1:
+            mass = mass.reshape(dims[0], factor, dims[1], factor).sum(axis=(1, 3))
+            info["pilot_grid"] = list(pilot_dims)
         total = float(np.sum(mass))
         info["estimated_inner_squared_error_integral"] = total
         info["pilot_seconds"] = perf_counter() - start
@@ -255,10 +263,6 @@ def _place_axisymmetric_features(theta, stage_spec, run, base_stages, seed):
             info["effective_indicator_cells"] = float(1.0 / np.sum((mass / total) ** 2))
         else:
             mass = uniform
-    else:
-        x0 = _cell_centers_1d(col.xx0_min, col.xx0_max, dims[0])
-        x1 = _cell_centers_1d(col.xx1_min, col.xx1_max, dims[1])
-        r = coordinates.spherical_radius_from_xx(x0[:, None], x1[None, :], run.geometry)
 
     width = stage_spec["width"]
     rng = np.random.default_rng(seed)

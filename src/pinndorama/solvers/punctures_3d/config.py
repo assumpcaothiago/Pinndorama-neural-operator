@@ -21,7 +21,8 @@ PHYSICS_MODEL = "bowen_york_two_punctures_z_axis"
 RESIDUAL_FORM = "divergence_form_regularized_j_times_r_h"
 XX0_SAMPLING_MODES = ("uniform", "two-zone")
 MULTISTAGE_STAGE_ARCHS = {"azimuthal_fourier_rf_tanh", "rf_tanh_3d"}
-FEATURE_PLACEMENT_KEYS = ("feature_placement", "placement_radius", "placement_uniform_fraction")
+FEATURE_PLACEMENT_KEYS = ("feature_placement", "placement_radius", "placement_uniform_fraction",
+                          "placement_pilot_refinement")
 MULTISTAGE_OPTIMIZERS = {"varpro", "varpro_lm", "ssbroyden"}
 RESIDUAL_WEIGHTINGS = {
     "cylindrical_axis_balanced",
@@ -380,6 +381,13 @@ def _validate_multistage_stage(
             stage["placement_uniform_fraction"] = fraction
         elif "placement_radius" in stage or "placement_uniform_fraction" in stage:
             raise ValueError(f"{prefix} placement settings require feature_placement")
+        if "placement_pilot_refinement" in stage:
+            if stage.get("feature_placement") != "defect":
+                raise ValueError(f"{prefix}.placement_pilot_refinement requires defect placement")
+            factor = _positive_int(stage.pop("placement_pilot_refinement"), f"{prefix}.placement_pilot_refinement")
+            # A factor of one retains the original saved stage descriptor.
+            if factor > 1:
+                stage["placement_pilot_refinement"] = factor
 
     core_max = _positive(stage["core_max"], f"{prefix}.core_max")
     if core_max > 1.0:
