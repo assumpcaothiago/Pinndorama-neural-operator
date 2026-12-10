@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** Stopped at user request after GWJ-022. Best development error 1.0572e-3. Historical-grid and full-domain verification of that checkpoint are pending. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-022 verification complete. Relative field error is 1.04401e-3 inside radius 15 on the historical C06 grid and 5.42741e-4 over the full domain on the same resolution. Training remains stopped. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -314,3 +314,38 @@ On the historical C06 grid the best two-stage arm, GWJ-020C, reached .0110757 in
 GWJ-022 finished before the stop request. From zero on GWJ-021B's 192,320-point grid, changing only the physical density of the interior residual to C06's cylindrical-axis-balanced density reduced the development field error from .0292276 to .00105722, a factor of 27.6. The stage fit took 59.47 s, the trainer process 61.00 s, and the trainer plus development scoring 63.08 s. The local checkpoint is `runs/gwj/GWJ-022/checkpoint_final.npz`, SHA-256 `c305b8098b86e12d2cefc9faaa0d9eccd68b09d2ee13d7782e289b68e52e700b`. The last run only completed its standard TwoPunctures development evaluation. Its historical-grid, full-domain, common-grid flux, separate forward-reload and second-seed checks remain open. The roadmap's two-run 1e-5 target remains open.
 
 The proposed GWJ19 low-polar config is an unrun experiment on the older two-stage prefix. The shared Green-kernel refactor and draft shell-degree settings were saved during wrap-up. Training supports the monopole only and rejects higher-degree settings. No additional training, scoring or tests were launched after the stop request.
+
+### GWJ-022 verification on the historical grid and full domain
+
+Completed 2026-12-10 at 16:28 UTC using the original training and evaluation revision `65a8dab0c383120c35728bf904e2b057424b013d`. The checkpoint and stage-one file have the same SHA-256, `c305b8098b86e12d2cefc9faaa0d9eccd68b09d2ee13d7782e289b68e52e700b`. Fresh evaluation processes loaded those saved weights. Each entry below is a physical-volume-weighted relative L2 error in the regular field u, using the authenticated TP72 field norm on the indicated aperture as its denominator.
+
+| Aperture on the 256 × 256 × 64 C06 grid | Retained points | GWJ-022, one stage | Original C06, one stage | Original C06, five stages |
+|---|---:|---:|---:|---:|
+| r < 15 | 925,440 | 1.04401118e-3 | 1.97362219e-3 | 7.54807143e-7 |
+| r < 1,000,000 | 4,194,304 | 5.42741278e-4 | 2.08184215e-3 | 3.30310387e-6 |
+
+The standard 128 × 128 × 32 full-domain check gave 5.42665538e-4 on 524,288 points. The refined full-domain result differs by 0.014% relative. TP60 and TP72 differ by 2.82e-10 on the standard full-domain grid. On the historical inner grid, the weighting-only change from GWJ-021B (2.94245407e-2) reduces field error by 28.2×. GWJ-022 also improves on original C06 stage one in the aggregate, with a larger error in core 0 (1.78190e-3 versus 1.28910e-3). Its overlap-0, core-1, overlap-1 and near-exterior errors are 1.65580e-3, 1.06246e-3, 8.48412e-4 and 9.92259e-4, respectively. The maximum absolute error is 6.49012e-5. The inner error is still about 104 times the roadmap target. Independent review confirmed checkpoint/reference identity and the historical and standard full-domain comparisons.
+
+To reproduce, use the pinned checkout with `PYTHONPATH=src`, the GWJ-003 Python environment and absolute run directory `$RUN`.
+
+```bash
+OUT="$RUN/GWJ-022"
+CFG=configs/punctures_3d_multipatch/GWJ18_grid_c06_weight.toml
+H="$RUN/../punctures_3d_benchmarks/C06_seed503"
+TP="$RUN/references/mp01_72x72x32"
+for r in 15 1000000; do
+  file=archived_control.tsv
+  if [ "$r" = 1000000 ]; then file=archived_control_full.tsv; fi
+  "$PY" -m pinndorama.solvers.punctures_3d_multipatch.jax_c06_control \
+    --config "$CFG" --checkpoint "$OUT/checkpoint_stage_01.npz" \
+    --c06-config configs/punctures_3d/C06_multistage_3d.toml \
+    --c06-checkpoint "$H/checkpoint_stage_00.npz" --c06-checkpoint "$H/checkpoint_final.npz" \
+    --tp-binary "$TP.bin" --tp-reference-config "$TP.tp_reference.toml" \
+    --Nxx0 256 --Nxx1 256 --Nxx2 64 --radius "$r" --output "$OUT/$file"
+  "$PY" -m pinndorama.solvers.punctures_3d_multipatch.relative_l2_twopunctures \
+    "$OUT/checkpoint_stage_01.npz" --config "$CFG" --tp-binary "$TP.bin" \
+    --tp-reference-config "$TP.tp_reference.toml" --other-tp-binary "$RUN/references/mp01_60x60x28.bin" \
+    --python-cancellation-free-tp --Nxx0 128 --Nxx1 128 --Nxx2 32 \
+    --radius "$r" --output "$OUT/dev128_r${r}.tsv"
+done
+```
