@@ -36,6 +36,8 @@ MiB), and quantitative diagnostics.
 | E05 | `5b29cee` | Post-optimization 25/25 suite + fresh-subprocess RSS profile | 5.46 s (tests) | 321.8–838.9 | 25/25 passed; `fast_s1` 322 MiB, `fast_s2` (`2*n_c=2040`) 839 MiB (<1 GB) |
 | E06 | `362cd60` | Initial blind fast prefixes (`MP01` multipole/monopole, `MP02` q=6) | 186–198 s | 1137–1308 *(gate)* | Blind `r<15` wRMS `1.03e-8`/`1.49e-8`; Stage 2 RSS > 950 MiB triggered patch-streamed QR re-plan |
 | E07 | `98a1297` | Patch-streamed QR `MP01` fast prefix + meridian-subchunk RSS/axisym probes | 141.3 s | 962.7 *(gate)* | `r<15` wRMS `6.23e-9`; flagged full-patch basis RSS (`~475 MiB`) & `m=2` over-tapering; subchunked `N=2300` QR+SVD = `481.4 MiB` |
+| E08 | `ce01f2c` | Subchunked cold blind fast prefixes (`MP01` multipole/monopole, `MP02` q=6) | 172–196 s | 606.0–669.7 | All 3 passed `<= 300 s` & `< 950 MiB`; `r<15` wRMS `9.40e-9` / `9.91e-9` |
+| E09 | `ce01f2c` | Resumed `MP01` Stage 3–4 continuation + `m=6` cusp diagnosis | 699.5 s (S3+S4) | 824.6 (S3) / 1039.1 (S4 *(gate)*) | S4 `m=0/2` reached `1.7e-7/2.8e-7`; flagged `cusp_l_max=4..5` leaving `m=6` at `1.20e-6` (`87%` of S4 error) & S4 `max_coupled=2230` RSS > 950 MiB |
 
 ---
 
@@ -133,3 +135,23 @@ MiB), and quantitative diagnostics.
 - **Diagnostic Findings (Read-Only on `98a1297`):**
   1. **RSS root cause & subchunk fix:** Building `(u_b, l_b)` over all `9,700` exterior meridian points at once allocated `~475 MiB` transiently (`338 -> 710 -> 861 -> 963 MiB`). Slicing `pg["pu"]` into `<= 512`-point meridian subchunks cut standalone QR+SVD RSS at `N = 2,300` to **`481.4 MiB`** (`gesdd`, `2.83 s` SVD vs `26.38 s` `gesvd`) and full 2-stage RSS at `max_coupled = 2,304` to **`835.3 MiB`** (`core_0/1 wRMS = 1.95e-10 / 3.19e-10`, `robin_L2 = 1.38e-9`). Also identified a `2x` QR flush overhead in `streamed_qr_svd_factor` (`or pos == n_r` flushed Householder QR every `512` rows instead of waiting for the full `1024`-row buffer).
   2. **`m = 2` tapering regression & Stage 1–4 axisymmetric progression:** Per-harmonic breakdown of `98a1297` showed `m = 0` improved `2x` (`3.62e-6 -> 1.78e-6`, `rob 2.23e-10`), while aggressive `m = 1, 2` tapering caused `m = 2` to regress `8x` (`3.1e-7 -> 2.56e-6`, `rob 2.64e-7`). Axisymmetric 4-stage probe confirmed the current `sinhw_0/1 = (0.22, 0.20), sinhw_ext = 0.065` geometry outperforms wider ball / narrower exterior stretches by `15–40x` and drives blind residuals down to `aud_L2 = 2.72e-7`, `core_0/1 wRMS = 3.5e-11`, `r<15 wRMS = 1.34e-9` across Stages 1–4.
+
+### E08 — Subchunked Cold Standalone Blind Fast Prefixes (`ce01f2c`)
+
+- **Commit:** `ce01f2c` (meridian-subchunked `<= 512`-point streaming, full-buffer `1024`-row Householder QR flush, balanced `m`-tapering).
+- **Blind Results (Disjoint 1/3-Cell Third Audit Grid, Sequential Fresh Subprocesses):**
+  | Run | Cold Wall Time | S1 / S2 RSS (MiB) | Audit `L2` | Robin `L2` | `core_0` wRMS | `ann_0` wRMS | `core_1` wRMS | `ann_1` wRMS | `r<15` wRMS | `full` wRMS | `self_conv(r<15)` |
+  | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | `MP01` (`multipole_consistent`) | `195.93 s` | `250.2 / 669.7` | `4.242e-06` | `3.36e-08` | `8.37e-10` | `7.80e-09` | `1.04e-08` | `2.58e-08` | `9.40e-09` | `7.23e-09` | `3.37e-05` |
+  | `MP01` (`monopole_first_order`) | `192.31 s` | `250.1 / 606.0` | `4.241e-06` | `5.27e-08` | `8.36e-10` | `7.80e-09` | `1.04e-08` | `2.58e-08` | `9.40e-09` | `7.23e-09` | `3.36e-05` |
+  | `MP02` (`q=6` precessing) | `171.98 s` | `248.5 / 657.8` | `4.426e-06` | `1.45e-08` | `1.71e-09` | `5.60e-09` | `1.32e-08` | `2.26e-08` | `9.91e-09` | `7.55e-09` | `3.84e-05` |
+
+### E09 — Resumed `MP01` High-Accuracy Continuation & `m = 6` Cusp / Stage 4 RSS Diagnosis (`ce01f2c`)
+
+- **Commit:** `ce01f2c` (`MP01_gw150914_high_accuracy_3d.toml` resumed from `E08` `mp01_fast_multipole/checkpoint_final.npz`).
+- **Blind Stage Progression (`audit_Nxx2 = 36`):**
+  - Stage 3 (`294.9 s`, **`824.6 MiB`** RSS, `max_coupled = 2,072`): `audit_L2 = 1.979e-6`, `rob = 6.31e-9`, `c0 = 3.32e-10`, `a0 = 2.17e-9`, `c1 = 6.45e-9`, `a1 = 4.44e-9`, `r<15 = 3.90e-9`, `full = 2.98e-9`.
+  - Stage 4 (`402.0 s`, **`1039.1 MiB`** RSS — triggered `> 950 MiB` re-plan gate, `max_coupled = 2,230`, `104x48 / 160x88`): `audit_L2 = 1.309e-6`, `rob = 6.20e-9`, `c0 = 2.26e-10`, `a0 = 9.62e-10`, `c1 = 4.31e-9`, `a1 = 2.77e-9`, `r<15 = 2.58e-9`, `full = 1.97e-9`, `self_conv(r<15) = 7.16e-7`.
+- **Diagnosis:**
+  1. Per-harmonic blind audit of Stage 4 showed `m=0 (1.73e-7)`, `m=1 (3.37e-9)`, `m=2 (2.82e-7)`, `m=3 (4.40e-11)` were already converged, while **`m=6` held `1.204e-6` (`87%` of total Stage 4 error, localized at `r_1 = 0.082` in `ball_1`)** and `m=4` held `3.95e-7` because `cusp_l_max = 5` (S2–S3) and `4` (S4) omitted the `l >= 6` odd-parity spectral cusp basis.
+  2. Read-only fresh-subprocess Stage 4 check with `cusp_l_max = 6/7/8` across Stages 2–4 and trimmed Stage 4 width (`max_coupled <= 2,156`) measured `836.3 MiB` RSS; capping Stage 4 at `max_coupled <= 2,100` (`ball 98x46, ext 152x82`) keeps every stage well below `950 MiB` while restoring full spectral cusp coverage through `l = 8`.
