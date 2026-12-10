@@ -74,7 +74,7 @@ def _flux_grid(region):
     return grid, counts
 
 
-def _measure_flux(geometry, grid, counts, *, field, surface_field):
+def _measure_flux(geometry, grid, counts, *, field, surface_field, surface_increment=None):
     """Integrate the model's nonlinear source and its JAX radial derivative on the same audit rule."""
     from . import global_sampling
 
@@ -99,6 +99,10 @@ def _measure_flux(geometry, grid, counts, *, field, surface_field):
     )
     angular_weight = robin["sin_theta"] * (math.pi / counts["ext_n1"]) * grid["dphi"] / (4 * math.pi)
     amp, flux = _surface(surface_field, geometry, xx0, xx1, phi, radius, angular_weight)
+    if surface_increment is not None:
+        delta_amp, delta_flux = surface_increment(geometry, xx0, xx1, phi, radius, angular_weight)
+        amp += delta_amp
+        flux += delta_flux
     return {
         "source_integral_over_4pi": source, "minus_outward_flux_over_4pi": flux,
         "hamiltonian_source_minus_flux": source - flux, "outer_robin_amplitude": amp,

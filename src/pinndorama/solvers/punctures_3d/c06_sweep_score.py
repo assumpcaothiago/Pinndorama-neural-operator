@@ -41,7 +41,7 @@ def modal_error(error_rings: np.ndarray, weights: np.ndarray) -> dict:
     }
 
 
-def _native_flux(run, params, grid, counts):
+def _native_flux(run, params, grid, counts, *, field_increment=None, surface_increment=None):
     import jax.numpy as jnp
 
     from .global_score import _measure_flux
@@ -52,11 +52,18 @@ def _native_flux(run, params, grid, counts):
         values = model.forward(params, points, run.geometry)
         return values.reshape(radial.size, phi.size)
 
-    return _measure_flux(
-        run.geometry, grid, counts,
-        field=partial(model.forward_meridian_phi_numpy, params, geometry=run.geometry),
-        surface_field=surface_field,
-    )
+    parent = partial(model.forward_meridian_phi_numpy, params, geometry=run.geometry)
+    if (field_increment is None) != (surface_increment is None):
+        raise ValueError("a field increment needs a matching surface derivative")
+
+    def field(radial, polar, phi):
+        values = parent(radial, polar, phi)
+        if field_increment is not None:
+            values = values + field_increment(radial, polar, phi, run.geometry)
+        return values
+
+    return _measure_flux(run.geometry, grid, counts, field=field, surface_field=surface_field,
+                         surface_increment=surface_increment)
 
 
 def main(argv=None) -> int:
