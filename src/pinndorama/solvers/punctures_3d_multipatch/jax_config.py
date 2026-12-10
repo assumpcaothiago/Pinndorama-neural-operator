@@ -18,6 +18,13 @@ class NeuralStage:
     scale: float
     steps: int
     learning_rate: float
+    max_seconds: float | None = None
+    lbfgs_steps: int = 0
+    lbfgs_max_evals: int = 0
+    lbfgs_history: int = 10
+    lbfgs_gtol: float = 1e-12
+    lbfgs_ftol: float = 0.0
+    lbfgs_line_search: int = 12
 
 
 @dataclass(frozen=True)
@@ -62,7 +69,7 @@ class NeuralRun:
             },
             "collocation": {"sampling": "cell_centered", **asdict(self.collocation)},
             "training": {
-                "optimizer": "adam",
+                "optimizer": "adam_lbfgs" if any(s.lbfgs_steps for s in self.stages) else "adam",
                 "seed": self.seed,
                 "batch_size": self.batch_size,
                 "resume_mode": self.resume_mode,
@@ -81,20 +88,47 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
     section = f"architecture.stages[{index}]"
     if not isinstance(table, dict):
         raise ValueError(f"{section} must be a table")
-    config._check_keys(
-        table, section, {"width", "depth", "rank", "scale", "steps", "learning_rate"}
-    )
+    lbfgs_fields = {
+        "lbfgs_steps", "lbfgs_max_evals", "lbfgs_history", "lbfgs_gtol", "lbfgs_ftol",
+        "lbfgs_line_search",
+    }
+    config._check_keys(table, section, {"width", "depth", "rank", "scale", "steps", "learning_rate"},
+                       lbfgs_fields | {"max_seconds"})
     scale = config._require_float(table, "scale", section)
     learning_rate = config._require_float(table, "learning_rate", section)
     if min(scale, learning_rate) <= 0:
         raise ValueError(f"{section} scale and learning rate must both be positive")
+    # When the finish is enabled, its tolerances and work budget are explicit inputs.
+    lbfgs = {}
+    if lbfgs_fields.intersection(table):
+        missing = lbfgs_fields.difference(table)
+        if missing:
+            raise ValueError(f"{section} requires all L-BFGS settings, missing {sorted(missing)}")
+        for key in ("lbfgs_steps", "lbfgs_max_evals", "lbfgs_history", "lbfgs_line_search"):
+            lbfgs[key] = _positive_int(table, key, section)
+        if lbfgs["lbfgs_max_evals"] < 2:
+            raise ValueError(f"{section}.lbfgs_max_evals must be at least 2")
+        for key in ("lbfgs_gtol", "lbfgs_ftol"):
+            lbfgs[key] = config._require_float(table, key, section)
+            if lbfgs[key] < 0:
+                raise ValueError(f"{section}.{key} must be nonnegative")
+    steps = config._require_int(table, "steps", section)
+    if steps < 0 or (steps == 0 and not lbfgs):
+        raise ValueError(f"{section} needs at least one Adam or L-BFGS step")
+    max_seconds = None
+    if "max_seconds" in table:
+        max_seconds = config._require_float(table, "max_seconds", section)
+        if max_seconds <= 0:
+            raise ValueError(f"{section}.max_seconds must be positive")
     return NeuralStage(
         width=_positive_int(table, "width", section),
         depth=_positive_int(table, "depth", section),
         rank=_positive_int(table, "rank", section),
         scale=scale,
-        steps=_positive_int(table, "steps", section),
+        steps=steps,
         learning_rate=learning_rate,
+        max_seconds=max_seconds,
+        **lbfgs,
     )
 
 
@@ -155,8 +189,9 @@ def load(path: str | Path) -> NeuralRun:
     config._check_keys(
         training, "training", {"optimizer", "seed", "batch_size"}, {"resume_mode"}
     )
-    if training["optimizer"] != "adam":
-        raise ValueError("the GWJ pilot supports Adam")
+    optimizer = "adam_lbfgs" if any(stage.lbfgs_steps for stage in stages) else "adam"
+    if training["optimizer"] != optimizer:
+        raise ValueError(f"training.optimizer must be {optimizer!r} for the configured stages")
     seed = config._require_int(training, "seed", "training")
     if seed < 0:
         raise ValueError("training.seed must be nonnegative")
@@ -196,7 +231,7 @@ def with_overrides(
     if seed is not None and seed < 0:
         raise ValueError("seed must be nonnegative")
     if ssbroyden_steps not in (None, 0):
-        raise ValueError("the Adam-only pilot requires zero SSBroyden steps")
+        raise ValueError("the neural pilot requires zero SSBroyden steps")
     col = run.collocation
     ext_n0 = col.ext_n0 if Nxx0 is None else Nxx0
     ext_n1 = col.ext_n1 if Nxx1 is None else Nxx1
