@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-012 baseline verification running. Angular comparison in preparation. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-012 Cartesian and Fourier corrections running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -118,3 +118,7 @@ The independent flux check used GWJ-006's command for each stage file at both re
 ## GWJ-012 — Matched angular representation
 
 Baseline confirmation opened 15:25 UTC. Use the detached GWJ-011 code `ba6283b90b8e0a1bbe706521a7a81509ab695c0b`. Evaluate the accepted stage-one checkpoint from GWJ-011A on the historical 256 × 256 × 64 C06 grid inside radius 15 against authenticated TP72 and TP60. Use the scoring command from GWJ-003, pass only the accepted checkpoint, and write `runs/gwj/GWJ-011A/c06_parent.tsv`. This grid checks a checkpoint selected on the development grid. Continue selecting on the development grid. Also check all source paths and the evaluator's documented CLI. The upcoming arms start from the same frozen prefix, each with one zero correction, width 24 and rank 12. The Fourier candidate uses m=0,1,2 on the common azimuth and will be checked for analytic regularity before timing.
+
+Baseline confirmation passed, 0.04950372 on 925,440 retained points, TP60–72 difference 6.30e-11, elapsed 4.72 s. All three CLI help checks passed. Independent reviewer auditangles verified bit-identical C06 and current spatial grid coordinates/weights and a maximum same-file corrected-Python versus historical C-reader difference of 5.56e-17 on 92 probes. Historical C06 used a different TP60 file (`runs/twopunctures_reference_c04/tp_60x60x28.bin`); include it as a second reference in the final check.
+
+A/B opened at 15:27 UTC. Pin `485510e3d8ad4c522974110a0290a8cff2e4928e`. Use `GWJ09_cartesian.toml` for `GWJ-012A` and `GWJ09_fourier.toml` for `GWJ-012B`, GWJ-003 train/score commands plus `--resume-checkpoint "$RUN/GWJ-011A/checkpoint_stage_01.npz"`. Use serial cold processes, same seed, same zero trunk head, 2000 Adam updates and up to five nonlinear readout updates, squared moment coefficient 10000, identical sampling and batch size. Adam uses the pointwise and Robin rows, readout uses both and the global moment. The two-center angular trunk inputs are replaced by smooth radial/polar inputs and a real Fourier output on the shared global phi. Every nonconstant channel has a factor vanishing as cylindrical radius to power m, with an additional decay toward infinity. The 24 Fourier units split 8/4/4/4/4 across 1/cos1/sin1/cos2/sin2. Trainable scalars are 5088/5160, effective readout columns 75/87. This gives Fourier 1.4% more model weights and 16% more readout columns. Compare actual cold times, held-out regions, 128-grid inner/full scores and 72/144 flux. Compile changed modules, run `"$PY" -m pytest -q tests/test_gwj_*.py tests/test_punctures_3d_multipatch.py`, and verify the prefix bytes, parent SHA and fresh public evaluator. Test an equal-time or equal-readout-capacity sensitivity if either mismatch could reverse the choice.
