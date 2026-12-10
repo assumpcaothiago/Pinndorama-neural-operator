@@ -31,6 +31,7 @@ MiB), and quantitative diagnostics.
 | E00 | `3646571` | Branch & experiment log initialized | — | — | Baseline environment recorded |
 | E01 | `280790a` | Phase 1 initial operator & quadrature tests + diagnostic | 1.33 s | — | 7/7 passed; identified exterior `r=zPunc` & ball odd-cusp bottlenecks |
 | E02 | `149f587` | Phase 1 enhanced suite (spectral cusp + `ext_mp` + Poisson/rank) | 1.92 s | 291.4 | 10/10 passed; `2.2e-15` exact Poisson; `~10,000x` nonlinear `m=0` gain |
+| E03 | `3bd7dd7` | Phase 2/3 solver, checkpoints, evaluator, TP tool, & surface tests | 5.42 s | 563.0 | 25/25 passed (incl. streamed QR, coupled 2x2 JVP, resume, SO(2), SSBroyden) |
 
 ---
 
@@ -58,3 +59,16 @@ MiB), and quantitative diagnostics.
 - **Command:** `PYTHONPYCACHEPREFIX=/tmp/pinndorama_pycache PYTHONPATH=src .venv/bin/python -m pytest -v tests/test_punctures_3d_multipatch.py`
 - **Wall-clock / Peak RSS:** `1.920 s` / `291.4 MiB`.
 - **Outcome:** **10/10 PASSED** — verified 4th-order Cartesian FD Laplacian with spectral cusp + `ext_mp` across $m \in \{0, 1, 2\}$, outer Robin radial FD (`monopole_first_order`) and exact `< 1e-15` harmonic annihilation (`multipole_consistent`) for $k = 0$ `ext_mp`, full equilibrated weighted operator rank (`s_min / s_max > 1e-12`), `< 1e-13` exact global Poisson (`2.22e-15` observed), and `< 1e-5` off-grid multi-center Poisson at `AMAX = 1e6`.
+
+### E03 — Phase 2/3 Solver Engine, Checkpoints, Evaluator, Comparison Tool, & Surface Suite (`3bd7dd7`)
+
+- **Commit:** `3bd7dd7` (implemented `multistage.py`, `checkpoint.py`, `ssbroyden_trainer.py`, `train.py`, `evaluate.py`, `relative_l2_twopunctures.py`, `eval_stage_value_and_lap_meridian_channel` in `operator.py`, physics-only `load_solver_physics` in `reproducibility/reference.py` + `twopunctures.py`, registered `"punctures-3d-multipatch"` in `reproducibility/evaluate.py`, updated `AGENTS.md` and `docs/solvers/punctures_3d_multipatch.md`).
+- **Command:** `PYTHONPYCACHEPREFIX=/tmp/pinndorama_pycache PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_punctures_3d_multipatch.py tests/test_publication_surface.py`
+- **Wall-clock / Peak RSS:** `5.417 s` / `563.0 MiB` (includes JAX JIT for the float64 SSBroyden smoke test).
+- **Outcome:** **25/25 PASSED** (`16/16` in `test_punctures_3d_multipatch.py` + `9/9` in `test_publication_surface.py`):
+  - Two-pass row-block streamed Householder QR+SVD matches dense SVD to `< 1e-11` on a rank-deficient fixture with `10^9` column-scale dynamic range and exact zero/collinear columns (fixing nullspace amplification via truncated-Tikhonov filter).
+  - Exact coupled 2x2 `(cos m phi, sin m phi)` projected Newton JVP matches full 3D directional derivative to `rtol = 1e-7` with nonzero $\sin(2m\phi)$ cross-coupling.
+  - Exact $u \equiv 0$ (`0.0` audit residual and prediction) at zero momenta and spins.
+  - Atomic float64 checkpoint round-trip, un-equilibrated physical coefficient export/reconstruction (`atol = 1e-15`), resumed vs. uninterrupted continuation equivalence (`rtol = 1e-13`), parent SHA-256 lineage, and incompatible `outer_robin_mode` / basis spec rejection.
+  - `evaluate.py` 3-col, `.npz`, and 6-col (deliberately distinct native `0:3` vs Cartesian `3:6`) evaluation.
+  - `load_solver_physics`, blind $z$-axis $SO(2)$ rotation covariance (`phi_0 = 0.73 rad`, `rel_diff < 1e-5`), and float64 SSBroyden smoke via shared `vendor/ssbroyden/`.
