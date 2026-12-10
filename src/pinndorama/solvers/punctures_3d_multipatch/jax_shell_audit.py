@@ -14,6 +14,7 @@ from ...reproducibility.compare import atomic_json
 from ...reproducibility.twopunctures import assert_same_tp_physics, load_tp_reference_metadata
 from . import checkpoint, config, jax_checkpoint, jax_config, jax_flux, jax_grid, jax_tensor_evaluate, multistage, operator
 from .relative_l2_twopunctures import evaluate_tpspec01_cancellation_free
+from . import shell_green
 
 RADII = np.array([8.0, 10.0, 12.0, 14.0])
 ORDERS = np.arange(5)
@@ -28,12 +29,7 @@ def radial_kernel(radii, source_radius, outer_radius):
     The homogeneous correction cancels the finite-boundary Robin row of
     s^l/R^(l+1) for each source inside the outer sphere.
     """
-    r = np.asarray(radii)[:, None, None]
-    s = np.asarray(source_radius)[None, :, None]
-    hi = np.maximum(r, s)
-    free = (np.minimum(r, s) / hi) ** ORDERS / hi
-    image = ((r / outer_radius) * (s / outer_radius)) ** ORDERS
-    return free + image * (ORDERS / (ORDERS + 1)) / outer_radius
+    return shell_green.radial_kernel(radii, source_radius, outer_radius, ORDERS)
 
 
 def green_coefficients(run, stages):

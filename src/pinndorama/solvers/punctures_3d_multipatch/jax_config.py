@@ -45,6 +45,7 @@ class NeuralStage:
     c06_guard: bool = False
     c06_profile_radial: bool = False
     shell_radii: tuple[float, ...] = ()
+    shell_degrees: tuple[int, ...] = (0,)
     shell_moment_weight: float = 0.0
     shell_ntheta: int = 0
 
@@ -53,6 +54,8 @@ class NeuralStage:
         if not self.shell_radii:
             for key in ("shell_radii", "shell_moment_weight", "shell_ntheta"):
                 del settings[key]
+        if self.shell_degrees == (0,):
+            del settings["shell_degrees"]
         return settings
 
 
@@ -153,7 +156,7 @@ def _stage(table: Mapping[str, Any], index: int, outer_radius=float("inf")) -> N
         "lbfgs_line_search",
     }
     lm_fields = {"lm_steps", "lm_directions", "lm_damping", "lm_max_trials"}
-    shell_fields = {"shell_radii", "shell_moment_weight", "shell_ntheta"}
+    shell_fields = {"shell_radii", "shell_moment_weight", "shell_ntheta", "shell_degrees"}
     basis_fields = {"n_core", "n_outer", "k_full", "k_max", "core_max", "omega", "c06_guard", "c06_profile_radial"}
     config._check_keys(table, section, {"width", "depth", "rank", "scale", "steps", "learning_rate"},
                        lbfgs_fields | lm_fields | basis_fields | shell_fields | {"max_seconds", "readout_steps", "readout_cutoff", "feature_map", "gauss_moment_weight", "m_max", "zero_trunk_head"})
@@ -258,6 +261,15 @@ def _stage(table: Mapping[str, Any], index: int, outer_radius=float("inf")) -> N
         basis["shell_moment_weight"] = config._require_float(table, "shell_moment_weight", section)
         if basis["shell_moment_weight"] <= 0 or basis["shell_ntheta"] < 2:
             raise ValueError(f"{section} shell moments require positive weight and at least two polar nodes")
+        if "shell_degrees" in table:
+            degrees = table["shell_degrees"]
+            if (not isinstance(degrees, list) or not degrees or not all(
+                type(ell) is int and 0 <= ell < basis["shell_ntheta"] for ell in degrees
+            ) or len(set(degrees)) != len(degrees)):
+                raise ValueError(f"{section}.shell_degrees must be distinct nonnegative integers below shell_ntheta")
+            if degrees != [0]:
+                raise ValueError(f"{section} shell training currently implements only degree zero")
+            basis["shell_degrees"] = tuple(degrees)
     zero_trunk_head = (
         config._require_bool(table, "zero_trunk_head", section) if "zero_trunk_head" in table else False
     )

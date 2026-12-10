@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** Grid screening complete. GWJ-021B selected for frozen-prefix corrections and a C06 weighting control. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** Stopped at user request after GWJ-022. Best development error 1.0572e-3. Historical-grid and full-domain verification of that checkpoint are pending. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -297,3 +297,20 @@ GWJ-021F completed in 95.18 s with 288,480 primary interior points and .0294255 
 ### GWJ-020 resumed on the selected grid
 
 Start all three matched stage-two corrections from the saved GWJ-021B SHA-256 `30a2d0377289034e9f5e9ed9c3bbaea213c3b27c5b05535e8f44c765861ea074`. The current GWJ15 radial, radial_moment and radial_shell configs reproduce the selected grid and the profiled first stage from zero. Compare equation/Robin readout (A), plus the unit global Gauss constraint (B), plus unit mean-squared nonlinear finite-Robin monopole constraints at radii 8, 11 and 14 (C). All append the identical 81-coefficient zero-head radial stage. Use the GWJ-003 commands with `--resume-checkpoint "$RUN/GWJ-021B/checkpoint_final.npz"`. Score at intermediate radii 10 and 12 as an independent shell check. No labels enter any fit. The separate GWJ-022 from-zero control uses `GWJ18_grid_c06_weight.toml`, changing only the interior residual density versus GWJ-021B. Both retain the same outer physical boundary weights; this isolates one algorithmic difference from C06. Confirm the matched maps, all stages and held-out regions before choosing a subsequent correction.
+
+### Closeout at user request
+
+GWJ-020A/B/C and GWJ-022 finished at tested revision `65a8dab0c383120c35728bf904e2b057424b013d`. The three stage-two arms preserved all 24 arrays of the GWJ-021B first stage byte for byte. Their times below include the resumed correction and its development score. The final column for the one-stage GWJ-022 run includes the entire cold solve and development score.
+
+| Arm | Inner | Core 0 | Overlap 0 | Core 1 | Overlap 1 | Near exterior | Inner 128 | Full 128 | Flux/source 144 | Cold s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GWJ-020A | 0.0266245 | 0.0136187 | 0.0250623 | 0.00361115 | 0.0098657 | 0.0288486 | 0.0266254 | 0.0283938 | 0.0409278/0.0397798 | 12.493 |
+| GWJ-020B | 0.0127917 | 0.00246879 | 0.00801055 | 0.00281855 | 0.00660478 | 0.0139706 | 0.0127875 | 0.00660763 | 0.0400646/0.0398016 | 12.776 |
+| GWJ-020C | 0.0111839 | 0.000317726 | 0.00462347 | 0.00407084 | 0.00815387 | 0.0121173 | 0.0111795 | 0.00372425 | 0.0399498/0.0398065 | 13.811 |
+| GWJ-022 | 0.00105722 | 0.00177424 | 0.00165928 | 0.00105842 | 0.000846485 | 0.00100761 | — | — | — | 63.083 |
+
+On the historical C06 grid the best two-stage arm, GWJ-020C, reached .0110757 inside radius 15, with full-domain error .00372425 on the separate 128 grid. Its independent fine-grid flux/source defect fell from .001272 to .0001432. At held-out radii 10 and 12 the absolute monopole errors fell from .0001192 and .0001025 to .00002243 and .00001641. The saved two-stage network agreed with the separate ring evaluator within 8.3e-13 on 208 Cartesian points. The checkpoint SHA-256 is `d11dfe67c2ba153b5c0c7e43865c72e64f84a6c4657ea0286fb565a39b804414`.
+
+GWJ-022 finished before the stop request. From zero on GWJ-021B's 192,320-point grid, changing only the physical density of the interior residual to C06's cylindrical-axis-balanced density reduced the development field error from .0292276 to .00105722, a factor of 27.6. The stage fit took 59.47 s, the trainer process 61.00 s, and the trainer plus development scoring 63.08 s. The local checkpoint is `runs/gwj/GWJ-022/checkpoint_final.npz`, SHA-256 `c305b8098b86e12d2cefc9faaa0d9eccd68b09d2ee13d7782e289b68e52e700b`. The last run only completed its standard TwoPunctures development evaluation. Its historical-grid, full-domain, common-grid flux, separate forward-reload and second-seed checks remain open. The roadmap's two-run 1e-5 target remains open.
+
+The proposed GWJ19 low-polar config is an unrun experiment on the older two-stage prefix. The shared Green-kernel refactor and draft shell-degree settings were saved during wrap-up. Training supports the monopole only and rejects higher-degree settings. No additional training, scoring or tests were launched after the stop request.
