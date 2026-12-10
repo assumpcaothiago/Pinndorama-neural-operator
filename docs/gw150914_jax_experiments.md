@@ -729,3 +729,54 @@ All 33 focused tests passed, including signed-row agreement with the forward fie
 Opened 2026-12-10 at 19:01 UTC. The accepted six-stage GWJ-028 network, SHA-256 `e1e56aa2cfe432b1e2fdb6946796d033516f2975b4cef79ff79530d822eaf4cd`, is the parent. It scored 7.41522e-7 inside r < 15 and 3.30512e-6 over the full historical domain. Keep its direct forward field and compute one signed Newton correction to the regularized full nonlinear Hamiltonian and scaled outer Robin condition in native SinhSymTP coordinates. Use every real Fourier harmonic from zero through eight, matching the maximum bandwidth already present in the frozen model. The unknowns include both quadratures of every nonzero mode. Full nonlinear source/derivative on azimuthal rings supplies the cross-mode interaction. The pilot has no TwoPunctures input.
 
 Predeclare two meridional/azimuthal grid sizes, 288 × 224 × 48 and 432 × 336 × 64, with the same modal bandwidth. Save and check both corrections before reference scoring. Compare the parent and parent plus each unscaled direct pilot on historical 256 × 256 × 64 and independent 320 × 320 × 80 inner grids. Target an inner relative L2 at most one tenth of the same-grid parent with at most 1% full-domain regression. Check source/flux, independent nonlinear and outer Robin defects, both cores, both overlaps and near exterior. Inspect correction power by mode and compare it with the reference only after solving. Keep the physics-only grid artifact separate from the forward network checkpoint. This experiment tests the attainable correction before neural fitting.
+
+**Closed. Both direct pilots clear the tenfold target on both evaluation grids.** The solve revision is `5b61e23b1e6d2dfa993799535c3aad0e790f161d`. Before opening the TP binary, both completed corrections were saved to `runs/gwj/GWJ-029`. Outer ghost and all raw real-Fourier coefficients are retained in `base.npz` (SHA-256 `04f53ee1fed85ed8246d11915521326bb09b265ccffb39539c5f16337e6df7d7`) and `fine.npz` (SHA-256 `b4c5bb7c1c51633f92f3392c9629b6ccf24c1eb06e094a9e141b8af169dc17a6`). Evaluation revision `186499909387db571e1dc617a8bd997ca8a77c89` scores the unscaled sum of the parent and the interpolated signed correction against the authenticated TP72 field. These are numerical pilot artifacts. GWJ-028 remains the accepted forward neural checkpoint.
+
+| Field | Historical inner r < 15 | Independent inner r < 15 | Historical full domain | Cold pilot time |
+|---|---:|---:|---:|---:|
+| GWJ-028 network | 7.41522e-7 | 7.44752e-7 | 3.30512e-6 | — |
+| Network + base pilot | 3.30131e-8 | 3.29533e-8 | 1.67556e-7 | 8.58 s |
+| Network + fine pilot | 9.08221e-9 | 9.12424e-9 | 1.49906e-7 | 22.25 s |
+
+Historical inner improvements were 22.46× and 81.65×, with 19.73× and 22.05× full-domain improvements. The 320 × 320 × 80 inner grid yielded 22.60× and 81.62×. The historical score contains 925,440 inner and 4,194,304 full-domain points. Five historical regional errors follow in the order core 0, overlap 0, core 1, overlap 1, near exterior. Parent: 2.58455e-7, 3.04210e-7, 1.00864e-6, 1.19738e-6, 6.87178e-7. Base: 1.27043e-8, 2.62909e-8, 3.40295e-8, 4.21025e-8, 3.25982e-8. Fine: 4.59684e-9, 7.13330e-9, 1.36435e-8, 1.27960e-8, 8.46178e-9. The largest sampled absolute inner errors fell from 2.08e-7 (parent) to 3.13e-8 (base) and 1.02e-8 (fine).
+
+The solve used the full azimuth-dependent derivative of the nonlinear source and projected the coupled linearization onto 17 real channels. The mode-diagonal meridional systems were preconditioners. Each iteration reconstructed complete rings and applied the cross-mode terms. The normalized projected algebraic residual reached 1.13e-11 (base) and 1.19e-11 (fine). Fine-grid correction energy reported by the solver itself concentrated in m=0 (91.28%), m=2 (8.68%) and m=4 (0.0366%). On the historical inner grid the corresponding fractions were 91.19%, 8.77%, and 0.0366%. Every odd mode and both phases were available. Which modes dominate remains a property of this binary and frozen field.
+
+The independent 129 × 127 × 49 audit differentiated cubic splines of the raw amplitudes and applied the fully nonlinear equation to the combined physical field. Parent/base/fine RMS JR_H was 1.472e-4 / 6.700e-6 / 3.412e-6. Inner RMS was 6.870e-5 / 9.023e-6 / 2.986e-6. Outer scaled Robin RMS was 4.170e-7 / 1.891e-10 / 9.196e-11. All minimum conformal factors exceeded one. In the fine case the independent dimensionless source and outward-flux magnitude (each divided by 4π) were 0.03979927894 and 0.03979775265. Their difference decreased from 1.695e-6 to 1.526e-6. The flux integral has its own quadrature error. Historical and refined field scoring took 13.52 and 6.10 seconds. Physics audits took 7.06 and 8.09 seconds.
+
+Independent review reconstructed a third 195 × 179 × 39 grid with 300,183 retained inner points, its physical volume and cylindrical map, independent parity-aware four-point Lagrange interpolation and complex-exponential Fourier synthesis. Parent/base/fine inner errors were 7.60128e-7 / 3.26727e-8 / 9.03992e-9. The independent script and metrics are archived at `runs/gwj/GWJ-029/review_inner.py` and `runs/gwj/GWJ-029/review_inner.json`. Thirty-two focused tests passed, including manufactured coupled cosine/sine fields with a nonzero odd mode, second-order meridional convergence, duplicate-free angular channels and phases, the axisymmetric limit, interpolation/derivative/flux fixtures, native frozen-prefix equivalence, artifact compatibility, and the 3D float64 Adam-to-SSBroyden smoke. Changed Python modules compiled and Git whitespace checks passed.
+
+**Next neural benchmark.** Freeze GWJ-028 and fit the fine pilot's full signed modal field with a JAX three-patch branch–trunk correction. Its input features and output bandwidth can stay common to future binaries. On the historical inner grid, keeping the volume-weighted neural mismatch below 8.7% of the fine correction's norm is sufficient by the triangle inequality to retain at least a tenfold gain, even with unfavorable error alignment. Measure that mismatch on independent points, then verify the saved network against the nonlinear PDE, Robin, flux and the held-out TP field, including the full domain. Only the pilot feasibility test was run here.
+
+From the repo root with the repository Python environment:
+
+```bash
+export PYTHONPATH=src JAX_ENABLE_X64=1 PYTHONDONTWRITEBYTECODE=1
+out=runs/gwj/GWJ-029
+cfg=configs/punctures_3d/C06_stage6_signed_pilot.toml
+parent=runs/gwj/GWJ-028/checkpoint_final.npz
+settings=configs/punctures_3d/GWJ029_fourier_pilot.toml
+region=configs/punctures_3d_multipatch/GWJ14_c06_profile.toml
+tp=runs/gwj/references/mp01_72x72x32
+mkdir -p "$out"
+for level in base fine; do
+  python -m pinndorama.solvers.punctures_3d.fourier_pilot_run \
+    --config "$cfg" --checkpoint "$parent" --settings "$settings" \
+    --resolution "$level" --output "$out/$level.npz"
+done
+for level in base fine; do
+  python -m pinndorama.solvers.punctures_3d.fourier_pilot_physics \
+    --config "$cfg" --checkpoint "$parent" --region-config "$region" \
+    --pilot "$out/$level.npz" --output "$out/physics_$level.json"
+done
+for grid in historical refined; do
+  case "$grid" in
+    historical) set -- --Nxx0 256 --Nxx1 256 --Nxx2 64 --radius 1000000 ;;
+    refined) set -- --Nxx0 320 --Nxx1 320 --Nxx2 80 --radius 15 ;;
+  esac
+  python -m pinndorama.solvers.punctures_3d.fourier_pilot_score \
+    --config "$cfg" --checkpoint "$parent" --region-config "$region" \
+    --tp-binary "$tp.bin" --tp-reference-config "$tp.tp_reference.toml" \
+    --pilot "$out/base.npz" --pilot "$out/fine.npz" "$@" --output "$out/$grid.json"
+done
+```
