@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from functools import partial
 import math
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from ..punctures_3d_multipatch import config as patch_config
 from ..punctures_3d_multipatch import jax_c06_control as control
 from ..punctures_3d_multipatch import jax_config
 from ..punctures_3d_multipatch import relative_l2_twopunctures as comparison
-from . import checkpoint, config
+from . import checkpoint, config, model
 from .relative_l2_twopunctures import build_evaluation_grid_3d
 
 
@@ -40,15 +41,36 @@ def modal_error(error_rings: np.ndarray, weights: np.ndarray) -> dict:
     }
 
 
+def _native_flux(run, params, grid, counts):
+    import jax.numpy as jnp
+
+    from .global_score import _measure_flux
+
+    def surface_field(radial, polar, phi):
+        coords = jnp.broadcast_arrays(radial[:, None], polar[:, None], phi[None, :])
+        points = jnp.stack(coords, axis=-1).reshape(-1, 3)
+        values = model.forward(params, points, run.geometry)
+        return values.reshape(radial.size, phi.size)
+
+    return _measure_flux(
+        run.geometry, grid, counts,
+        field=partial(model.forward_meridian_phi_numpy, params, geometry=run.geometry),
+        surface_field=surface_field,
+    )
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("config", "region-config", "tp-binary", "tp-reference-config", "output"):
         parser.add_argument(f"--{key}", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path, required=True, action="append")
+    parser.add_argument("--flux-output", type=Path, help="Also write the independent outer flux and source integral.")
     for key, default in (("Nxx0", 256), ("Nxx1", 256), ("Nxx2", 64)):
         parser.add_argument(f"--{key}", type=comparison._positive_int, default=default)
     parser.add_argument("--radius", type=comparison._positive_float, required=True)
     args = parser.parse_args(argv)
+    if args.flux_output and args.flux_output.resolve() == args.output.resolve():
+        parser.error("field scores and flux scores need distinct output paths")
 
     run = config.load(args.config)
     region = jax_config.load(args.region_config)
@@ -71,6 +93,12 @@ def main(argv=None) -> int:
     weights = grid.weights.reshape(shape)[inner]
     ref_inner = reference.reshape(shape)[inner]
     records = []
+    fluxes = []
+    if args.flux_output:
+        from .global_score import _flux_grid
+
+        config.enable_jax_x64()
+        flux_grid, counts = _flux_grid(region)
     for path in args.checkpoint:
         params, meta, digest = checkpoint.load_for_run(run, path)
         prediction = control._fixed_field(params, native, run.geometry)
@@ -99,6 +127,9 @@ def main(argv=None) -> int:
             "accepted_sweeps": fit.get("sweep", fit.get("accepted_steps")),
             "regions": regions, "inner_azimuthal_error": modal,
         })
+        if args.flux_output:
+            fluxes.append({"checkpoint": str(path), "checkpoint_sha256": digest,
+                           **_native_flux(run, params, flux_grid, counts)})
 
     atomic_json(args.output, {
         "config": str(args.config), "config_sha256": checkpoint.sha256(args.config),
@@ -108,6 +139,11 @@ def main(argv=None) -> int:
         "grid": {"Nxx0": args.Nxx0, "Nxx1": args.Nxx1, "Nxx2": args.Nxx2, "radius_limit": args.radius},
         "checkpoints": records,
     })
+    if args.flux_output:
+        atomic_json(args.flux_output, {
+            "grid_kind": "one_third_cell_offset", "collocation": counts, "outer_radius": run.geometry.AMAX,
+            "region_config_sha256": checkpoint.sha256(args.region_config), "checkpoints": fluxes,
+        })
     return 0
 
 

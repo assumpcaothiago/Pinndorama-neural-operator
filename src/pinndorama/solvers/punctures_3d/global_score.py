@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import asdict
+from functools import partial
 import math
 from pathlib import Path
 
@@ -23,13 +24,11 @@ from . import checkpoint, config, coordinates
 from .relative_l2_twopunctures import build_evaluation_grid_3d
 
 
-def _field(run, stages, xx0, xx1, phi, batch_size=512):
-    from . import global_model
-
+def _field(predict_rings, xx0, xx1, phi, batch_size=512):
     values = np.empty((len(xx0), len(phi)), dtype=np.float64)
     for start in range(0, len(xx0), batch_size):
         rows = slice(start, start + batch_size)
-        values[rows] = global_model.predict_rings(run, stages, xx0[rows], xx1[rows], phi)
+        values[rows] = predict_rings(xx0[rows], xx1[rows], phi)
     if not np.isfinite(values).all():
         raise ValueError("checkpoint returned a nonfinite field")
     return values
@@ -75,16 +74,17 @@ def _flux_grid(region):
     return grid, counts
 
 
-def _measure_flux(run, stages, grid, counts):
-    from . import global_model, global_sampling
+def _measure_flux(geometry, grid, counts, *, field, surface_field):
+    """Integrate the model's nonlinear source and its JAX radial derivative on the same audit rule."""
+    from . import global_sampling
 
     phi = grid["phi_1d"]
     density = []
     min_psi = float("inf")
     for patch, source in zip(grid["patches"], grid["sources"], strict=True):
         pu = patch["pu"]
-        xx0, xx1 = global_sampling.native_meridian(pu["rho"], pu["z"], run.geometry)
-        values = _field(run, stages, xx0, xx1, phi)
+        xx0, xx1 = global_sampling.native_meridian(pu["rho"], pu["z"], geometry)
+        values = _field(field, xx0, xx1, phi)
         nonlinear, _, positive, minimum = patch_operator.evaluate_nonlinear_source_and_du(values, source)
         if not positive:
             raise ValueError("nonpositive conformal factor on independent flux grid")
@@ -93,15 +93,12 @@ def _measure_flux(run, stages, grid, counts):
     source = jax_flux.source_monopole(grid["patches"], density)
 
     robin = grid["rob"]
-    radius = float(run.geometry.AMAX)
+    radius = float(geometry.AMAX)
     xx0, xx1 = global_sampling.native_meridian(
-        robin["r"] * robin["sin_theta"], robin["r"] * robin["cos_theta"], run.geometry
+        robin["r"] * robin["sin_theta"], robin["r"] * robin["cos_theta"], geometry
     )
     angular_weight = robin["sin_theta"] * (math.pi / counts["ext_n1"]) * grid["dphi"] / (4 * math.pi)
-    amp, flux = _surface(
-        lambda radial, polar, angle: global_model.predict_rings(run, stages, radial, polar, angle),
-        run.geometry, xx0, xx1, phi, radius, angular_weight,
-    )
+    amp, flux = _surface(surface_field, geometry, xx0, xx1, phi, radius, angular_weight)
     return {
         "source_integral_over_4pi": source, "minus_outward_flux_over_4pi": flux,
         "hamiltonian_source_minus_flux": source - flux, "outer_robin_amplitude": amp,
@@ -180,7 +177,8 @@ def main(argv=None):
     for path in args.checkpoint:
         stages, _, digest = global_model.load(run, path)
         count = len(stages)
-        values = _field(run, stages, native.xx0_2d, native.xx1_2d, native.xx2_1d)
+        field = partial(global_model.predict_rings, run, stages)
+        values = _field(field, native.xx0_2d, native.xx1_2d, native.xx2_1d)
         forward_error = _forward_error(run, stages, native, values)
         identity = {"prediction_kind": "global_operator", "prediction_stage": count, "prediction_sha256": digest,
                     "prediction_path": str(path), "prediction_config_sha256": checkpoint.sha256(args.config)}
@@ -188,7 +186,7 @@ def main(argv=None):
         if count in controls:
             record(identity, values, *controls[count], forward_error=forward_error)
         if args.flux_output:
-            fluxes.append({**identity, **_measure_flux(run, stages, flux_grid, counts)})
+            fluxes.append({**identity, **_measure_flux(run.geometry, flux_grid, counts, field=field, surface_field=field)})
     comparison.write_tsv(args.output, rows)
     if args.flux_output:
         atomic_json(args.flux_output, {
