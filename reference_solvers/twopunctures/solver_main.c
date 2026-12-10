@@ -11,7 +11,7 @@
 #include <string.h>
 
 extern void TP_solve(ID_persist_struct *par);
-extern int tp_solve_target_masses(ID_persist_struct *par, int mass_maxit);
+extern int tp_solve_target_masses(ID_persist_struct *par, int mass_maxit, int accelerate);
 
 typedef struct {
   const char *output_path;
@@ -33,6 +33,7 @@ typedef struct {
   bool has_bare_mass_0;
   bool has_bare_mass_1;
   bool has_target0, has_target1, has_adm_option;
+  bool adm_anderson;
   bool has_newton_maxit;
   bool has_zPunc;
   bool quiet;
@@ -65,6 +66,7 @@ static void print_usage(FILE *stream, const char *program) {
           "  --newton-maxit INT   Maximum field Newton steps (default 15 bare, 25 target)\n"
           "  --adm-tol REAL       Absolute tolerance on each target ADM mass (default 1e-10)\n"
           "  --adm-maxit INT      Maximum bare-mass updates in target mode (default 40)\n"
+          "  --adm-anderson       Try safeguarded field extrapolation during target-mass iteration\n"
           "  --quiet              Suppress TwoPunctures Newton/BiCGSTAB log output\n"
           "  -h, --help           Show this help message and exit\n",
           program);
@@ -113,6 +115,11 @@ static int parse_cli(const int argc, const char *argv[], solver_cli_options *opt
     const char *arg = argv[i];
     if (strcmp(arg, "--quiet") == 0) {
       opts->quiet = true;
+      continue;
+    }
+    if (strcmp(arg, "--adm-anderson") == 0) {
+      opts->adm_anderson = true;
+      opts->has_adm_option = true;
       continue;
     }
     if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) {
@@ -334,7 +341,7 @@ int main(const int argc, const char *argv[]) {
       par.Newton_maxit = 0;
     }
     TP_solve(&par);
-  } else if (tp_solve_target_masses(&par, opts.adm_maxit) != 0) {
+  } else if (tp_solve_target_masses(&par, opts.adm_maxit, opts.adm_anderson) != 0) {
     free_derivs(&par.v, ntotal);
     free_derivs(&par.cf_v, ntotal);
     return 1;

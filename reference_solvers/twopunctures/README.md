@@ -78,6 +78,13 @@ It checks each final mass against `--adm-tol` and the equation against
 `--newton-maxit` bound the total numbers of mass updates and field Newton
 steps. The standalone target-mode loop lives in `TP_target_solve.c`.
 
+For slowly converging target masses, `--adm-anderson` extrapolates the
+field using the last two Newton proposals. Each proposal receives its own
+two algebraic bare masses. The driver accepts extrapolation only when it
+reduces the maximum nonlinear residual compared with the ordinary proposal.
+Both ADM and field tolerances still govern termination. The option and
+the exact command are also available in the PN reference driver and its report.
+
 Because Chebyshev second-derivative float64 roundoff scales as $\mathcal{O}(N^2 \epsilon_{\mathrm{mach}})$
 and floors `||F(v)||_inf` near `1e-14`–`1e-13` for $N \ge 48$, `--newton-tol`
 defaults to `1e-12`. `tp_reader` uses the exact same CLI and `# x y z uu` output

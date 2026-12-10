@@ -45,7 +45,7 @@ def authenticate_target(tp, case, *, pn_table, report, expected_revision):
 
 
 def generate(cfg, *, pn_table, case_index, tp_solver, output, reference_output, npoints,
-             newton_tol, adm_tol, newton_maxit=25, adm_maxit=40, quiet=False):
+             newton_tol, adm_tol, newton_maxit=25, adm_maxit=40, quiet=False, adm_anderson=False):
     """Use the TP spectral Newton solve, starting at zero field and the two target masses."""
     rows, provenance = pn_inputs.load_table(pn_table)
     if provenance["nrpypn_revision"] != cfg.nrpypn_revision:
@@ -73,6 +73,8 @@ def generate(cfg, *, pn_table, case_index, tp_solver, output, reference_output, 
             cmd += [f"--{vec}-{axis}", repr(params[f"{vec}_{axis}"])]
     if quiet:
         cmd.append("--quiet")
+    if adm_anderson:
+        cmd.append("--adm-anderson")
     start = perf_counter()
     subprocess.run(cmd, check=True)
     seconds = perf_counter() - start
@@ -100,11 +102,13 @@ def main(argv=None):
     parser.add_argument("--newton-maxit", type=int, default=25)
     parser.add_argument("--adm-maxit", type=int, default=40)
     parser.add_argument("--quiet", action="store_true")
+    parser.add_argument("--adm-anderson", action="store_true", help="Use safeguarded Anderson target-mass acceleration")
     args = parser.parse_args(argv)
     generate(pn_model.load_config(args.config), pn_table=args.pn_table, case_index=args.case_index,
              tp_solver=args.tp_solver, output=args.output, reference_output=args.reference_output,
              npoints=(args.npoints_A, args.npoints_B, args.npoints_phi), newton_tol=args.newton_tol,
-             adm_tol=args.adm_tol, newton_maxit=args.newton_maxit, adm_maxit=args.adm_maxit, quiet=args.quiet)
+             adm_tol=args.adm_tol, newton_maxit=args.newton_maxit, adm_maxit=args.adm_maxit,
+             quiet=args.quiet, adm_anderson=args.adm_anderson)
 
 
 if __name__ == "__main__":
