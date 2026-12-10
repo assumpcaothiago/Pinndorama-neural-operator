@@ -34,8 +34,12 @@ def train(run, *, output_dir, resume_checkpoint=None):
             grids = tuple(build_global_patch_grid(run, spec, patch_run, settings.patch_counts[index],
                                                   shifted=shifted) for shifted in (False, True))
         fitted, diag = fit_global_stage(stage_index=index, base_stages=global_model.effective_stages(run, stages),
-                                       stage_spec=spec, run=run, grids=grids)
-        stages.append(global_model.condition_readout(run, index, fitted))
+                                       stage_spec=spec, run=run, grids=grids,
+                                       branch_prefit=settings.branch_prefit)
+        if settings.branch_prefit:
+            stages.append(fitted["operator_params"])
+        else:
+            stages.append(global_model.condition_readout(run, index, fitted))
         effective = global_model.effective_stages(run, stages)
         diag["readout_max_abs_roundtrip"] = float(np.max(np.abs(effective[-1]["W"] - fitted["W"])))
         diag["offgrid"] = multistage.audit_physics_3d({"kind": "multistage", "stages": effective}, run)

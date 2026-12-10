@@ -16,26 +16,66 @@ def _latent(params, mu):
     return hidden @ params["latent_w"] + params["latent_b"]
 
 
-def condition_readout(run, index, fitted):
-    """Lift the identifiable fixed-input coefficient vector into a rank-R readout."""
-    config.enable_jax_x64()
+def _seeded_branch(run, index):
     settings = run.global_operator
     rng = np.random.default_rng(run.training.seed + index)
     width, rank = settings.width, settings.rank
-    params = {
+    return {
         "input_w": rng.normal(size=(15, width)) / np.sqrt(15),
         "input_b": rng.uniform(-0.1, 0.1, width),
         "latent_w": rng.normal(size=(width, rank)) / np.sqrt(width),
         "latent_b": rng.uniform(-0.1, 0.1, rank),
-        "theta": np.asarray(fitted["theta"]),
-        "eps": np.asarray(fitted["eps"], dtype=np.float64),
     }
+
+
+def condition_readout(run, index, fitted):
+    """Lift the identifiable fixed-input coefficient vector into a rank-R readout."""
+    config.enable_jax_x64()
+    params = {**_seeded_branch(run, index), "theta": np.asarray(fitted["theta"]),
+              "eps": np.asarray(fitted["eps"], dtype=np.float64)}
     latent = np.asarray(_latent(params, _physical_input(run.physics)))
     norm2 = float(latent @ latent)
     if not np.isfinite(norm2) or norm2 <= np.finfo(float).tiny:
         raise ValueError("physical branch has no finite readout direction")
     params["head"] = np.outer(latent / norm2, fitted["W"])
     return params
+
+
+def init_deeponet_stage(run, index, theta, eps):
+    """Start at zero field with independent monopole features visible to the branch."""
+    config.enable_jax_x64()
+    spec = run.architecture.stages[index]
+    branch = _seeded_branch(run, index)
+    rank = run.global_operator.rank
+    if rank < 2:
+        raise ValueError("branch prefit requires rank >= 2")
+    # The first channel supplies a readout direction at zero field. The other
+    # channels have a nonzero trunk and zero branch output, hence nonzero branch
+    # derivatives of the physical field from the very first training step.
+    branch["latent_w"].fill(0.)
+    branch["latent_b"].fill(0.)
+    branch["latent_b"][0] = 1.
+    head = np.zeros((rank, model.readout_param_size(spec)))
+    n_radial = model.stage_channel_slices(spec)[0][4]
+    count = min(rank - 1, n_radial)
+    columns = np.linspace(0, n_radial - 1, count, dtype=int)
+    head[np.arange(1, count + 1), columns] = 1.
+    return {**branch, "head": head, "eps": np.asarray(eps, dtype=np.float64),
+            "theta": np.asarray(theta, dtype=np.float64)}
+
+
+_branch_jacobian = jax.jit(jax.jacrev(_latent))
+
+
+def branch_tangent(params, mu, signal_step):
+    """Minimum-norm neural weight step for the active monopole latent outputs."""
+    branch = {k: params[k] for k in ("input_w", "input_b", "latent_w", "latent_b")}
+    n = len(signal_step)
+    jac = {k: np.asarray(a)[1:n + 1].reshape(n, -1)
+           for k, a in _branch_jacobian(branch, mu).items()}
+    # Output biases ensure the latent Jacobian is full row rank.
+    dual = np.linalg.solve(sum(a @ a.T for a in jac.values()), signal_step)
+    return {k: (dual @ a).reshape(branch[k].shape) for k, a in jac.items()}
 
 
 def _effective(spec, params, mu):

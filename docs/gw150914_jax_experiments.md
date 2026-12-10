@@ -780,3 +780,35 @@ for grid in historical refined; do
     --pilot "$out/base.npz" --pilot "$out/fine.npz" "$@" --output "$out/$grid.json"
 done
 ```
+
+## GWJ-030 — Training the DeepONet branch and spatial readout on GW150914
+
+Opened 2026-12-10 at 19:27 UTC from revision `e4379723be04098499b91c3b24d83efd3830e0b4`. Start each run from zero and use only the GW150914 Hamiltonian residual and scaled outer Robin condition for training. In GWJ-025C/D, the rank-four head was constructed after fitting the effective coefficient vector with a fixed random branch. Here each new stage first trains the physical branch against the equation, then fits its spatial readout conditional on that branch. Freeze the completed stages. Keep the C06 radial tanh features, polar basis and shared real Fourier modes fixed. The model represents one global SinhSymTP field, sampled on two puncture-centered balls and the exterior chart. No reference solutions, numerical correction fields or warm-start checkpoints enter the training command.
+
+Use G06 at seeds 503 (A) and 504 (B), with the same grid counts, width, rank, loss and three stage resolutions as GWJ-025C/D. Compare with the original C06 stage 1–3 fields and its five-stage fixed-case benchmark of 7.55e-7. G07 (C) gives the first stage up to 100 readout sweeps and 45 s of local fitting as a single-stage time control. Run cold processes sequentially. Record branch-only changes to the physical merit, as well as the error after the spatial readout. The target is two cold runs reaching inner volume-weighted relative L2 at most 1e-5 within 900 seconds including development scoring. Verify the saved weights on the historical 256 × 256 × 64 grid against TP72, with full-domain, regional and flux results and public evaluator reloads. A single binary identifies the output at that physical input only.
+
+From the repository root with the repository Python environment active:
+
+```bash
+export PYTHONPATH=src JAX_ENABLE_X64=1 PYTHONDONTWRITEBYTECODE=1
+REG=configs/punctures_3d_multipatch/GWJ14_c06_profile.toml
+TP=runs/gwj/references/mp01_72x72x32
+cold_deeponet() {
+  local cfg="$1" out="$2" seed="$3" count="$4" i
+  local -a stages=()
+  mkdir -p "$out"
+  python -m pinndorama.solvers.punctures_3d.train \
+    --config "$cfg" --output-dir "$out" --seed "$seed"
+  for ((i=1; i<=count; ++i)); do
+    stages+=(--checkpoint "$out/checkpoint_stage_$(printf '%02d' "$i").npz")
+  done
+  python -m pinndorama.solvers.punctures_3d.global_score \
+    --config "$cfg" --region-config "$REG" "${stages[@]}" \
+    --tp-binary "$TP.bin" --tp-reference-config "$TP.tp_reference.toml" \
+    --Nxx0 96 --Nxx1 96 --Nxx2 24 --radius 15 --output "$out/dev.tsv"
+}
+cfg=configs/punctures_3d/G06_multistage_deeponet.toml
+cold_deeponet "$cfg" runs/gwj/GWJ-030A 503 3
+cold_deeponet "$cfg" runs/gwj/GWJ-030B 504 3
+cold_deeponet configs/punctures_3d/G07_deeponet_single.toml runs/gwj/GWJ-030C 503 1
+```

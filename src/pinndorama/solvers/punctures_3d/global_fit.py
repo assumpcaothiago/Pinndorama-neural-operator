@@ -16,7 +16,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import config, model, multistage, operator
+from . import config, global_model, model, multistage, operator
 
 
 def _native_grids(run, spec):
@@ -69,9 +69,11 @@ def _feature_cache(grid, theta, spec, *, boundary):
     return radial, polar
 
 
-def _basis(grid, caches, layout):
+def _basis(grid, caches, layout, selected_columns=None):
     m, k_full, k_max, n_all, n_core = layout
     ki, ri = _feature_indices(k_full, k_max, n_all, n_core)
+    if selected_columns is not None:
+        ki, ri = ki[selected_columns], ri[selected_columns]
     columns = []
     for boundary, (rad, polar) in enumerate(caches):
         ops = grid["rob"] if boundary else grid["pde"]
@@ -191,7 +193,75 @@ def _deltas(bases, steps, eps):
     return tuple((basis @ weights).reshape(basis.shape[0], *shape[1:]) for basis in bases)
 
 
-def fit_global_stage(*, stage_index, base_stages, stage_spec, run, grids=None):
+def _branch_signal_step(basis, state, residual, derivative, grid, eps):
+    """Gauss–Newton step for the active monopole signals using all azimuths."""
+    field, linear, robin = basis
+    wi = grid["w_int_2d"][:, None]
+    wb = grid["w_bc_1d"] * math.sqrt(residual.shape[1])
+    jac = (linear[:, None, :] + derivative[:, :, None] * field[:, None, :])
+    jac *= (eps * wi)[:, :, None]
+    # Monopole boundary columns are identical at each azimuth. Their sufficient
+    # statistics are the angular mean and total weight.
+    jac = np.vstack((jac.reshape(-1, field.shape[1]), (eps * wb)[:, None] * robin))
+    rhs = np.concatenate(((wi * residual).ravel(), wb * state[2].mean(axis=1)))
+    scale = np.linalg.norm(jac, axis=0)
+    scale = np.maximum(scale, max(1e-10 * scale.max(), 1e-30))
+    return np.linalg.lstsq(jac / scale, -rhs, rcond=1e-10)[0] / scale
+
+
+def _fit_branch(params, run, spec, train, guard, cache, guard_cache,
+                state, guard_state, train_eq, guard_eq):
+    """Train the network branch before releasing the rank-by-feature trunk head."""
+    mu = global_model._physical_input(run.physics)
+    cols = np.flatnonzero(params["head"].any(axis=0))
+    count = len(cols)
+    layout = _mode_groups(spec)[0][0]
+    basis, guard_basis = (_basis(g, c, layout, cols)
+                          for g, c in ((train, cache), (guard, guard_cache)))
+    eps = float(params["eps"])
+    initial = params
+    signal = np.zeros(count)
+    r, dn, norm = _residual(state, *train_eq)
+    norm, guard_norm = float(norm), float(_residual(guard_state, *guard_eq)[2])
+    norm_start, guard_start = norm, guard_norm
+    accepted = 0
+    for _ in range(2):
+        step = _branch_signal_step(basis, state, np.asarray(r), np.asarray(dn), train, eps)
+        delta = global_model.branch_tangent(params, mu, step)
+        step_norm = math.sqrt(sum(float(np.sum(v**2)) for v in delta.values()))
+        if not math.isfinite(step_norm) or step_norm == 0.:
+            break
+        trust = min(1., 1. / step_norm)
+        for fraction in (1., .5, .25, .125):
+            trial = {**params, **{k: params[k] + trust * fraction * v for k, v in delta.items()}}
+            latent = np.asarray(global_model._latent(trial, mu))[1:count + 1]
+            dw = eps * (latent - signal)
+            if np.max(np.abs(basis[0] @ (eps * latent))) > spec["max_stage_amplitude"]:
+                continue
+            next_state = tuple(a + (b @ dw)[:, None] for a, b in zip(state, basis, strict=True))
+            r_next, dn_next, nt = _residual(next_state, *train_eq)
+            if not float(nt) < norm:
+                continue
+            next_guard = tuple(a + (b @ dw)[:, None] for a, b in zip(guard_state, guard_basis, strict=True))
+            ng = float(_residual(next_guard, *guard_eq)[2])
+            if ng < guard_norm:
+                params, signal, state, guard_state = trial, latent, next_state, next_guard
+                r, dn, norm, guard_norm = r_next, dn_next, float(nt), ng
+                accepted += 1
+                break
+        else:
+            break
+    delta_norm = math.sqrt(sum(float(np.sum((params[k] - initial[k])**2))
+                               for k in ("input_w", "input_b", "latent_w", "latent_b")))
+    diag = {"branch_norm_start": norm_start, "branch_norm_final": norm,
+            "branch_guard_start": guard_start, "branch_guard_final": guard_norm,
+            "branch_steps": accepted, "branch_param_delta_l2": delta_norm,
+            "branch_field_max_abs": float(np.max(np.abs(basis[0] @ (eps * signal)))),
+            "initial_head_nonzeros": count}
+    return params, state, guard_state, diag
+
+
+def fit_global_stage(*, stage_index, base_stages, stage_spec, run, grids=None, branch_prefit=False):
     """Fit the effective readout of a fixed-input branch on train and guard rings."""
     config.enable_jax_x64()
     if (stage_spec["arch"] != "azimuthal_fourier_rf_tanh"
@@ -213,6 +283,18 @@ def fit_global_stage(*, stage_index, base_stages, stage_spec, run, grids=None):
     norm, guard_norm = float(initial), float(initial_guard)
     if not math.isfinite(norm + guard_norm):
         raise FloatingPointError("nonfinite starting residual or nonpositive conformal factor")
+    branch_diag = {}
+    if branch_prefit:
+        initial_params = global_model.init_deeponet_stage(run, stage_index, theta, eps)
+        params, state, guard_state, branch_diag = _fit_branch(
+            initial_params, run, stage_spec, train, guard, cache, guard_cache,
+            state, guard_state, train_eq, guard_eq)
+        params = {**params, "head": params["head"].copy()}
+        latent = np.asarray(global_model._latent(params, global_model._physical_input(run.physics)))
+        readout_direction = latent / (latent @ latent)
+        weights = latent @ params["head"]
+        r, dn, current = _residual(state, *train_eq)
+        norm, guard_norm = float(current), branch_diag["branch_guard_final"]
     accepted = 0
     time_limit = run.global_operator.max_fit_seconds if run.global_operator else None
     stop_reason = "freeze_trunk_varpro"
@@ -259,7 +341,12 @@ def fit_global_stage(*, stage_index, base_stages, stage_spec, run, grids=None):
                 continue
             i, alpha = best
             for j, sl in enumerate(slices):
-                weights[sl] += alpha * steps[:, i, j]
+                change = alpha * steps[:, i, j]
+                weights[sl] += change
+                if branch_prefit:
+                    # At one fixed physical input this minimum-norm update of
+                    # the trainable head implements the fitted modal field step.
+                    params["head"][:, sl] += np.outer(readout_direction, change)
             state = tuple(a + alpha * (v[:, i, :] @ phase) for a, v in zip(state, deltas, strict=True))
             guard_state = tuple(a + alpha * (v[:, i, :] @ guard_phase) for a, v in zip(guard_state, guard_deltas, strict=True))
             r, dn, new_norm = _residual(state, *train_eq)
@@ -277,6 +364,8 @@ def fit_global_stage(*, stage_index, base_stages, stage_spec, run, grids=None):
         norm, guard_norm = float(initial), float(initial_guard)
 
     record = {**stage_spec, "eps": eps, "theta": theta, "W": weights}
+    if branch_prefit:
+        record["operator_params"] = params if stage_accepted else initial_params
     summary = {**stage_spec, "eps": eps, "stage_index": stage_index,
                "n_readout": len(weights), "n_trunk": len(theta),
                "norm_start": float(initial), "norm_final": norm,
@@ -284,5 +373,5 @@ def fit_global_stage(*, stage_index, base_stages, stage_spec, run, grids=None):
                "accepted": stage_accepted, "accepted_steps": accepted,
                "train_points": train["src_3d"].size, "guard_points": guard["src_3d"].size,
                "stop_reason": stop_reason if stage_accepted else "zeroed_no_mid_gain",
-               "elapsed_seconds": perf_counter() - start}
+               "elapsed_seconds": perf_counter() - start, **branch_diag}
     return record, summary

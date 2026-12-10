@@ -1,0 +1,12 @@
+schema_version = 4
+name = "GW150914 single-stage DeepONet time control"
+science_config = "C06_multistage_3d.toml"
+stage_count = 1
+width = 16
+rank = 4
+branch_prefit = true
+sampling = "three_patch"
+patch_config = "../punctures_3d_multipatch/MP01_gw150914_monopole_robin_3d.toml"
+patch_counts = [[30, 27, 81, 40]]
+readout_steps = 100
+max_fit_seconds = 45.0

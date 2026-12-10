@@ -178,6 +178,7 @@ class GlobalOperator:
     patch_config: str | None
     patch_counts: tuple[tuple[int, ...], ...]
     max_fit_seconds: float | None = None
+    branch_prefit: bool = False
 
 
 @dataclass(frozen=True)
@@ -740,7 +741,7 @@ def _load_global_operator(raw, path):
     """Import the selected unmodified C06 stages and declare the sampling arm."""
     _exact_keys(raw, section="global operator", required={
         "schema_version", "name", "science_config", "stage_count", "width", "rank", "sampling"
-    }, optional={"patch_config", "patch_counts", "readout_steps", "max_fit_seconds"})
+    }, optional={"patch_config", "patch_counts", "readout_steps", "max_fit_seconds", "branch_prefit"})
     if not isinstance(raw["name"], str) or not raw["name"].strip():
         raise ValueError("name must be a non-empty string")
     science_path = path.parent / raw["science_config"]
@@ -768,10 +769,16 @@ def _load_global_operator(raw, path):
             raise ValueError("each patch resolution must be at least two")
     elif sampling != "native" or "patch_counts" in raw or "patch_config" in raw:
         raise ValueError("invalid global operator sampling or patch settings")
-    settings = GlobalOperator(raw["science_config"], _positive_int(raw["width"], "width"),
-                              _positive_int(raw["rank"], "rank"), sampling,
-                              raw.get("patch_config"), counts,
-                              _positive(raw["max_fit_seconds"], "max_fit_seconds") if "max_fit_seconds" in raw else None)
+    branch_prefit = _boolean(raw.get("branch_prefit", False), "branch_prefit")
+    rank = _positive_int(raw["rank"], "rank")
+    if branch_prefit and rank < 2:
+        raise ValueError("branch_prefit requires a rank of at least two")
+    settings = GlobalOperator(
+        raw["science_config"], _positive_int(raw["width"], "width"), rank, sampling,
+        raw.get("patch_config"), counts,
+        _positive(raw["max_fit_seconds"], "max_fit_seconds") if "max_fit_seconds" in raw else None,
+        branch_prefit=branch_prefit,
+    )
     return replace(base, name=raw["name"], source_path=path, schema_version=GLOBAL_OPERATOR_SCHEMA_VERSION,
                    architecture=replace(base.architecture, stages=stages), global_operator=settings)
 
