@@ -1,0 +1,114 @@
+# A local, multi-stage JAX neural operator for GW150914
+
+**First milestone.** Train one branch–trunk neural operator on one fixed GW150914 binary, using the three-patch spherical grid throughout. Save each stage and show how much it reduces the field error and how long that reduction takes on the local Mac. Success is a frozen checkpoint that returns the regular correction `u(x)` at new Cartesian points for this binary in one forward evaluation. Parameter generalization is a later experiment.
+
+## The problem and the local target
+
+Use the masses, separation and all twelve raw Bowen–York momentum and spin components from MP01. The punctures sit at `z = ±5`. The transverse momenta and spins make the field genuinely three-dimensional even though the physical input is fixed. Use the two puncture-centered balls and the origin-centered exterior, with the MP01 chart maps, overlap weights, `AMAX = 10⁶` and scaled first-order outer Robin condition `(1+r)(r u_r+u) = 0`. The solution is `ψ = 1 + m₀/(2r₀) + m₁/(2r₁) + u`. [Exact GW150914 inputs, chart and boundary configuration](../configs/punctures_3d_multipatch/MP01_gw150914_monopole_robin_3d.toml)
+
+Score **physical-volume-weighted relative L2 error in `u` inside `r_code < 15`**. Proposed local targets are a first checkpoint around `1e-4` within five minutes, followed by an accepted correction reaching `1e-5` within **15 minutes from cold launch**. Include compilation, training, stage scoring and checkpoint writes, using a prepared TwoPunctures reference. Record one-time reference preparation and final independent verification separately, as well as the total time including both. Treat `1e-6` as a stretch target for a later campaign. These are experiment budgets. The local JAX neural trainer still has to demonstrate them.
+
+The matched first-order-Robin spectral control took **197 s for two stages and 823 s for four** on the eight-core, 16 GiB M2. Its stage 2, 3 and 4 field errors were `4.57e-6`, `1.66e-6` and `1.80e-6`. C06 reached `7.55e-7` on the same binary with a different grid. These figures give the new implementation a local time scale and two accuracy benchmarks. [Multipatch experiment log](punctures_3d_multipatch_experiments.md) · [C06 configuration](../configs/punctures_3d/C06_multistage_3d.toml)
+
+## How to run the autonomous experiment loop
+
+When starting or resuming work, open the [GW150914 JAX experiment log](gw150914_jax_experiments.md). Read the latest decision and check the experiment branch on `origin`. Use the dedicated branch `experiment/gw150914-jax-operator`, starting from the multipatch baseline at `15f4f14` on its first run. Include the roadmap and the empty running record in the first experiment-branch commit and publish it to origin. The log, code, configs and tests travel together on this branch. The historical multipatch log remains the source for the spectral controls.
+
+1. **Pick the next test from the evidence.** Read the preceding attempts, including failures. Give the attempt an ID. Name the question, the parent or control, one change to test, and the observation that would support or disprove it. An operator identity or failing unit test can be the entire experiment.
+2. **Pin the implementation.** Implement the change and inspect the working tree. Commit the relevant source, config and tests in a small, named commit and push it to the experiment branch. Launch from a detached worktree at that exact revision with the Python imports resolved from that worktree. Update the log in the branch worktree so publishing a running entry cannot change the tested revision. A test-only repeat can reuse an existing commit. Keep weights, reference binaries, plots and raw benchmark output outside Git. Record their identifiers in the log.
+3. **Log while running.** Open a `running` entry with the tested Git SHA, command, inputs and start time. Commit and push the entry before a long run. Record **every test or attempt**, including exploratory checks, crashes, timeouts, interruptions, and rejected stages. Short related checks can share an entry with one outcome per command. On restart, check any open entry against the actual process and artifacts before retrying. Give a retry its own ID.
+4. **Close the feedback loop after each test.** Record the result and compare it with the relevant prior IDs. Explain which interpretation the evidence supports, what is still uncertain, and which improvement to try next. Choose the change that best distinguishes the remaining explanations. Implement it and return to step 2. For example, a falling training loss with rising field error calls for an off-grid and regional comparison before another optimizer run.
+5. **Keep local and remote history in sync.** Commit the completed entry and push immediately, including negative results. Use the attempt ID in commit messages. At each iteration boundary, verify that the remote experiment branch tip matches local HEAD. The results commit cites the earlier **tested** SHA. If a push fails, retain the local commits, restore synchronization with an ordinary push after reconciling any upstream work, and verify both tips before beginning the next experiment.
+6. **Get an independent reading.** At correctness sign-off, after an unexplained regression, and before handoff, ask a fresh agent who did not implement the candidate to read the log, pinned diff, configuration and tests. Have it reconstruct the comparison and name the strongest alternative explanation. At handoff, use a second independent reviewer to check timing, checkpoint reload and reproducibility. Append each finding, its evidence and disposition to the log. A finding that could change acceptance becomes the next test.
+
+**Correctness before speed.** Start with manufactured-field and boundary checks, then verify an end-to-end staged fit. Before profiling for speed, establish that the JAX implementation matches the trusted operator on the three charts, a fresh process reproduces the saved field, and the learned correction improves the independent development field score beyond its measurement uncertainty. Record the equal-time control and obtain the correctness review. Freeze that code/config revision, reference identities, evaluation grids, tolerances and timing convention as the performance baseline. Keep the final confirmation grid reserved during tuning.
+
+**Speed after correctness.** Start with the measured bottleneck. Change one item such as batch size, frozen-stage derivative caching or compilation reuse. Repeat cold runs from the same initial conditions and compare elapsed time to the *same field-error target*, with the same correctness checks. Record regressions as well as wins. Peak RSS and paging help explain time changes. If a faster path changes the field or boundary checks beyond tolerance, return to correctness before adopting it.
+
+## 1. Make the smallest trainable operator
+
+Use the local JAX CPU backend in float64. The existing environment runs a compiled float64 operation with JAX 0.6.2. Compile and vectorize the training update, spatial derivatives and field evaluation over batches of points. Measure concurrency across spatial work on this one binary. [JAX environment](gpu-jax.md)
+
+For each stage `s`, build a small branch MLP that accepts the physical vector `μ` and emits a coefficient vector per patch. Build a trainable spatial trunk for each patch that returns features at the local coordinates. Use smooth inputs regular at chart centers and poles, with periodic azimuthal dependence. One starting size to time is 16 output features per patch and two hidden layers of width 32. Use fixed physical scales for the inputs. A single binary has zero sample variance along every physical input dimension.
+
+```text
+raw_s(x, μ) = Σ_patch χ_patch(x) · dot(branch_s,patch(μ), trunk_s,patch(x_patch))
+u_k(x, μ)   = [Σ_{s=1..k} ε_s raw_s(x, μ)] / sqrt(1 + |x|²)
+```
+
+Here `χ` are the existing smooth partition-of-unity weights and `ε_s` is a recorded stage scale, initially 1. Every call supplies the same `μ_GW150914`, so the branch yields one set of coefficients across all query points and can be evaluated once per update or inference request. Both sides of the contraction have learned parameters. This experiment tests the spatial representation, optimizer and staged corrections at one input. Learning how the coefficients change with physics requires additional binaries.
+
+Use the existing cell-centered grids, chart Jacobians and partition-weighted volume rule. Start with a coarse grid on **all three patches**, then refine as the independent audits require. Keep the pinned source, divergence-form `J R_H`, outer Robin operator, shared azimuthal phase, and `raw / sqrt(1+r²)` transform. Differentiate the blended field including the envelope and all partition-weight product terms. Cache static geometry and source data. Verify the JAX operator on a manufactured field at both overlaps, the axes, centers and far radii before interpreting a training curve. [Chart geometry](../src/pinndorama/solvers/punctures_3d_multipatch/coordinates.py) · [Three-patch operator tests](../tests/test_punctures_3d_multipatch.py)
+
+## 2. Fit the leading field, then its error
+
+| Run | What trains | What earns the next stage |
+| --- | --- | --- |
+| Stage 1 | Train the branch and the three spatial trunks together on the nonlinear Hamiltonian residual and Robin loss. Use `u₀ = 0` as the starting field. | A finite, positive-ψ solution, a measured field-error reduction from the zero-field relative error of 1, and a synchronized cost per update. Save the checkpoint and score it. |
+| Stage 2 | Freeze stage 1. Add a small new branch and trunks. Initialize the correction readout to zero with nonzero trunk features. Train on the **full nonlinear residual of `u₁ + δu₂`** and the boundary condition for that sum. Cache the accepted field and its spatial derivatives on repeated collocation points. | Promote the sum only when its field error improves over stage 1 beyond the measured scoring uncertainty, the off-grid PDE and boundary checks remain acceptable, and ψ stays positive. Record the error ratio and incremental seconds. |
+| Stage 3, if warranted | Freeze the accepted prefix and repeat. Use the stage-2 regional error map to choose one change, such as more resolution near a puncture or more angular features in the correction trunk. | Apply the same comparison against stage 2. Keep the best accepted prefix if the new stage stalls or regresses. |
+
+Fit using the equation and boundary data. TwoPunctures values score the checkpoints. For a control, continue the stage-1 network for the same additional wall time spent on stage 2. This distinguishes the benefit of a new correction stage from the benefit of more optimization. At inference the saved stages are summed in a single model evaluation. All optimization in this milestone happens during training.
+
+## 3. Choose the optimizer by time to accuracy
+
+Start the **new local pilot with JIT-compiled Adam and zero SSBroyden steps**. This is a proposed pilot-specific optimizer schedule. The existing dense PINN paths provide the Adam-to-vendored-SSBroyden control. The existing multipatch TOMLs drive a different, NumPy variable-projection trainer, so changing its Adam step count does not implement the neural experiment. [Dense JAX trainer](../src/pinndorama/solvers/punctures_3d/train.py) · [Multipatch trainer](../src/pinndorama/solvers/punctures_3d_multipatch/multistage.py)
+
+If Adam plateaus before the accuracy target, start two short continuations from the **same checkpoint** and give them equal wall time. Compare more Adam with a deterministic limited-memory quasi-Newton finish such as L-BFGS on the active stage. Vendored SSBroyden is also a candidate if the active parameter count makes a short local trial practical. Select the schedule by time to the next verified reduction in field error. Record the optimizer and step counts in each checkpoint.
+
+Use fixed-shape batches and cache compiled updates. Time cold compilation, synchronized steady-state steps, each stage, and frozen-model inference on a stated grid. Give **time and accuracy priority** when choosing batch size or caching frozen derivatives. Record peak resident memory and memory pressure. Reduce the batch or cache only when paging, instability or measured slowdown warrants it. The earlier sub-gigabyte target applied to the spectral experiments.
+
+## 4. Verify the single-case result, then increase complexity
+
+Use a fixed spatial development grid for stage decisions. For final confirmation, load the accepted checkpoint in a fresh process and score the corrected, authenticated TwoPunctures field on the C06 comparison grid of 256 × 256 × 64, retaining 925,440 points at `r_code < 15`. Compare a finer or shifted spatial quadrature and TP60 versus TP72 to estimate the uncertainty. At each stage report core, overlap and outer-region errors, maximum absolute field error, Robin error and off-grid residual. Also report full-domain relative L2 with its radius and quadrature, since the inner target can hide a poor far field. [Comparison convention](../src/pinndorama/solvers/punctures_3d_multipatch/relative_l2_twopunctures.py)
+
+The first deliverable is **a GW150914 checkpoint plus a stage-by-stage error and timing table**. Include the single-stage continuation control and any rejected correction. Use the versioned atomic float64 NPZ format and record the fixed physical vector, chart and model configuration, seed, optimizer, stage scale and parent hash. The existing spectral checkpoints provide controls for this new architecture.
+
+### When to stop the loop
+
+**Ready for a parameter pilot.** Stop when two fresh local runs from the pinned revision reproduce an accepted stagewise reduction and reach inner field error `≤ 1e-5` within the proposed 15-minute cold budget per run. Stop the cold-run clock after development scoring and checkpoint writing. Confirm the threshold for both saved checkpoints on the reserved grid and report those verification times separately. The equal-time control determines whether staging has an observed advantage and is reported even when it ties or wins. Record the repeat seeds and timings, the equal-time single-stage result, the reserved-grid and reference-resolution checks, the regional and boundary diagnostics, and a successful checkpoint reload. Close review findings that affect the claim and verify the final log and code are on the remote experiment branch. In the last entry, give the retained checkpoint, config and authenticated reference/sidecar locations and full hashes, verify reload from the recorded checkpoint location, and propose the first one-parameter experiment, varying raw `S0_y` around GW150914 with all other inputs fixed. This is the handoff point. Testing generalization belongs to the next campaign. [Longer-term operator design](neural_operators_3d_roadmap.md)
+
+**If progress stalls.** After three successive changes fail to improve the limiting metric beyond measured variation, request a fresh review. Run the most informative remaining diagnostic it identifies. If that still leaves no evidence-backed next change within the local budget, end the loop as **inconclusive**. Record the best reproducible result, the limiting error or cost, and the decision needed to continue. This preserves useful negative results without claiming readiness.
+
+## Evidence from the earlier experiments
+
+`main` at `c0f15fa` is the merge base of `feat/punctures-3d-multipatch` at `15f4f14`. The feature adds a fifth solver alongside the original neural paths. The move toward per-binary linear algebra had already begun on main.
+
+| Experiment | What was fitted | What the evidence supports |
+| --- | --- | --- |
+| T008, spherical 1D | Fixed mass, six additive tanh stages. The first adapts its trunk by variable projection with Levenberg–Marquardt. The other five fit readouts on frozen features. | Re-evaluating seed 518 against the manufactured solution on 8,192 native cell centers gives relative L2 of `1.26e-2`, `9.52e-11`, and `3.83e-13` after stages 1, 3, and 6. Final maximum pointwise relative error is `3.15e-10`. The L2 here uses uniform native weights. This validates additive correction with an independent exact solution for one physical input. [T008 configuration](../configs/toy_problem_1d/T008_multistage_6stage.toml) |
+| Fixed 2D, C005 | One axisymmetric binary, five stages | Archived final field error against TwoPunctures is `4.14e-8` inside radius 7.5 and `3.63e-5` over the full comparison domain. The aperture alone changes the conclusion by nearly three orders of magnitude. [2D cascade](solvers/punctures_2d.md) |
+| Parametric 2D, P001 | A single network takes two coordinates and the shared raw spin `S0_z = S1_z`. | On the historical 80-spin run, the unseen value `0.189` gave `4.45e-6` volume-weighted relative L2 inside radius 7.5 against a zero-initialized NRPy solution. Its warm start cut relaxation from 9.143 to 1.966 crossing times. This is evidence for generalization and reduced relaxation *pseudo-time* at one spin. These models used truncated endpoint-inclusive spatial training grids. Current schema 3 uses cell centers. [Sampling history and evaluator](solvers/punctures_2d_parametric.md) |
+| Fixed 3D, C04 → C05 | A dense coordinate MLP in JAX, trained on one GW150914 configuration | The archived selected seed improved from `8.31e-4` to `4.80e-5` against NRPy inside radius 15. C05 both concentrates radial sampling and adds 50,000 SSBroyden steps. Their individual contributions are unresolved. [3D solver](solvers/punctures_3d.md) |
+| Fixed 3D, C06 | Five frozen tanh/Fourier feature trunks, with new coefficients solved by projected QR/SVD for each binary | On that same physics, seed 503 improved from `1.97e-3` after stage 1 to `7.55e-7` after stage 5 inside radius 15 against TwoPunctures on the 256 × 256 × 64 comparison grid. The 48 × 48 × 24 and 60 × 60 × 28 references differed by `4.66e-9`. This is a strong accuracy baseline for a single solve. [C06 configuration](../configs/punctures_3d/C06_multistage_3d.toml) |
+| MP01 / MP02, feature branch | Legendre radial functions, real spherical harmonics, cusp terms and exterior multipoles. All six production configs fit per-case coefficients by variable projection. | Two puncture-centered balls and an origin-centered exterior resolve different length scales. Tests cover blend derivatives, centers, poles, overlap integration, factored sources and restart equivalence. E12 reused the algorithm on four other binaries, each with a fresh 149–178 s solve. Its rotated-field check (`1.61e-8` relative L2) measures covariance. [Three-chart tests](../tests/test_punctures_3d_multipatch.py) · [E01–E12 log](punctures_3d_multipatch_experiments.md) |
+
+The tracked configs, tests and experiment log are reproducible specifications. The T008, fixed-2D and C06 numbers above also draw on preserved local checkpoints and score tables. The P001 and C04/C05 measurements come from the companion `Pinndorama_test_logs` archive, specifically the parametric and 3D paper-plot summaries. The training-grid history, comparison solver, aperture and metric are part of each result.
+
+### The multipatch field-error check
+
+We re-scored the frozen E10/E11 multipole-Robin checkpoints at `15f4f14`, which fixed the Python TPSPEC01 Chebyshev recurrence. The table uses the corrected evaluator, the authenticated 72 × 72 × 32 TwoPunctures solution for each binary, and physical-volume weights on the same 925,440 Cartesian points retained by the C06 grid at `r_code < 15`. The final column compares two reference resolutions on those points. The results also agree to the displayed precision with the archived near-field C-reader scores. [Comparison implementation](../src/pinndorama/solvers/punctures_3d_multipatch/relative_l2_twopunctures.py)
+
+| Binary | Stage 2 field error | Stage 3 field error | Stage 4 field error | TP 60 × 60 × 28 vs 72 × 72 × 32 |
+| --- | ---: | ---: | ---: | ---: |
+| MP01, GW150914 | 4.58e-6 | 1.67e-6 | 1.80e-6 | 6.30e-11 |
+| MP02, precessing, mass ratio 6 | 3.00e-6 | 6.80e-7 | 8.20e-7 | 1.12e-9 |
+
+The fast-to-final inner weighted residual RMS fell from `7.28e-9` to `1.00e-9` on MP01 and from `6.77e-9` to `1.52e-9` on MP02. This statistic divides the norm of already quadrature-weighted residual rows by the square root of the sample count. It depends on audit resolution. Stage 4 worsened the reference field L2 on both binaries. On MP01, even the best of these multipatch stages exceeds C06's field error. Use C06 as an accuracy control and measure the field error of every proposed three-patch neural correction.
+
+On a second, 128 × 128 × 32 grid the final inner errors were `1.80e-6` and `8.16e-7`. Extending that grid to `r_code < 10⁶` gave `7.45e-7` and `8.23e-7`, respectively. These full-domain numbers are single-quadrature estimates. Earlier Python full-domain tables predate the reader fix. To identify the frozen artifacts, the final checkpoint SHA-256 prefixes are `0d252513ae519568` and `a5de8df2f8fcb237`, and the TP72 binary prefixes are `62e2f391126c81b7` and `70e8630d6bdda32`. [Frozen checkpoint record](punctures_3d_multipatch_experiments.md)
+
+To reproduce the MP01 inner-field row, set the shell variables below to explicit paths for the frozen stage checkpoints, authenticated spectral binaries, TP72 sidecar and output table. The TP60 binary also needs its matching sidecar alongside it.
+
+```bash
+python -m pinndorama.solvers.punctures_3d_multipatch.relative_l2_twopunctures \
+  "$MP01_FAST_FINAL" "$MP01_STAGE_3" "$MP01_STAGE_4_FINAL" \
+  --config configs/punctures_3d_multipatch/MP01_gw150914_high_accuracy_3d.toml \
+  --tp-binary "$MP01_TP72" --tp-reference-config "$MP01_TP72_SIDECAR" \
+  --other-tp-binary "$MP01_TP60" --python-cancellation-free-tp \
+  --Nxx0 256 --Nxx1 256 --Nxx2 64 --radius 15 --output "$SCORE_TSV"
+```
+
+### Where JAX and parallelism went
+
+The dense 2D/3D neural paths still use JAX x64, vectorized losses, Adam and the vendored SSBroyden. C06's selected stages and the feature's production path instead spend their solve time building basis blocks and doing NumPy QR/SVD. The multipatch SSBroyden smoke exercises a standalone helper. Passing optimizer-step overrides to its production trainer has no effect. E10/E11 measured 173–203 s for a cold prefix and 750–830 s cumulatively for four stages on an eight-core M2 with Accelerate BLAS. Those measurements predate the tip's QR block-size change. BLAS can use multiple cores. Neither the log nor a JAX import establishes end-to-end utilization or acceleration. [Dense trainer](../src/pinndorama/solvers/punctures_3d/train.py) · [Multipatch configuration](../src/pinndorama/solvers/punctures_3d_multipatch/config.py) · [QR and audit implementation](../src/pinndorama/solvers/punctures_3d_multipatch/multistage.py)

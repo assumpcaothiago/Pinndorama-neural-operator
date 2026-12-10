@@ -1,5 +1,7 @@
 # Roadmap: Multi-Stage 3D Neural Operators for Binary Black Hole Initial Data
 
+Start with the [local GW150914 execution roadmap](3d_puncture_operator_execution_roadmap.md) for the three-patch JAX model, stagewise error tests and local timing targets. The design below covers later parameter families and coupled constraints. Its operator accuracy, rank and hardware budgets are projections.
+
 This note documents the architectural, mathematical, and engineering roadmap for
 extending Pinndorama's multi-stage `SinhSymTP` solver into **physics-informed 3D
 neural operators** that map generic initial-data inputs (puncture parameters,
