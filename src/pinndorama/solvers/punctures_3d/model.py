@@ -648,40 +648,46 @@ def forward_meridian_phi_numpy(
             out[:, j] = forward_numpy(params, pts, geometry)[:, 0]
         return out
 
-    aa = coordinates.aa_from_xx0(x0, geometry, xp=np)
-    b2 = float(geometry.bScale) ** 2
-    ra = np.sqrt(aa * aa + b2)
-    rho_cos = (aa / ra) * np.sin(x1)
-    cos1 = np.cos(x1)
-    inv_s = 1.0 / np.sqrt(1.0 + aa * aa + b2 * (cos1 * cos1))
+    return _multistage_meridian(params, x0, x1, x2, geometry, xp=np)
 
-    raw = np.zeros((m_pts, n2), dtype=np.float64)
+
+def _multistage_meridian(params, x0, x1, x2, geometry, *, xp):
+    """Contract radial/polar features once per meridian for all azimuths."""
+    m_pts, n2 = x0.size, x2.size
+    aa = coordinates.aa_from_xx0(x0, geometry, xp=xp)
+    b2 = float(geometry.bScale) ** 2
+    ra = xp.sqrt(aa * aa + b2)
+    rho_cos = (aa / ra) * xp.sin(x1)
+    cos1 = xp.cos(x1)
+    inv_s = 1.0 / xp.sqrt(1.0 + aa * aa + b2 * (cos1 * cos1))
+
+    raw = xp.zeros((m_pts, n2), dtype=xp.float64)
     for stage in params["stages"]:
         arch = str(stage["arch"])
-        scaled_w = float(stage["eps"]) * np.asarray(stage["W"], dtype=np.float64)
-        theta = np.asarray(stage["theta"], dtype=np.float64)
+        scaled_w = stage["eps"] * xp.asarray(stage["W"], dtype=xp.float64)
+        theta = xp.asarray(stage["theta"], dtype=xp.float64)
         if arch == "azimuthal_fourier_rf_tanh":
             n_core = int(stage["n_core"])
             n_outer = int(stage["n_outer"])
             k_max = int(stage["k_max"])
             m_phi_max = int(stage["m_phi_max"])
             n_rad = n_core + n_outer
-            rf0 = _radial_even_basis(x0, theta[:n_rad], theta[n_rad : 2 * n_rad], xp=np)
-            ks_all = np.arange(0, k_max + 1, dtype=np.float64)[:, None]
-            cos_k = np.cos(ks_all * x1[None, :])
-            gamma_pows = (np.ones_like(rho_cos), rho_cos, rho_cos * rho_cos)
+            rf0 = _radial_even_basis(x0, theta[:n_rad], theta[n_rad : 2 * n_rad], xp=xp)
+            ks_all = xp.arange(0, k_max + 1, dtype=xp.float64)[:, None]
+            cos_k = xp.cos(ks_all * x1[None, :])
+            gamma_pows = (xp.ones_like(rho_cos), rho_cos, rho_cos * rho_cos)
             for m, trig, kf_m, km_m, n_rf, n_rc, start, stop in stage_channel_slices(
                 stage
             ):
                 w_ch = scaled_w[start:stop]
-                if not np.any(w_ch != 0.0):
+                if xp is np and not np.any(w_ch != 0.0):
                     continue
                 split = (kf_m + 1) * n_rf
                 wf = w_ch[:split].reshape(kf_m + 1, n_rf)
-                ch_val = np.sum(cos_k[: kf_m + 1] * (wf @ rf0[:n_rf]), axis=0)
+                ch_val = xp.sum(cos_k[: kf_m + 1] * (wf @ rf0[:n_rf]), axis=0)
                 if km_m > kf_m:
                     wc = w_ch[split:].reshape(km_m - kf_m, n_rc)
-                    ch_val = ch_val + np.sum(
+                    ch_val = ch_val + xp.sum(
                         cos_k[kf_m + 1 : km_m + 1] * (wc @ rf0[:n_rc]), axis=0
                     )
                 if m == 0:
@@ -689,9 +695,9 @@ def forward_meridian_phi_numpy(
                 else:
                     p = operator.parity_power(m)
                     az = (
-                        np.cos(float(m) * x2)
+                        xp.cos(float(m) * x2)
                         if trig == "cos"
-                        else np.sin(float(m) * x2)
+                        else xp.sin(float(m) * x2)
                     )
                     raw += (gamma_pows[p] * ch_val)[:, None] * az[None, :]
         else:

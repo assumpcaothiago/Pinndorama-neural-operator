@@ -1,0 +1,9 @@
+schema_version = 4
+name = "GW150914 global C06 operator, reduced three-patch"
+science_config = "C06_multistage_3d.toml"
+stage_count = 3
+width = 16
+rank = 4
+sampling = "three_patch"
+patch_config = "../punctures_3d_multipatch/MP01_gw150914_monopole_robin_3d.toml"
+patch_counts = [[30, 27, 81, 40], [45, 42, 122, 62], [60, 59, 164, 89]]

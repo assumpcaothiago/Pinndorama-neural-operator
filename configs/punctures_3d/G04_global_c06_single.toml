@@ -1,0 +1,8 @@
+schema_version = 4
+name = "GW150914 global C06 operator, single-stage continuation control"
+science_config = "C06_multistage_3d.toml"
+stage_count = 1
+width = 16
+rank = 4
+sampling = "native"
+readout_steps = 100

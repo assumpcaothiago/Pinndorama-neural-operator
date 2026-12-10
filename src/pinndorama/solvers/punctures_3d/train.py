@@ -184,6 +184,10 @@ def run_training(
     output_dir: str | Path,
     resume_checkpoint: str | Path | None,
 ) -> Path:
+    if run.global_operator is not None:
+        from . import global_train
+
+        return global_train.train(run, output_dir=output_dir, resume_checkpoint=resume_checkpoint)
     if run.is_multistage:
         from . import multistage
 

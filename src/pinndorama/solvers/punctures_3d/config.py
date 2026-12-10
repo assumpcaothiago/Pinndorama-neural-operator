@@ -11,7 +11,8 @@ from typing import Any, Mapping
 
 SCHEMA_VERSION = 2
 MULTISTAGE_SCHEMA_VERSION = 3
-SUPPORTED_SCHEMA_VERSIONS = {SCHEMA_VERSION, MULTISTAGE_SCHEMA_VERSION}
+GLOBAL_OPERATOR_SCHEMA_VERSION = 4
+SUPPORTED_SCHEMA_VERSIONS = {SCHEMA_VERSION, MULTISTAGE_SCHEMA_VERSION, GLOBAL_OPERATOR_SCHEMA_VERSION}
 DTYPE = "float64"
 ACTIVATION = "tanh"
 INITIALIZATION = "he"
@@ -164,6 +165,16 @@ class Continuation:
 
 
 @dataclass(frozen=True)
+class GlobalOperator:
+    science_config: str
+    width: int
+    rank: int
+    sampling: str
+    patch_config: str | None
+    patch_counts: tuple[tuple[int, ...], ...]
+
+
+@dataclass(frozen=True)
 class RunConfig:
     schema_version: int
     name: str
@@ -177,10 +188,11 @@ class RunConfig:
     continuation: Continuation
     source_path: Path
     loss: MultistageLoss | None = None
+    global_operator: GlobalOperator | None = None
 
     @property
     def is_multistage(self) -> bool:
-        return self.schema_version == MULTISTAGE_SCHEMA_VERSION
+        return self.schema_version in (MULTISTAGE_SCHEMA_VERSION, GLOBAL_OPERATOR_SCHEMA_VERSION)
 
     def metadata_sections(self) -> dict[str, Any]:
         """Return the immutable/scientific configuration in JSON-ready form."""
@@ -189,6 +201,7 @@ class RunConfig:
             assert isinstance(self.architecture, MultistageArchitecture)
             assert self.loss is not None
             return {
+                **({"global_operator": asdict(self.global_operator)} if self.global_operator else {}),
                 "dtype": self.dtype,
                 "architecture": {
                     "kind": self.architecture.kind,
@@ -683,6 +696,45 @@ def _load_multistage(raw: Mapping[str, Any], source_path: Path) -> RunConfig:
     )
 
 
+def _load_global_operator(raw, path):
+    """Import the selected unmodified C06 stages and declare the sampling arm."""
+    _exact_keys(raw, section="global operator", required={
+        "schema_version", "name", "science_config", "stage_count", "width", "rank", "sampling"
+    }, optional={"patch_config", "patch_counts", "readout_steps"})
+    if not isinstance(raw["name"], str) or not raw["name"].strip():
+        raise ValueError("name must be a non-empty string")
+    science_path = path.parent / raw["science_config"]
+    with science_path.open("rb") as stream:
+        science = tomllib.load(stream)
+    if science.get("schema_version") != MULTISTAGE_SCHEMA_VERSION:
+        raise ValueError("science_config must identify a 3D multistage TOML")
+    base = _load_multistage(science, science_path)
+    count = _positive_int(raw["stage_count"], "stage_count")
+    stages = base.architecture.stages[:count]
+    if len(stages) != count or any(s["arch"] != "azimuthal_fourier_rf_tanh"
+                                   or not s["freeze_trunk"] for s in stages):
+        raise ValueError("global operator requires frozen azimuthal Fourier stages")
+    if "readout_steps" in raw:
+        steps = _positive_int(raw["readout_steps"], "readout_steps")
+        stages = tuple({**s, "steps": steps} for s in stages)
+    sampling = raw["sampling"]
+    counts = ()
+    if sampling == "three_patch":
+        rows = raw.get("patch_counts", [])
+        if not raw.get("patch_config") or len(rows) != count or any(len(row) != 4 for row in rows):
+            raise ValueError("three-patch sampling needs patch_config and four counts per stage")
+        counts = tuple(tuple(_positive_int(v, "patch_counts") for v in row) for row in rows)
+        if min(min(row) for row in counts) < 2:
+            raise ValueError("each patch resolution must be at least two")
+    elif sampling != "native" or "patch_counts" in raw or "patch_config" in raw:
+        raise ValueError("invalid global operator sampling or patch settings")
+    settings = GlobalOperator(raw["science_config"], _positive_int(raw["width"], "width"),
+                              _positive_int(raw["rank"], "rank"), sampling,
+                              raw.get("patch_config"), counts)
+    return replace(base, name=raw["name"], source_path=path, schema_version=GLOBAL_OPERATOR_SCHEMA_VERSION,
+                   architecture=replace(base.architecture, stages=stages), global_operator=settings)
+
+
 def load(path: str | Path) -> RunConfig:
     """Load and strictly validate a publication run configuration."""
 
@@ -693,8 +745,10 @@ def load(path: str | Path) -> RunConfig:
     raw_version = raw.get("schema_version")
     if isinstance(raw_version, bool) or raw_version not in SUPPORTED_SCHEMA_VERSIONS:
         raise ValueError(
-            f"schema_version must be {SCHEMA_VERSION} or {MULTISTAGE_SCHEMA_VERSION}"
+            f"schema_version must be one of {sorted(SUPPORTED_SCHEMA_VERSIONS)}"
         )
+    if int(raw_version) == GLOBAL_OPERATOR_SCHEMA_VERSION:
+        return _load_global_operator(raw, source_path)
     if int(raw_version) == MULTISTAGE_SCHEMA_VERSION:
         return _load_multistage(raw, source_path)
 

@@ -69,7 +69,16 @@ def evaluate_checkpoint(
         raise ValueError("--batch-size must be positive")
     from . import coordinates, model
 
-    if run.is_multistage:
+    if run.global_operator is not None:
+        from . import global_model
+
+        stages, _, checkpoint_hash = global_model.load(run, checkpoint_path)
+        xx0, xx1, xx2 = load_coordinates(coordinates_path)
+        _validate_domain(xx0, xx1, xx2, run.collocation)
+        points = np.column_stack((xx0, xx1, xx2))
+        solution = np.concatenate([np.asarray(global_model.predict(run, stages, points[i:i + batch_size]))
+                                   for i in range(0, len(points), batch_size)])
+    elif run.is_multistage:
         params, _metadata, checkpoint_hash = checkpoint.load_for_run(
             run, checkpoint_path
         )

@@ -464,6 +464,11 @@ def load_for_run(
 ) -> tuple[Any, dict[str, Any], str]:
     """Load and validate either a v1 MLP or v2 multistage checkpoint for ``run``."""
 
+    if run.global_operator is not None:
+        from . import global_model
+
+        stages, metadata, digest = global_model.load(run, path)
+        return {"kind": "multistage", "stages": global_model.effective_stages(run, stages)}, metadata, digest
     if run.is_multistage:
         params, metadata, digest = load_multistage(path)
         validate_resume(run, metadata)

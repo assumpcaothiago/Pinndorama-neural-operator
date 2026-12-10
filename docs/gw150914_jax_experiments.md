@@ -433,3 +433,11 @@ H="$RUN/../punctures_3d_benchmarks/C06_seed503"
   --tp-reference-config "$RUN/references/mp01_72x72x32.tp_reference.toml" \
   --Nxx0 256 --Nxx1 256 --Nxx2 64 --radius 1000000 --output "$OUT/archived_control_full.tsv"
 ```
+
+## GWJ-025 — Recover the global C06 correction strategy and isolate sampling
+
+Opened 2026-12-10 at 17:04 UTC, following GWJ-024. Start every arm from zero on GW150914. Freeze the original C06 tanh/Fourier trunk, fit the identifiable readout of a rank-four physical-input branch from the nonlinear equation and native outer Robin rows, and freeze each prefix. Fit and inference use JAX x64 kernels. The equilibrated blocked QR and reduced SVD use host LAPACK. Reserve TwoPunctures and the three archived C06 checkpoints for evaluation.
+
+G01 uses the original first three C06 stages with the native collocation and staggered guard. The first gate is the C06-like stagewise error drop and stage-three inner relative L2 at most 1e-5. G02 changes the interior sampling and guard to three spherical charts, with matched active counts. G03 uses the same three charts at about 70% of native counts. Both transport the same loss density into the spherical charts and keep native outer Robin nodes. All use the same native field coordinates, branch width 16 and rank 4, seed 503, stage resolutions in azimuth, bandwidths, stage scales and readout schedule. Counts were chosen before field scoring. Use sequential cold processes, include development scoring in the 900 s gate, and separately report full-domain and inner reserved scores. Repeat a passing configuration from zero. The G04 control lets one native stage continue its readout sweeps subject to the same guard. Output under `runs/gwj/GWJ-025*`.
+
+The first branch/save/reload test passed, including scattered and ring fields against independent NumPy contractions, a physical-input perturbation, and rejection of incompatible checkpoint physics. Stage numbering in the new files starts at 01. Historical C06 numbers its first file 00.
