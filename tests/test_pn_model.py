@@ -19,7 +19,13 @@ def test_analytic_bare_masses_and_tangent():
     focus = np.array([[.07, .13], [.10, .24], [-.015, .78]])
     separation = np.array([10., 7., .0001])
     target = bare * (1 + focus) + np.prod(bare, axis=1)[:, None] / (2 * separation[:, None])
-    np.testing.assert_allclose(pn.bare_masses(target, focus, separation), bare, rtol=3e-15, atol=5e-16)
+    result = np.asarray(pn.bare_masses(target, focus, separation))
+    np.testing.assert_allclose(result[:2], bare[:2], rtol=4e-16, atol=0.)
+    # At D=1e-4 the common interaction term is 5. Rounding the two targets
+    # there loses absolute precision when recovering masses of order .01.
+    np.testing.assert_allclose(result[2], bare[2], rtol=1e-14, atol=0.)
+    recovered = result * (1 + focus) + np.prod(result, axis=1)[:, None] / (2 * separation[:, None])
+    np.testing.assert_allclose(recovered, target, rtol=4e-16, atol=0.)
     # From differentiating the two ADM mass identities with targets fixed.
     jac = np.diag(1 + focus[0]) + np.tile(bare[0, ::-1] / (2 * separation[0]), (2, 1))
     expected = -np.linalg.solve(jac, np.diag(bare[0]))

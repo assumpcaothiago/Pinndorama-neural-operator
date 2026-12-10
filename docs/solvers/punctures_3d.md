@@ -230,3 +230,27 @@ python -m pinndorama.solvers.punctures_3d.mass_ratio_score \
   --Nxx0 256 --Nxx1 256 --Nxx2 64 --radius 1000000 \
   --output /path/to/field_errors.tsv --flux-output /path/to/flux.json
 ```
+
+### Quasi-circular target-mass operator (schema 6)
+
+The G13 operator takes eight NRPyPN inputs. In order, they are the heavy-to-light ratio of individual target ADM masses, full coordinate separation in total-mass units, the light hole's three dimensionless spin components, and the heavy hole's three spin components. Both spins use the instantaneous NRPyPN orbital frame. The two individual masses sum to one. In the solver frame the heavy puncture is at positive z and the light puncture at negative z. The separation sets both the distance between punctures and the focal scale of the SinhSymTP chart.
+
+The network returns the regular field and two bare masses. It evaluates the physical field at both foci and solves the two puncture ADM equations algebraically. Training uses those masses in the nonlinear Hamiltonian residual, including their change during the monopole update. The spatial derivatives hold the two masses fixed within each binary. No reference fields or reference masses enter the fit. Inference uses the saved branch and trunk and requires no PN checkout, momentum table or iterative mass solve.
+
+Prepare the training momenta once from the NRPyPN revision declared in the chosen configuration. Substitute the explicit path to that checkout in the first command. The public trainer checkpoints each completed Fourier stage; pass a stage checkpoint back with `--resume-checkpoint` to continue.
+
+```bash
+export PYTHONPATH=src JAX_ENABLE_X64=true
+cfg=configs/punctures_3d/G13_pn_target.toml
+run=runs/gwj/GWJ-036
+python -m pinndorama.solvers.punctures_3d.pn_inputs \
+  --config "$cfg" --nrpypn-checkout /path/to/nrpypn --output "$run/pn_train.json"
+python -m pinndorama.solvers.punctures_3d.train \
+  --config "$cfg" --output-dir "$run/output"
+python -m pinndorama.reproducibility.evaluate punctures-3d \
+  --config "$cfg" --checkpoint "$run/output/checkpoint_final.npz" \
+  --pn-inputs 1.253 9.95 0.003 -0.004 -0.453 0.004 0.002 0.303 \
+  --coords /path/to/native_points.txt --output /path/to/prediction.txt
+```
+
+Each output row contains the three native coordinates, three Cartesian coordinates, the field, and the two bare masses in heavy/light order. The same masses apply to every point of that binary. The Python equivalent is `pn_model.predict(cfg, stages, inputs, points)`, which returns named arrays `field` and `bare_masses`. The G13 box and all 28 pairwise branch terms are specified in the [training configuration](../../configs/punctures_3d/G13_pn_target.toml).
