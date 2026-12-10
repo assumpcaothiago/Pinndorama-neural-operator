@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-019 guarded comparison running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** The guarded frozen prefix is verified. A profiled finite-feature comparison and radial correction are next. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -231,3 +231,12 @@ The initial frozen and attempted trainable fields are byte-identical; use the A 
 Keep the successful doubled radial counts, seed, model width and mode layout. Restore a staggered meridian grid to select numerical regularization and step size by physical residual/Robin rows. Use the historical C06 relative column-norm floor 1e-10 and ridge ladder; each trial must improve both the primary cell-centered objective and the staggered check with positive ψ. The third-cell-offset audit remains independent. The guard can change accepted weights; it is distinct from the TP evaluation. Compare a frozen readout with the same representation and initialized branch in a trainable run. Verify accepted radial motion, field accuracy and elapsed time before selecting a prefix.
 
 GWJ-019A/B opened 15:53 UTC. Pin `09f3f12eca2e083a20b6b5dbe7afeccab51175b4`; run `"$PY" -m pytest -q tests/test_gwj_c06_fit.py tests/test_gwj_c06_basis.py` and compile the changed code. Use the GWJ-003 training and dev scoring commands with `GWJ14_c06_guard_frozen.toml` in `GWJ-019A`, followed by `GWJ14_c06_guard_trainable.toml` in `GWJ-019B`. Start both at zero, use four readout cycles and no reference data. In B the full 144-parameter radial gradient proposes one joint training/guard descent step, backtracked against the nonlinear residuals. Verify movement from initialization and check whether a shorter readout/hidden schedule is needed to match cold time. Score regions/flux/full aperture and confirm the best on the original C06 grid.
+
+GWJ-019A/B complete. On the original C06 grid the frozen network scored .030270504 and the trainable network .030270518, versus .001973622 for C06 stage one. Fit times were 36.61 and 63.30 s, cold trainer process times 42.64 and 65.39 s. The accepted B gradient displacement was only 1.20e-12 in the scaled radial parameters. The fixed-readout gradient has negligible leverage in this ill-conditioned basis. Frozen A is the less costly reproducible prefix. Its public arbitrary-point forward evaluator agreed with the separate meridian contraction to 6.94e-14 on 208 points including the charts' axes and punctures. SHA-256 A `719fe196049aba52cd2cc2c855adbd4e849ce76882bf97cf53a7707986c9611f`, B `164b7ba1db69248d8c1ee8c5aea01d16880489654931d1891dd28517a24ffa02`. Six guarded-fitter/basis tests passed on the pin. Cold seconds below sum the trainer and the standard development scorer.
+
+| Arm | Inner | Core 0 | Overlap 0 | Core 1 | Overlap 1 | Near exterior | Inner 128 | Full 128 | Flux/source 144 | Cold s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GWJ-019A | 0.0300533 | 0.0160436 | 0.02868 | 0.00479129 | 0.0125566 | 0.0324765 | 0.030055 | 0.0327867 | 0.0410989/0.0397758 | 44.849 |
+| GWJ-019B | 0.0300533 | 0.0160436 | 0.02868 | 0.0047913 | 0.0125566 | 0.0324765 | 0.030055 | 0.0327868 | 0.0410989/0.0397758 | 67.616 |
+
+Radial undersampling accounted for most of the coarse-grid failure. Residual weighting (C06's cylindrical-axis-balanced loss versus MP01's weighted chart coverage), the change from global SinhSymTP to the three chart radii, and regularization of spatial modes at chart centers change the approximation and training problem even at identical angular bandwidth. The refined field error has not been attributed to one of these differences. The small guarded A/B difference is below the change with independent scoring resolution. Compare a finite profiled hidden update and the cost of additional unchanged readout cycles, then constrain the dominant radial component with additive fits.
