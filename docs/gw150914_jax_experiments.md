@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-007 completed. GWJ-008 grid refinement running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-008 rejected. GWJ-009 cold fit running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -87,3 +87,9 @@ Both focused feature-map tests passed. Full suite `"$PY" -m pytest -q` yielded 1
 ## GWJ-008 — Refine the collocation rule at fixed architecture
 
 Opened 15:17 UTC, pin `a03d1a176f174565ddb9067ea1dd228f27cd4ad1`. Repeat GWJ-007B exactly from the same GWJ-006 parent, with development scoring unchanged, output `GWJ-008`, and add `--Nxx0 72 --Nxx1 24 --Nxx2 16` to its training command. This changes only the training/audit cell-center counts on the same three charts. Any field difference larger than the 96/128 scoring drift quantifies sensitivity to collocation. Record off-grid residual, wall time, and RSS. Use that evidence to select the grid for subsequent tests.
+
+GWJ-008 completed 15:18 UTC. Inner field error rose to 0.71601 from 0.39789 in GWJ-007B. PDE norm 0.18880, Robin 3.86e-8, minimum ψ 1.00000053. Incremental cold time 17.31 s, peak RSS 670 MiB, SHA-256 `3e1876a6db4873d1ecceaf8f86544aea9cdac5a66b7ebf820918e09ea5117a5f`. More collocation points at fixed Adam length did not fix the exterior error. The new grid also changes stochastic batches. This test cannot distinguish sampling from the hidden features learned along that trajectory. Retain the original grid and GWJ-007B for the same-parent conservation test.
+
+## GWJ-009 — Cold two-stage run from zero
+
+Opened 15:18 UTC. Pin `b36723bb8f25086b57ed7613f7e78cb6cbf7a76c`. Starting from zero as specified in the roadmap, train two puncture-centered neural stages from scratch, using the accepted GWJ-007B architecture and original grid. Both get 2000 Adam steps and up to five equation-only readout refinements. GWJ-003 through GWJ-008 used the historical small random field for their first stage and zero for appended stages. This first cold run consolidates several selected changes and provides stagewise errors and an end-to-end time. Run the GWJ-003 train and score commands without a parent, with `GWJ05_cold.toml` and `OUT="$RUN/GWJ-009"`. Compile jax_config.py, jax_train.py and tests/test_gwj_two_center.py and run `"$PY" -m pytest -q tests/test_gwj_{neural,two_center}.py`. Inspect stage monotonicity, regional/off-grid diagnostics and agreement with the 128 inner and full-domain checks.
