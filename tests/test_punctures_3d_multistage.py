@@ -37,6 +37,39 @@ C04_CONFIG = REPO_ROOT / "configs" / "punctures_3d" / "C04.toml"
 C06_CONFIG = REPO_ROOT / "configs" / "punctures_3d" / "C06_multistage_3d.toml"
 
 
+def test_fourier_sweep_checkpoints_preserve_fit_and_expose_evaluation_only_prefix(tmp_path):
+    source = tmp_path / "sweeps.toml"
+    source.write_text(C06_CONFIG.read_text() + "\nsave_sweep_checkpoints = true\n")
+    run = config.load(source)
+    spec = dict(run.architecture.stages[0], Nxx0=14, Nxx1=12, Nxx2=8, steps=3,
+                n_core=3, n_outer=2, m_phi_max=2, k_full=3, k_max=5)
+    run = replace(run, architecture=replace(run.architecture, stages=(spec,)))
+    assert run.training.save_sweep_checkpoints
+    plain = replace(run, training=replace(run.training, save_sweep_checkpoints=False))
+    plain_final = multistage.run_multistage_training(plain, output_dir=tmp_path / "plain")
+    assert not (tmp_path / "plain/sweeps").exists()
+    final = multistage.run_multistage_training(run, output_dir=tmp_path / "observed")
+
+    params, meta, _ = checkpoint.load_for_run(run, final)
+    expected, _, _ = checkpoint.load_for_run(plain, plain_final)
+    for key in ("theta", "W"):
+        np.testing.assert_array_equal(params["stages"][0][key], expected["stages"][0][key])
+    history = meta["diagnostics"]["stages"][0]
+    snapshots = sorted((final.parent / "sweeps").glob("*.npz"))
+    assert len(snapshots) == history["accepted_steps"] > 0
+    previous_norm = history["norm_start"]
+    for number, path in enumerate(snapshots, 1):
+        partial, info, _ = checkpoint.load_for_run(run, path)
+        assert info["stage"] == "diagnostic_sweep"
+        assert info["step"] == 1 and info["diagnostics"]["sweep"] == number
+        assert info["diagnostics"]["norm"] < previous_norm
+        previous_norm = info["diagnostics"]["norm"]
+        np.testing.assert_array_equal(partial["stages"][0]["theta"], params["stages"][0]["theta"])
+    np.testing.assert_array_equal(partial["stages"][0]["W"], params["stages"][0]["W"])
+    with pytest.raises(ValueError, match="diagnostic sweep"):
+        multistage.run_multistage_training(run, output_dir=tmp_path / "bad_resume", resume_checkpoint=snapshots[0])
+
+
 @pytest.mark.jax
 def test_3d_axis_regularized_operator_matches_nrpy_ad_and_singular_locus() -> None:
     import jax

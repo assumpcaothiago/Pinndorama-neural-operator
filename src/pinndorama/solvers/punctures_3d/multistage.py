@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 from time import perf_counter
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
@@ -916,6 +916,7 @@ def fit_single_stage(
     base_stages: Sequence[Mapping[str, Any]],
     stage_spec: Mapping[str, Any],
     run: config.RunConfig,
+    on_accepted_sweep: Callable[[dict[str, Any], dict[str, Any]], None] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Train one new additive 3D stage on top of frozen ``base_stages``."""
 
@@ -1422,6 +1423,16 @@ def fit_single_stage(
             if not sweep_improved:
                 break
             accepted_steps += 1
+            if on_accepted_sweep is not None:
+                on_accepted_sweep(
+                    dict(stage_spec, eps=eps, W=w_vec.copy(), theta=theta.copy()),
+                    {
+                        "sweep": accepted_steps,
+                        "norm": norm_cur,
+                        "mid_norm": mid_cur,
+                        "elapsed_seconds": perf_counter() - t_start,
+                    },
+                )
             if norm_cur <= 1.0e-15:
                 break
 
@@ -2034,6 +2045,8 @@ def run_multistage_training(
         loaded_params, loaded_metadata, parent_hash = checkpoint.load_for_run(
             run, resume_checkpoint
         )
+        if loaded_metadata["stage"] == "diagnostic_sweep":
+            raise ValueError("a diagnostic sweep is for evaluation; resume from a completed stage checkpoint")
         stages = [
             {
                 **stage,
@@ -2059,6 +2072,19 @@ def run_multistage_training(
     start_index = len(stages)
     last_self_conv: dict[str, float] | None = None
 
+    def save_sweep(record: dict[str, Any], sweep: dict[str, Any]) -> None:
+        index = len(stages)
+        current = [*stages, record]
+        metadata = checkpoint.build_multistage_metadata(
+            run, stage="diagnostic_sweep", step=index + 1, parent_sha256=parent_hash,
+            accepted_stages=current, diagnostics=sweep,
+        )
+        filename = f"stage_{index:02d}_sweep_{sweep['sweep']:02d}.npz"
+        checkpoint.save_multistage(
+            destination / "sweeps" / filename, {"kind": "multistage", "stages": current}, metadata,
+        )
+        print(f"Saved {filename} (norm={sweep['norm']:.6e}, guard={sweep['mid_norm']:.6e})", flush=True)
+
     for stage_index in range(start_index, total_stages):
         spec = stage_specs[stage_index]
         prev_params = {"kind": "multistage", "stages": list(stages)}
@@ -2067,6 +2093,7 @@ def run_multistage_training(
             base_stages=stages,
             stage_spec=spec,
             run=run,
+            on_accepted_sweep=save_sweep if run.training.save_sweep_checkpoints else None,
         )
         stages.append(stage_record)
         current_params = {"kind": "multistage", "stages": stages}

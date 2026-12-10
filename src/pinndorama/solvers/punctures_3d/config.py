@@ -157,6 +157,7 @@ class MultistageTraining:
     ssbroyden_atol: float
     log_every: int
     save_stage_checkpoints: bool
+    save_sweep_checkpoints: bool = False
 
 
 @dataclass(frozen=True)
@@ -201,6 +202,9 @@ class RunConfig:
         if self.is_multistage:
             assert isinstance(self.architecture, MultistageArchitecture)
             assert self.loss is not None
+            training = asdict(self.training)
+            if not training["save_sweep_checkpoints"]:
+                del training["save_sweep_checkpoints"]
             return {
                 **({"global_operator": asdict(self.global_operator)} if self.global_operator else {}),
                 "dtype": self.dtype,
@@ -214,7 +218,7 @@ class RunConfig:
                 "ansatz": asdict(self.ansatz),
                 "loss": asdict(self.loss),
                 "collocation": asdict(self.collocation),
-                "training": asdict(self.training),
+                "training": training,
             }
 
         return {
@@ -648,6 +652,7 @@ def _load_multistage(raw: Mapping[str, Any], source_path: Path) -> RunConfig:
             "log_every",
             "save_stage_checkpoints",
         },
+        optional={"save_sweep_checkpoints"},
     )
     training = MultistageTraining(
         seed=_nonnegative_int(training_raw["seed"], "training.seed"),
@@ -667,6 +672,10 @@ def _load_multistage(raw: Mapping[str, Any], source_path: Path) -> RunConfig:
         save_stage_checkpoints=_boolean(
             training_raw["save_stage_checkpoints"],
             "training.save_stage_checkpoints",
+        ),
+        save_sweep_checkpoints=_boolean(
+            training_raw.get("save_sweep_checkpoints", False),
+            "training.save_sweep_checkpoints",
         ),
     )
 
