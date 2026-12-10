@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-019D frozen time control running. GWJ-020 radial and Gauss correction controls are pinned. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-019C finite hidden-feature trial pinned. GWJ-020 radial corrections queued. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -246,3 +246,11 @@ GWJ-019D opened as a timed eight-cycle frozen control on pin `e4113a0ead58026d50
 ## GWJ-020 — Isolate what a radial correction and the integrated equation recover
 
 Use the stronger verified stage-one prefix after the profiled comparison. The default frozen parent is GWJ-019A. From that one saved prefix, append an independently initialized zero-head chartwise monopole with 8 inner and 18 outer tanh features, one constant per chart, and core_max=.30 for better coverage of the observed R=8–14 shell deficit. This supplies 81 independently fitted effective coefficients. Hold seed, grid, four guarded cycles, earlier weights and the full nonlinear PDE and Robin loss fixed. In B include the squared global Gauss defect with unit coefficient. On the prefix the squared physical defect is about 1.75e-6, comparable to the strong equation loss of 2.09e-6. Fit only to the equation. Use `GWJ15_c06_radial.toml` (A) and `GWJ15_c06_radial_moment.toml` (B) and the explicit `--resume-checkpoint "$RUN/GWJ-019A/checkpoint_final.npz"` if A remains the selected stage-one prefix. Verify each retained parent array and repeat the source/flux integration at both independent resolutions. Config pin `e4113a0ead58026d506f4d78c430a46f1c05c9a4`.
+
+GWJ-019D ended after 70.28 s of trainer process time, 72.52 s through scoring, within 4.91 s of the trained-radial B total. Doubling the readout budget leaves field error unchanged within quadrature variation.
+
+| Arm | Inner | Core 0 | Overlap 0 | Core 1 | Overlap 1 | Near exterior | Inner 128 | Full 128 | Flux/source 144 | Cold s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GWJ-019D | 0.0300562 | 0.0160451 | 0.0286831 | 0.00479155 | 0.0125571 | 0.0324797 | 0.0300579 | 0.0327899 | 0.041099/0.0397758 | 72.522 |
+
+GWJ-019C opened at pin `67d58bbe66f779999f3c2d65dcc5cbe33a0cfa52`. Use the standard from-zero command and `GWJ14_c06_profile.toml`. In one hidden search try log radial dilation ±.005 about the identical initialized trunk. Solve one full guarded readout cycle at each candidate, with the same initial zero heads, plus the unchanged control. Accept according to both training and guard physics losses and a fresh contraction of the actual saved heads. Complete the remaining three readout sweeps using the winning spatial features. Eight focused tests passed. Compare actual displacement, accuracy and cost with A/B/D before selecting a correction parent.
