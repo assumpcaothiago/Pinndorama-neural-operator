@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-016 same-machine original C06 replay complete. Confirming archived fields. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-016 scoring originating checkpoints. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -185,3 +185,16 @@ The diagnostic code and manufactured checks were pinned at `16dd5733f683f747174e
 Opened 15:41 UTC. Pin `16dd5733f683f747174e310dc3fd95a9411b5044`. Use the original saved C06 seed-503 stage-one and final fields solely for evaluation. The historical trainer numbers stages from zero. Time a fresh local stage-one-only replay of the original C06 training config. In an ignored copy of `configs/punctures_3d/C06_multistage_3d.toml` remove only the second through fifth `[[architecture.stages]]` blocks. Retain all global physics, geometry, grid, optimizer and initialization settings. Run `"$PY" -m pinndorama.solvers.punctures_3d.train --config "$RUN/GWJ-016/C06_stage1.toml" --output-dir "$RUN/GWJ-016/replay"` and compare its parameters to the archived stage-one checkpoint. Measure process launch through checkpoint write separately from all evaluation. Re-evaluate the original checkpoints on common Cartesian points with authenticated TP72, including stage-one and final. Neither field enters the new neural trainer. The new solve must start at exact zero and first fit a branch-conditioned readout on frozen C06-derived spatial features.
 
 The original first stage replayed in 5.98 s of stage training, 6.19 s trainer time including its final audit, 6.52 s total cold process time. Its two numerical leaves match the archived stage_00 arrays bit for bit. The historical checkpoint metadata records 5.972 s for stage one and 299.41 s for the five-stage trainer; it does not record the hardware or original Git revision. The new replay supplies a like-machine stage-one timing. Archived controls are `runs/punctures_3d_benchmarks/C06_seed503/checkpoint_stage_00.npz` and `checkpoint_final.npz`. The paired scorer uses the original fixed-3D model to evaluate those weights, and uses the common Cartesian weights/region masks for every pair. A small compile, CLI help, synthetic pair test and small real scoring smoke succeeded during development; rerun the test and the full comparison from the pin.
+
+Fixed-control scoring revision `531a329b5cf6b2b0b9f8944679e70c63f8c66ba9`. Run `"$PY" -m pytest -q tests/test_gwj_c06_control.py tests/test_gwj_shell_audit.py`, compile their two source and test files, check `jax_c06_control --help`, and run the following on the original 925,440 retained points.
+
+```bash
+H="$RUN/../punctures_3d_benchmarks/C06_seed503"
+"$PY" -m pinndorama.solvers.punctures_3d_multipatch.jax_c06_control \
+  --config configs/punctures_3d_multipatch/GWJ09_fourier.toml \
+  --c06-config configs/punctures_3d/C06_multistage_3d.toml \
+  --c06-checkpoint "$H/checkpoint_stage_00.npz" --c06-checkpoint "$H/checkpoint_final.npz" \
+  --tp-binary "$RUN/references/mp01_72x72x32.bin" \
+  --tp-reference-config "$RUN/references/mp01_72x72x32.tp_reference.toml" \
+  --Nxx0 256 --Nxx1 256 --Nxx2 64 --radius 15 --output "$RUN/GWJ-016/archived_control.tsv"
+```
