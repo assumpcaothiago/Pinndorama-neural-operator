@@ -186,7 +186,7 @@ python -m pinndorama.solvers.punctures_3d.relative_l2_twopunctures \
 
 ### Parametric mass-ratio operator (schema 5)
 
-`G11_mass_ratio.toml` trains one set of weights over the bare-mass ratio
+`G12_mass_ratio.toml` trains one set of weights over the bare-mass ratio
 `q = bare_mass_0 / bare_mass_1` in [1, 2]. The total bare mass, separation,
 momenta and spins come from the GW150914 configuration. Three spherical
 charts supply the spatial quadrature. The field uses global SinhSymTP
@@ -199,9 +199,9 @@ From the repository root with the project environment active:
 ```bash
 export PYTHONPATH=src JAX_ENABLE_X64=true
 python -m pinndorama.solvers.punctures_3d.train \
-  --config configs/punctures_3d/G11_mass_ratio.toml --output-dir /path/to/mass-family
+  --config configs/punctures_3d/G12_mass_ratio.toml --output-dir /path/to/mass-family
 python -m pinndorama.reproducibility.evaluate punctures-3d \
-  --config configs/punctures_3d/G11_mass_ratio.toml \
+  --config configs/punctures_3d/G12_mass_ratio.toml \
   --checkpoint /path/to/mass-family/checkpoint_final.npz \
   --mass-ratio 1.37 --coords /path/to/native_points.txt --output /path/to/field.txt
 ```
@@ -211,3 +211,22 @@ stored network directly. To resume a fit, pass the completed stage or sweep
 checkpoint to the same training command with `--resume-checkpoint`. The sweep
 checkpoint contains the active readout, frozen prefixes and completed sweep
 index. Each sweep uses the entire deterministic parameter batch.
+
+To score every saved stage against a TwoPunctures binary generated at the
+same mass ratio, use the field scorer below. The example uses the GWJ-033
+primary checkpoint and sealed reference. It reports physical-volume-weighted
+errors on the historical C06 grid for the full domain, the inner region,
+both cores, both overlaps and the near exterior. The JSON output records
+the integrated source and the angle-averaged outer flux for each stage.
+
+```bash
+run=runs/gwj/GWJ-033
+python -m pinndorama.solvers.punctures_3d.mass_ratio_score \
+  --config configs/punctures_3d/G12_mass_ratio.toml \
+  --region-config configs/punctures_3d_multipatch/GWJ14_c06_profile.toml \
+  --checkpoint "$run/job-49977418/primary/output/checkpoint_final.npz" \
+  --q 1.79 --tp-binary "$run/reference/bare_q_1.79.bin" \
+  --tp-reference-config "$run/reference/bare_q_1.79.tp_reference.toml" \
+  --Nxx0 256 --Nxx1 256 --Nxx2 64 --radius 1000000 \
+  --output /path/to/field_errors.tsv --flux-output /path/to/flux.json
+```

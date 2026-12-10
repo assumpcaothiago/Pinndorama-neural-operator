@@ -1023,3 +1023,29 @@ The independent from-zero G12 seed-507 process completed all four stages in 101.
 An independent reviewer swept 33 equally spaced q values on a separate 59 × 47 × 37 native grid with offset azimuths. Using the upstream NRPy background and independent NumPy operator, stage four lowered the combined equation and Robin merit at every sampled q to at most 45.1% of the stage-three merit. The minimum total conformal factor was 1.00000049. Independent forward checks and stored lineage are under `runs/gwj/GWJ-033/review/`.
 
 **Frozen for final evaluation, 21:05 UTC.** Both G12 checkpoints passed all four development/GW checks. Worst inner error was 8.52246e-6 (seed 503) and 6.60040e-6 (seed 507), both at q=1.94. Worst full error was 1.80399e-5 and 3.39902e-5 respectively. Select the prespecified primary seed 503 for delivery and retain 507 as the replication. Freeze both four-stage files at the hashes above and release the two sealed mass ratios for one final evaluation. Neither sealed reference field has been consulted when selecting this architecture or checkpoint.
+
+**Final result.** Each four-stage checkpoint reached the 1e-5 inner target at all six untrained ratios. Commit `9062c8e` records the model selection before scoring the two sealed cases. The field errors below use the physical-volume-weighted relative L2 norm against TwoPunctures on the historical C06 grid. Its 256 × 256 × 64 cell centers give 4,194,304 full-domain points out to a radius of 1e6 and 925,440 points inside radius 15.
+
+| Bare mass ratio | Use | Inner, seed 503 | Full, seed 503 | Inner, seed 507 | Full, seed 507 |
+|---|---|---:|---:|---:|---:|
+| 1.03 | Development | 2.47975e-6 | 1.66823e-5 | 1.95890e-6 | 1.38728e-5 |
+| 1.16 | Sealed | 2.66603e-6 | 1.71912e-5 | 2.16056e-6 | 1.48508e-5 |
+| 1.3227168687 | GW150914 control | 3.28072e-6 | 1.79255e-5 | 2.72844e-6 | 1.87144e-5 |
+| 1.37 | Development | 3.51935e-6 | 1.80399e-5 | 2.93489e-6 | 2.00833e-5 |
+| 1.79 | Sealed | 6.72150e-6 | 1.56116e-5 | 5.39211e-6 | 3.14338e-5 |
+| 1.94 | Development | 8.52246e-6 | 1.52437e-5 | 6.60040e-6 | 3.39902e-5 |
+
+| Additive stage | Worst inner, seed 503 | Worst full, seed 503 | Worst inner, seed 507 | Worst full, seed 507 |
+|---:|---:|---:|---:|---:|
+| 1 | 5.97846e-3 | 6.42148e-3 | 5.98579e-3 | 6.43671e-3 |
+| 2 | 2.14107e-4 | 2.12330e-4 | 2.12567e-4 | 2.15353e-4 |
+| 3 | 1.21832e-5 | 1.62147e-5 | 1.00160e-5 | 3.38776e-5 |
+| 4 | 8.52246e-6 | 1.80399e-5 | 6.60040e-6 | 3.39902e-5 |
+
+The fourth stage lowered the worst inner error for both seeds. The worst full-domain error rose for both. Across the six ratios and two seeds, the outer flux recovered 99.99546% to 99.99653% of the integrated source. That level of flux agreement still allows a measurable full-domain field error. At q=1.94, returning a fixed GW field gave 0.231 inner relative error. The learned branch reduced this to 8.52e-6 in the delivered model.
+
+The H100 evaluated the saved primary model at all 4,194,304 native coordinates in 2.585 s on first call and 25.65–28.59 ms on warm calls as q changed. Timings include synchronization with inputs and outputs on the device. They exclude file I/O and host transfers. All four stage contributions are evaluated directly. The cold four-stage training measurement is 101.99 s. The separate three-stage G11 experiment measured 72.70 s cold and 7.19 s for a new parameter batch of the same shape from zero within the same Python process.
+
+Reproduce training and regional scoring with the [schema-5 commands](solvers/punctures_3d.md#parametric-mass-ratio-operator-schema-5). The delivered checkpoint is `runs/gwj/GWJ-033/job-49977418/primary/output/checkpoint_final.npz`. Its sibling `confirmation/output/checkpoint_final.npz` holds seed 507. The two exact hashes are recorded with the training results above. The reference manifest at `runs/gwj/GWJ-033/reference/manifest.json` (SHA-256 `6bb20f6d86f28b4e1555fff3e586d18310196bd706b69d485b0b1ccca2716f4a`) records the authenticated binaries, configuration files, sidecars and generation commands. The combined `runs/gwj/GWJ-033/operator_field_errors.tsv` contains 588 stage-by-region measurements across G10–G12. The G12 release audit is `runs/gwj/GWJ-033/job-49977418/release_audit.json` (SHA-256 `454cea2024300757f7b926f783b2d198069983bec4c024a17f0d481b3759fec4`). Review verified every G12 stage and region, the hashes, disjoint mass ratios and sample counts. The public evaluator also reloaded the primary file and evaluated 208 native points at q=1.6. Validation passed 304 tests outside the two previously recorded NRPy build tests whose fixtures refer to retired paths.
+
+Close GWJ-033 at the one-parameter pilot target. These six field comparisons measure interpolation along bare mass ratio at fixed total bare mass, separation, spin vectors and momenta. C06's 7.55e-7 inner error remains the fixed-GW150914 accuracy benchmark. A follow-on campaign can vary raw Bowen–York spin `S0_y` independently of q, reserve joint mass-and-spin cases before fitting, and track the full-domain field error alongside the inner target.
