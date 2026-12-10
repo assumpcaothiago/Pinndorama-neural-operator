@@ -231,7 +231,18 @@ def _sample_meridian_cells(mass, count, rng):
     return ii, jj
 
 
-def _place_axisymmetric_features(theta, stage_spec, run, base_stages, seed):
+def _feature_placement_pilot(run, stage_spec, base_stages):
+    from .defect_pilot import estimate_correction
+
+    col = run.collocation
+    factor = stage_spec.get("placement_pilot_refinement", 1)
+    dims = (col.spectrum_Nxx0 * factor, col.spectrum_Nxx1 * factor, col.spectrum_Nxx2)
+    start = perf_counter()
+    pilot = estimate_correction(run, base_stages, grid_shape=dims)
+    return pilot, perf_counter() - start
+
+
+def _place_axisymmetric_features(theta, stage_spec, run, base_stages, seed, *, pilot_result=None):
     """Place existing parity-paired ridges at native meridian cells, changing only their biases."""
     col = run.collocation
     dims = (col.spectrum_Nxx0, col.spectrum_Nxx1, col.spectrum_Nxx2)
@@ -244,12 +255,12 @@ def _place_axisymmetric_features(theta, stage_spec, run, base_stages, seed):
     mass = uniform
     info = {"mode": mode, "spectrum_grid": list(dims)}
     if mode == "defect":
-        from .defect_pilot import estimate_correction
-
-        start = perf_counter()
+        if pilot_result is None:
+            pilot_result = _feature_placement_pilot(run, stage_spec, base_stages)
+        pilot, elapsed = pilot_result
+        _, _, correction, volume, pilot_r = pilot
         factor = stage_spec.get("placement_pilot_refinement", 1)
         pilot_dims = (dims[0] * factor, dims[1] * factor, dims[2])
-        _, _, correction, volume, pilot_r = estimate_correction(run, base_stages, grid_shape=pilot_dims)
         mass = np.where(pilot_r < radius, correction**2 * volume, 0.0)
         if mass.shape != pilot_dims[:2] or not np.all(np.isfinite(mass)) or np.any(mass < 0):
             raise ValueError("invalid predicted field-error contribution on placement grid")
@@ -258,7 +269,7 @@ def _place_axisymmetric_features(theta, stage_spec, run, base_stages, seed):
             info["pilot_grid"] = list(pilot_dims)
         total = float(np.sum(mass))
         info["estimated_inner_squared_error_integral"] = total
-        info["pilot_seconds"] = perf_counter() - start
+        info["pilot_seconds"] = elapsed
         if total > 0:
             info["effective_indicator_cells"] = float(1.0 / np.sum((mass / total) ** 2))
         else:
@@ -976,6 +987,43 @@ def _pack_rf3d_jax_ctx(
     )
 
 
+def _rf3d_readout_directions(jac, res_cur):
+    c_norms = np.linalg.norm(jac, axis=0)
+    max_col = float(np.max(c_norms)) if c_norms.size else 1.0
+    col_scale = np.maximum(c_norms, max(1.0e-10 * max_col, 1.0e-15))
+    r_mat, [qtr] = _blocked_qr_r_and_qtr(
+        jac / col_scale[None, :], [res_cur]
+    )
+    u_r, s_vals, vt_mat = np.linalg.svd(r_mat, full_matrices=False)
+    smax = float(s_vals[0]) if s_vals.size else 1.0
+    ut_q = u_r.T @ qtr
+    for rel_ridge in _RIDGE_LADDER:
+        lam = max(rel_ridge * smax, 1.0e-30)
+        dw = (
+            vt_mat.T @ (-(s_vals / (s_vals * s_vals + lam * lam)) * ut_q)
+        ) / col_scale
+        yield dw
+
+
+def _readout_trials(jac, residual, signed_rows, current):
+    if signed_rows is None:
+        for dw in _rf3d_readout_directions(jac, residual):
+            yield dw, None
+        return
+    joint_jac = np.vstack((jac, signed_rows.jacobian))
+    joint_residual = np.concatenate((residual, signed_rows.residual(current)))
+    first = None
+    for dw in _rf3d_readout_directions(joint_jac, joint_residual):
+        if first is None:
+            first = dw
+        yield dw, 1.0
+    # A joint minimizer can sacrifice physics merit. Try the segment between
+    # the original physics step and joint step, with both built at the same state.
+    physics = next(_rf3d_readout_directions(jac, residual))
+    for fraction in (0.5, 0.25, 0.125):
+        yield (1.0 - fraction) * physics + fraction * first, fraction
+
+
 def fit_single_stage(
     *,
     stage_index: int,
@@ -1038,8 +1086,15 @@ def fit_single_stage(
     stage_seed = base_seed + 1009 * stage_index
     theta = init_stage_trunk(stage_spec, stage_seed)
     placement = None
+    signed_pilot = None
+    signed_rows = None
+    signed_diagnostics = {}
+    if "signed_pilot_weight" in stage_spec:
+        signed_pilot = _feature_placement_pilot(run, stage_spec, base_stages)
     if "feature_placement" in stage_spec:
-        theta, placement = _place_axisymmetric_features(theta, stage_spec, run, base_stages, stage_seed)
+        theta, placement = _place_axisymmetric_features(
+            theta, stage_spec, run, base_stages, stage_seed, pilot_result=signed_pilot
+        )
     n_lin = model.readout_param_size(stage_spec)
     w_vec = np.zeros((n_lin,), dtype=np.float64)
 
@@ -1526,6 +1581,21 @@ def fit_single_stage(
         norm_cur = norm_start
         mid_cur = mid_norm_start
 
+        if signed_pilot is not None:
+            signed_rows = axisymmetric_readout.SignedPilotRows.from_pilot(
+                theta, eps, signed_pilot[0], stage_spec["placement_radius"],
+                stage_spec["signed_pilot_weight"], norm_start,
+            )
+            signed_diagnostics = {
+                "weight": stage_spec["signed_pilot_weight"],
+                "row_scale": signed_rows.scale,
+                "inner_ring_count": signed_rows.target.size,
+                "target_norm": float(np.linalg.norm(signed_rows.target) / signed_rows.scale),
+                "relative_mismatch_start": 1.0,
+                "rejected_candidates": dict(amplitude=0, physics=0, pilot=0, guard=0),
+                "accepted_directions": [],
+            }
+
         def _dense_linear_system(theta_fixed):
             pde = grid["pde"]
             rob = grid["rob"]
@@ -1629,31 +1699,30 @@ def fit_single_stage(
                 if system is None:
                     break
                 jac, res_cur = system
-                c_norms = np.linalg.norm(jac, axis=0)
-                max_col = float(np.max(c_norms)) if c_norms.size else 1.0
-                col_scale = np.maximum(c_norms, max(1.0e-10 * max_col, 1.0e-15))
-                r_mat, [qtr] = _blocked_qr_r_and_qtr(
-                    jac / col_scale[None, :], [res_cur]
-                )
-                u_r, s_vals, vt_mat = np.linalg.svd(r_mat, full_matrices=False)
-                smax = float(s_vals[0]) if s_vals.size else 1.0
-                ut_q = u_r.T @ qtr
-
+                pilot_norm = (float(np.linalg.norm(signed_rows.residual(w_cur)))
+                              if signed_rows is not None else None)
                 improved = False
-                for rel_ridge in _RIDGE_LADDER:
-                    lam = max(rel_ridge * smax, 1.0e-30)
-                    dw = (
-                        vt_mat.T @ (-(s_vals / (s_vals * s_vals + lam * lam)) * ut_q)
-                    ) / col_scale
+                for dw, fraction in _readout_trials(jac, res_cur, signed_rows, w_cur):
                     for alpha in (1.0, 0.5, 0.25):
                         w_try = w_cur + alpha * dw
                         if eps * float(np.max(np.abs(w_try))) > max_stage_amplitude:
+                            if signed_rows is not None:
+                                signed_diagnostics["rejected_candidates"]["amplitude"] += 1
                             continue
                         n_try, ok_try = _eval_3d_norm(
                             w_try, theta_fixed, grid, base_state, want_state=False
                         )
                         if not ok_try or n_try >= n_cur:
+                            if signed_rows is not None:
+                                signed_diagnostics["rejected_candidates"]["physics"] += 1
                             continue
+                        if signed_rows is not None:
+                            trial_norm = float(np.linalg.norm(signed_rows.residual(w_try)))
+                            # The lower physics and signed norms together guarantee
+                            # a lower combined nonlinear least-squares objective.
+                            if not trial_norm < pilot_norm:
+                                signed_diagnostics["rejected_candidates"]["pilot"] += 1
+                                continue
                         nm_try, ok_m = (
                             _eval_3d_norm(
                                 w_try,
@@ -1662,11 +1731,17 @@ def fit_single_stage(
                                 base_state_mid,
                                 want_state=False,
                             )
-                            if anti_alias_guard
+                            if anti_alias_guard or signed_rows is not None
                             else (n_try, True)
                         )
-                        if not ok_m:
+                        if not ok_m or (signed_rows is not None and nm_try >= m_cur):
+                            if signed_rows is not None:
+                                signed_diagnostics["rejected_candidates"]["guard"] += 1
                             continue
+                        if signed_rows is not None:
+                            signed_diagnostics["accepted_directions"].append(
+                                {"signed_fraction": fraction, "alpha": alpha}
+                            )
                         w_cur = w_try
                         n_cur = n_try
                         m_cur = nm_try
@@ -1821,7 +1896,7 @@ def fit_single_stage(
                 stop_reason = f"{stop_reason}_reverted_mid_guard"
 
     stage_accepted = True
-    if anti_alias_guard and stage_index > 0 and mid_cur >= mid_norm_start:
+    if (anti_alias_guard and stage_index > 0 or signed_rows is not None) and mid_cur >= mid_norm_start:
         w_vec = np.zeros((n_lin,), dtype=np.float64)
         norm_cur = norm_start
         mid_cur = mid_norm_start
@@ -1850,7 +1925,7 @@ def fit_single_stage(
         stage_record["width"] = int(stage_spec["width"])
         stage_record["omega_ang"] = float(stage_spec["omega_ang"])
         stage_record["m_phi_max"] = int(stage_spec["m_phi_max"])
-        stage_record.update({key: stage_spec[key] for key in config.FEATURE_PLACEMENT_KEYS if key in stage_spec})
+        stage_record.update({key: stage_spec[key] for key in config.RF_STAGE_POLICY_KEYS if key in stage_spec})
 
     stage_meta: dict[str, Any] = {
         "stage_index": int(stage_index),
@@ -1888,6 +1963,13 @@ def fit_single_stage(
         stage_meta["m_phi_max"] = int(stage_spec["m_phi_max"])
         if placement is not None:
             stage_meta["placement"] = placement
+        if signed_rows is not None:
+            initial = float(np.linalg.norm(signed_rows.target))
+            final = float(np.linalg.norm(signed_rows.residual(w_vec)))
+            signed_diagnostics["relative_mismatch_final"] = final / initial
+            signed_diagnostics["combined_norm_start"] = math.hypot(norm_start, initial)
+            signed_diagnostics["combined_norm_final"] = math.hypot(norm_cur, final)
+            stage_meta["signed_pilot"] = signed_diagnostics
 
     return stage_record, stage_meta
 

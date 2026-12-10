@@ -21,8 +21,10 @@ PHYSICS_MODEL = "bowen_york_two_punctures_z_axis"
 RESIDUAL_FORM = "divergence_form_regularized_j_times_r_h"
 XX0_SAMPLING_MODES = ("uniform", "two-zone")
 MULTISTAGE_STAGE_ARCHS = {"azimuthal_fourier_rf_tanh", "rf_tanh_3d"}
-FEATURE_PLACEMENT_KEYS = ("feature_placement", "placement_radius", "placement_uniform_fraction",
-                          "placement_pilot_refinement")
+RF_STAGE_POLICY_KEYS = (
+    "feature_placement", "placement_radius", "placement_uniform_fraction",
+    "placement_pilot_refinement", "signed_pilot_weight",
+)
 MULTISTAGE_OPTIMIZERS = {"varpro", "varpro_lm", "ssbroyden"}
 RESIDUAL_WEIGHTINGS = {
     "cylindrical_axis_balanced",
@@ -364,7 +366,7 @@ def _validate_multistage_stage(
             "freeze_trunk",
             "max_stage_amplitude",
         }
-        _exact_keys(stage, section=prefix, required=required, optional=set(FEATURE_PLACEMENT_KEYS))
+        _exact_keys(stage, section=prefix, required=required, optional=set(RF_STAGE_POLICY_KEYS))
         stage["width"] = _positive_int(stage["width"], f"{prefix}.width")
         stage["omega"] = _positive(stage["omega"], f"{prefix}.omega")
         stage["omega_ang"] = _positive(stage["omega_ang"], f"{prefix}.omega_ang")
@@ -388,6 +390,13 @@ def _validate_multistage_stage(
             # A factor of one retains the original saved stage descriptor.
             if factor > 1:
                 stage["placement_pilot_refinement"] = factor
+        if "signed_pilot_weight" in stage:
+            if stage.get("feature_placement") != "defect" or stage["steps"] != 1:
+                raise ValueError(f"{prefix}.signed_pilot_weight requires defect placement and a single readout update")
+            weight = stage["signed_pilot_weight"]
+            if isinstance(weight, bool) or not isinstance(weight, (float, int)):
+                raise ValueError(f"{prefix}.signed_pilot_weight must be a positive finite number")
+            stage["signed_pilot_weight"] = _positive(weight, f"{prefix}.signed_pilot_weight")
 
     core_max = _positive(stage["core_max"], f"{prefix}.core_max")
     if core_max > 1.0:

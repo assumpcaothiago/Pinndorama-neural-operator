@@ -675,3 +675,35 @@ python -m pinndorama.solvers.punctures_3d.defect_pilot_audit \
 ```
 
 Validation included an analytic manufactured defect with second-order convergence, agreement between explicit 3D and compressed m=0 least squares, default and refined placement compatibility, mixed-stage inference, cold forward reloads and numerical flux checks. The final focused suite, including the 3D float64 Adam-to-SSBroyden smoke, passed all 25 tests in 33.81 s. The full-suite run begun on the A/B scoring pin returned 266 passes and three unrelated failures. Both C build tests expect absent directories; both failed on clean exports before and after this experiment. The vendor-integrity test picked up local Python bytecode and passed on both clean exports. The inputs, outputs and complete test logs remain under `runs/gwj/GWJ-027-checks`. The same runs confirmed both arms' exact frozen prefix, matched slopes and globally reserved centers. This fixed-case result does not measure performance across binaries.
+
+## GWJ-028 — Fit the stage-six readout to the signed physics-derived correction
+
+Opened 2026-12-10 at 18:47 UTC. Resume the original five-stage GW150914 checkpoint `runs/punctures_3d_benchmarks/C06_seed503/checkpoint_stage_04.npz` (SHA-256 `c16c41efaff129ab4b8e5d62f4d37737b98f4bb9b892adb53ac193e4a3278205`). The matched residual-only control is GWJ-027C, `runs/gwj/GWJ-027C/checkpoint_final.npz` (`ad82fb167e92cb69806accad384981f5955e96995982be59d6a46088b08cef63`). The new single update uses the same 96 frozen axisymmetric ridge features plus a constant, seed 503, original stage scale, 264 × 248 × 48 full nonlinear fit and shifted guard, and 288 × 224 × 32 physics-only pilot. The scientific change is a signed auxiliary readout target inside radius 15. The same pilot both selects centers and supplies the signed field correction. Its estimate and all target rows are training-only.
+
+Fit the sum of the squared nonlinear physics merit (interior Hamiltonian plus scaled outer Robin) and the squared volume-weighted mismatch between the stage increment and pilot field. Fix the two blocks to equal squared norm at the zero readout. Physics-only merit must still improve on train and guard grids, the combined objective must improve, and the signed target mismatch must decrease for the signed update. The zero readout preserves the parent if a candidate is rejected. If needed, a bounded line search may interpolate toward the physics-only direction from the same linearization; all step decisions are reference-free. There is one cold training run and no reference-based weight sweep.
+
+Use the GWJ-027 promotion gate: at least 1% lower volume-weighted relative L2 field error than the parent inside r < 15 with full-domain error at most 1% above the parent. Check the archived control, each core, overlap and near exterior, off-grid residual, Robin, source versus flux, signed direction, and an independent 320 × 320 × 80 inner grid. Fresh public forward evaluation must reproduce stored-weight inference and the five-stage prefix and sixth-stage trunk must match the controls exactly. TwoPunctures is evaluation-only. The previously archived 0.722 checkerboard mismatch for a field-only projection used inner cells exclusively; it is a capacity comparison for the pilot, not an expected full-domain result.
+
+Reproduce from the repository root with the repository Python environment. Run the trainer from the original stage-five checkpoint. Both scorers start a new process that evaluates saved weights.
+
+```bash
+export PYTHONPATH=src JAX_ENABLE_X64=1 PYTHONDONTWRITEBYTECODE=1
+out=runs/gwj/GWJ-028
+check=runs/gwj/GWJ-028-checks
+cfg=configs/punctures_3d/C06_stage6_signed_pilot.toml
+parent=runs/punctures_3d_benchmarks/C06_seed503/checkpoint_stage_04.npz
+tp=runs/gwj/references/mp01_72x72x32
+region=configs/punctures_3d_multipatch/GWJ14_c06_profile.toml
+mkdir -p "$out" "$check"
+python -m pinndorama.solvers.punctures_3d.train --config "$cfg" \
+  --resume-checkpoint "$parent" --output-dir "$out"
+for grid in historical refined; do
+  case "$grid" in
+    historical) set -- --Nxx0 256 --Nxx1 256 --Nxx2 64 --radius 1000000 --flux-output "$check/flux.json" ;;
+    refined) set -- --Nxx0 320 --Nxx1 320 --Nxx2 80 --radius 15 ;;
+  esac
+  python -m pinndorama.solvers.punctures_3d.c06_sweep_score --config "$cfg" \
+    --region-config "$region" --tp-binary "$tp.bin" --tp-reference-config "$tp.tp_reference.toml" \
+    --checkpoint "$parent" --checkpoint "$out/checkpoint_final.npz" "$@" --output "$check/$grid.json"
+done
+```

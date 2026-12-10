@@ -221,7 +221,7 @@ def _serialize_stage_descriptor(item: Mapping[str, Any]) -> dict[str, Any]:
         }
     if arch == "rf_tanh_3d":
         return {
-            **{key: item[key] for key in config.FEATURE_PLACEMENT_KEYS if key in item},
+            **{key: item[key] for key in config.RF_STAGE_POLICY_KEYS if key in item},
             "arch": arch,
             "width": int(item["width"]),
             "omega": float(item["omega"]),
@@ -252,7 +252,7 @@ def _stage_immutable_match(
     elif arch == "rf_tanh_3d":
         int_keys = ("width", "m_phi_max")
         float_keys = ("omega", "omega_ang", "core_max")
-        if any(loaded_stage.get(key) != cfg_stage.get(key) for key in config.FEATURE_PLACEMENT_KEYS):
+        if any(loaded_stage.get(key) != cfg_stage.get(key) for key in config.RF_STAGE_POLICY_KEYS):
             return False
     else:
         return False

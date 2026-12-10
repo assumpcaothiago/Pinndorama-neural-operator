@@ -1,6 +1,8 @@
 """Meridional basis and exact ring reduction for an axisymmetric readout update."""
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from . import model
@@ -55,3 +57,37 @@ def ring_linear_system(basis, state, grid, eps):
         root_n * wi * residual.mean(axis=1), wi * centered_rhs, root_n * wb * boundary.mean(axis=1),
     ))
     return jac, rhs
+
+
+@dataclass(frozen=True)
+class SignedPilotRows:
+    """Physical field-update rows on the native pilot cells inside the aperture."""
+
+    jacobian: np.ndarray
+    target: np.ndarray
+    scale: float
+
+    @classmethod
+    def from_pilot(cls, theta, eps, pilot, aperture, weight, physics_norm):
+        x0, x1, correction, volume, r = pilot
+        i, j = np.nonzero(r < aperture)
+        w0, w1, bias = np.split(theta, 3)
+        radial = x0[i, None] * w0
+        angular = np.cos(x1[j, None]) * w1 + bias
+        # m=0 gives unit angular multipliers. The pair enforces even focal parity.
+        ridges = (np.tanh(angular + radial) + np.tanh(angular - radial)) / 2
+        raw = np.column_stack((np.ones(i.size), ridges))
+        roots = np.sqrt(volume[i, j])
+        field = eps * raw * (roots / np.hypot(1, r[i, j]))[:, None]
+        target = roots * correction[i, j]
+        target_norm = np.linalg.norm(target)
+        if not np.isfinite(target_norm) or target_norm == 0:
+            raise ValueError("signed pilot requires a nonzero finite target inside the aperture")
+        # Fix this normalization at the frozen parent throughout the update.
+        if not np.isfinite(physics_norm) or physics_norm <= 0:
+            raise ValueError("signed pilot requires a positive finite initial physics merit")
+        factor = float(np.sqrt(weight) * physics_norm / target_norm)
+        return cls(factor * field, factor * target, factor)
+
+    def residual(self, w):
+        return self.jacobian @ w - self.target
