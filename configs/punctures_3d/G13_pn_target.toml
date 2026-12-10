@@ -1,0 +1,11 @@
+schema_version = 6
+name = "Target-ADM-mass operator near GW150914 with eight quasi-circular NRPyPN inputs"
+base_config = "G12_four_spatial_stages.toml"
+nrpypn_revision = "b65359b06c09a0843cfff3ca1738b12dd8ca206f"
+pn_table = "../../runs/gwj/GWJ-036/pn_train.json"
+
+# q=m_heavy/m_light, D/M, chi_light(x,y,z), chi_heavy(x,y,z), in the PN orbital frame.
+center = [1.2413793103448276, 10.0, 0.0, 0.0, -0.46, 0.0, 0.0, 0.31]
+half_width = [0.025, 0.10, 0.01, 0.01, 0.015, 0.01, 0.01, 0.015]
+branch_slope = 0.0625
+mixed_pairs = "all"

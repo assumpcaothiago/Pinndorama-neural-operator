@@ -182,7 +182,7 @@ def eval_stage_contracted(
     arch = str(stage_spec["arch"])
 
     aa = coordinates.aa_from_xx0(x0, geometry, xp=xp)
-    ra = xp.sqrt(aa * aa + float(geometry.bScale) ** 2)
+    ra = xp.sqrt(aa * aa + geometry.bScale ** 2)
     rho_cos = (aa / ra) * xp.sin(x1)
 
     if arch == "azimuthal_fourier_rf_tanh":
@@ -661,7 +661,7 @@ def _multistage_meridian(params, x0, x1, x2, geometry, *, xp):
     """Contract radial/polar features once per meridian for all azimuths."""
     m_pts, n2 = x0.size, x2.size
     aa = coordinates.aa_from_xx0(x0, geometry, xp=xp)
-    b2 = float(geometry.bScale) ** 2
+    b2 = geometry.bScale ** 2
     ra = xp.sqrt(aa * aa + b2)
     rho_cos = (aa / ra) * xp.sin(x1)
     cos1 = xp.cos(x1)

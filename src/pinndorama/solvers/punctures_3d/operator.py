@@ -47,26 +47,27 @@ def precompute_2d_meridian_coefficients(
     polynomial in ``xx2`` for arbitrary 3D puncture momenta and spins.
     """
 
+    parameters = config.source_parameter_dict(physics) if compute_source and physics is not None else None
     if xp is np:
-        return _meridian_coefficients(xx0, xx1, geometry, physics, compute_source=compute_source, xp=xp)
+        return _meridian_coefficients(xx0, xx1, geometry, parameters, xp=xp)
     config.enable_jax_x64()
-    return _compiled_meridian(geometry, physics, compute_source)(xx0, xx1)
+    return _compiled_meridian(geometry)(xx0, xx1, parameters)
 
 
 @lru_cache(maxsize=16)
-def _compiled_meridian(geometry, physics, compute_source):
-    """Fuse the meridian coefficients and five-angle source projection on-device."""
+def _compiled_meridian(geometry):
+    """Reuse the same five-angle source kernel across physical cases on this geometry."""
     import jax
     import jax.numpy as jnp
 
     @jax.jit
-    def coefficients(xx0, xx1):
-        return _meridian_coefficients(xx0, xx1, geometry, physics, compute_source=compute_source, xp=jnp)
+    def coefficients(xx0, xx1, parameters):
+        return _meridian_coefficients(xx0, xx1, geometry, parameters, xp=jnp)
 
     return coefficients
 
 
-def _meridian_coefficients(xx0, xx1, geometry, physics, *, compute_source, xp):
+def _meridian_coefficients(xx0, xx1, geometry, parameters, *, xp):
     dtype = xp.float64
     xx0_flat = xp.asarray(xx0, dtype=dtype).reshape(-1)
     xx1_flat = xp.asarray(xx1, dtype=dtype).reshape(-1)
@@ -136,7 +137,7 @@ def _meridian_coefficients(xx0, xx1, geometry, physics, *, compute_source, xp):
         "c22_reg": c22_reg,
     }
 
-    if compute_source and physics is not None:
+    if parameters is not None:
         config.enable_jax_x64()
         import jax.numpy as jnp
 
@@ -149,16 +150,16 @@ def _meridian_coefficients(xx0, xx1, geometry, physics, *, compute_source, xp):
             x0, x1 = jnp.asarray(xx0_flat), jnp.asarray(xx1_flat)
             auu_slices = []
             for idx, phi_val in enumerate(phi5):
-                psi, auu = generated_expressions.source_terms_jax(
-                    x0, x1, jnp.full_like(x0, phi_val), geometry, physics)
+                psi, auu = generated_expressions.source_terms_with_parameters(
+                    x0, x1, jnp.full_like(x0, phi_val), geometry, parameters)
                 if idx == 0:
                     psi_background = jax.device_get(psi).reshape(-1)
                 auu_slices.append(jax.device_get(auu).reshape(-1))
             auu_mat = np.stack(auu_slices, axis=-1)
         else:
             def at_angle(phi):
-                return generated_expressions.source_terms_jax(
-                    xx0_flat, xx1_flat, jnp.full_like(xx0_flat, phi), geometry, physics)
+                return generated_expressions.source_terms_with_parameters(
+                    xx0_flat, xx1_flat, jnp.full_like(xx0_flat, phi), geometry, parameters)
 
             psi, auu_mat = jax.vmap(at_angle, out_axes=-1)(phi5)
             psi_background = psi[:, 0]

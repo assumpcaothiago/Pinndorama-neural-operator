@@ -12,6 +12,7 @@ from . import checkpoint, config
 
 if TYPE_CHECKING:
     from .mass_ratio_model import MassRatioConfig
+    from .pn_model import PNConfig
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -32,7 +33,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _load_run(args: argparse.Namespace) -> config.RunConfig | MassRatioConfig:
+def _load_run(args: argparse.Namespace) -> config.RunConfig | MassRatioConfig | PNConfig:
     problem = config.load(args.config)
     run = problem if isinstance(problem, config.RunConfig) else problem.run
     run = config.with_overrides(
@@ -184,12 +185,17 @@ def _make_adam_step(run: config.RunConfig):
 
 
 def run_training(
-    run: config.RunConfig | MassRatioConfig,
+    run: config.RunConfig | MassRatioConfig | PNConfig,
     *,
     output_dir: str | Path,
     resume_checkpoint: str | Path | None,
 ) -> Path:
     if not isinstance(run, config.RunConfig):
+        from .pn_model import PNConfig
+
+        if isinstance(run, PNConfig):
+            from . import pn_train
+            return pn_train.train(run, output_dir=output_dir, resume_checkpoint=resume_checkpoint)
         from . import mass_ratio_train
 
         return mass_ratio_train.train(run, output_dir=output_dir, resume_checkpoint=resume_checkpoint)

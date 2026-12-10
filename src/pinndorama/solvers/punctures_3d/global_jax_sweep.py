@@ -1,6 +1,8 @@
 """Device-resident float64 modal readout update for the global C06 operator."""
 from __future__ import annotations
 
+from functools import partial
+
 import jax
 from jax import lax
 import jax.numpy as jnp
@@ -69,7 +71,7 @@ def _advance(state, delta, alpha):
 
 def _select_step(deltas, guard_deltas, state, guard_state, train_eq, guard_eq,
                  phase, guard_phase, norm, guard_norm, initial_guard, max_amplitude,
-                 enforce_guard):
+                 enforce_guard, residual_fn):
     """Keep the first improving fraction of each ridge in the original ladder order."""
     def ridge(i, best):
         score, best_i, best_alpha = best
@@ -83,11 +85,11 @@ def _select_step(deltas, guard_deltas, state, guard_state, train_eq, guard_eq,
 
         def try_fraction(candidate):
             alpha, _, _ = candidate
-            nt = global_fit._residual(_advance(state, delta, alpha), *train_eq)[2]
+            nt = residual_fn(_advance(state, delta, alpha), *train_eq)[2]
             eligible = (alpha * amplitude <= max_amplitude) & (nt < norm)
 
             def guard_merit():
-                ng = global_fit._residual(_advance(guard_state, guard_delta, alpha), *guard_eq)[2]
+                ng = residual_fn(_advance(guard_state, guard_delta, alpha), *guard_eq)[2]
                 limit = jnp.maximum(1.05 * initial_guard, 3 * jnp.maximum(nt, 1.e-15))
                 return jnp.where(enforce_guard & (ng > limit), jnp.inf, jnp.hypot(nt, ng))
 
@@ -104,15 +106,18 @@ def _select_step(deltas, guard_deltas, state, guard_state, train_eq, guard_eq,
     return selected, alpha
 
 
-@jax.jit
+@partial(jax.jit, static_argnames=("residual_fn",))
 def mode_step(basis, guard_basis, state, guard_state, r, dn, norm, guard_norm,
               train_eq, guard_eq, phase, guard_phase, second_harmonic, eps,
-              initial_guard, max_amplitude, enforce_guard, active=True):
+              initial_guard, max_amplitude, enforce_guard, active=True, *,
+              residual_fn=global_fit._residual, source_field_tangent=None):
     """Fit one real Fourier block and return its signed coefficient increment.
 
     The phase arrays are channels by azimuth. The derivative projection uses a
     zero second harmonic for the monopole or when suppressed by the C06 cutoff.
     The coefficient increment excludes the multiplicative stage scale eps.
+    For target ADM masses the monopole supplies a fourth array of focus values,
+    the derivative of the total conformal factor, and its coupled residual.
     """
     nchan, nphi = phase.shape
     wi = train_eq[2] * (nphi / nchan)**0.5
@@ -127,19 +132,20 @@ def mode_step(basis, guard_basis, state, guard_state, r, dn, norm, guard_norm,
 
     def fit():
         # A zero RHS column retains its static shape and has exactly zero step.
-        steps = _ridge_steps(basis, dn, second_harmonic, wi, wb,
+        field_tangent = basis[0] if source_field_tangent is None else source_field_tangent
+        steps = _ridge_steps((field_tangent, basis[1], basis[2]), dn, second_harmonic, wi, wb,
                              jnp.where(needed, rhs, 0.), eps)
         deltas = _deltas(basis, steps, eps)
         guard_deltas = _deltas(guard_basis, steps, eps)
         i, alpha = _select_step(deltas, guard_deltas, state, guard_state, train_eq,
                                 guard_eq, phase, guard_phase, norm, guard_norm,
-                                initial_guard, max_amplitude, enforce_guard)
+                                initial_guard, max_amplitude, enforce_guard, residual_fn)
 
         def accept():
             updated = _advance(state, _ring_delta(deltas, i, phase), alpha)
             updated_guard = _advance(guard_state, _ring_delta(guard_deltas, i, guard_phase), alpha)
-            residual, derivative, nt = global_fit._residual(updated, *train_eq)
-            ng = global_fit._residual(updated_guard, *guard_eq)[2]
+            residual, derivative, nt = residual_fn(updated, *train_eq)
+            ng = residual_fn(updated_guard, *guard_eq)[2]
             return updated, updated_guard, residual, derivative, nt, ng, alpha * steps[:, i, :], True
 
         return lax.cond(i >= 0, accept, unchanged)

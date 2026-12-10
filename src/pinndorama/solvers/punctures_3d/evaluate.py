@@ -12,6 +12,7 @@ from . import checkpoint, config
 
 if TYPE_CHECKING:
     from .mass_ratio_model import MassRatioConfig
+    from .pn_model import PNConfig
 
 
 def load_coordinates(path: str | Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -60,24 +61,48 @@ def _validate_domain(
 
 
 def evaluate_checkpoint(
-    run: config.RunConfig | MassRatioConfig,
+    run: config.RunConfig | MassRatioConfig | PNConfig,
     checkpoint_path: str | Path,
     coordinates_path: str | Path,
     output_path: str | Path,
     *,
     batch_size: int = 65536,
     mass_ratio: float | None = None,
+    pn_inputs: tuple[float, ...] | None = None,
 ) -> Path:
-    """Write ``xx0 xx1 xx2 x y z u_nn`` for explicit native points."""
+    """Write native and Cartesian points and u; schema 6 also returns both bare masses."""
 
     if batch_size <= 0:
         raise ValueError("--batch-size must be positive")
     from . import coordinates, model
 
-    parametric = not isinstance(run, config.RunConfig)
+    from .pn_model import PNConfig
+
+    pn_family = isinstance(run, PNConfig)
+    parametric = not isinstance(run, (config.RunConfig, PNConfig))
+    if pn_family != (pn_inputs is not None):
+        raise ValueError("--pn-inputs is required for an NRPyPN target-mass operator and only applies to that family")
     if parametric != (mass_ratio is not None):
         raise ValueError("--mass-ratio is required for a mass-ratio operator and only applies to that family")
-    if parametric or run.global_operator is not None:
+    masses = None
+    if pn_family:
+        import jax
+        from . import pn_model
+
+        stages, _, checkpoint_hash = pn_model.load(run, checkpoint_path)
+        xx0, xx1, xx2 = load_coordinates(coordinates_path)
+        _validate_domain(xx0, xx1, xx2, run.run.collocation)
+        points = np.column_stack((xx0, xx1, xx2))
+        fields = []
+        for start in range(0, len(points), batch_size):
+            result = jax.device_get(pn_model.predict(run, stages, pn_inputs, points[start:start + batch_size]))
+            fields.append(np.asarray(result.field).ravel())
+            masses = np.asarray(result.bare_masses)
+        solution = np.concatenate(fields)
+        if not np.isfinite(solution).all() or not np.isfinite(masses).all() or np.any(masses <= 0):
+            raise ValueError("operator produced a nonfinite field or invalid bare mass")
+        geo = pn_model.geometry_for_input(run, pn_inputs)
+    elif parametric or run.global_operator is not None:
         from functools import partial
         import jax
 
@@ -136,14 +161,18 @@ def evaluate_checkpoint(
             )
             batches.append(np.asarray(jax.device_get(batch_forward(native_points))))
         solution = np.concatenate(batches).astype(np.float64, copy=False)
-    x_cart, y_cart, z_cart = coordinates.xx_to_cart(xx0, xx1, xx2, run.geometry, xp=np)
+    x_cart, y_cart, z_cart = coordinates.xx_to_cart(xx0, xx1, xx2, geo if pn_family else run.geometry, xp=np)
     table = np.column_stack((xx0, xx1, xx2, x_cart, y_cart, z_cart, solution))
+    header = "xx0 xx1 xx2 x_cartesian y_cartesian z_cartesian u_nn"
+    if masses is not None:
+        table = np.column_stack((table, np.broadcast_to(masses, (len(table), 2))))
+        header += " bare_mass_0 bare_mass_1"
     output = Path(output_path).expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     np.savetxt(
         output,
         table,
-        header="xx0 xx1 xx2 x_cartesian y_cartesian z_cartesian u_nn",
+        header=header,
         fmt="%.17e",
     )
     print(
@@ -167,6 +196,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output", required=True, help="Output text table")
     parser.add_argument("--batch-size", type=int, default=65536)
     parser.add_argument("--mass-ratio", type=float, help="Bare mass ratio m0/m1 for a parametric 3D checkpoint")
+    parser.add_argument("--pn-inputs", type=float, nargs=8,
+                        metavar=("Q", "D", "CHI1X", "CHI1Y", "CHI1Z", "CHI2X", "CHI2Y", "CHI2Z"),
+                        help="NRPyPN target mass ratio, full D/M, light and heavy dimensionless orbital-frame spins")
     return parser
 
 
@@ -182,6 +214,7 @@ def main(argv: list[str] | None = None) -> int:
             args.output,
             batch_size=args.batch_size,
             mass_ratio=args.mass_ratio,
+            pn_inputs=args.pn_inputs,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))

@@ -1,0 +1,390 @@
+"""Target-ADM-mass branch–trunk operator conditioned on NRPyPN inputs.
+
+One sparse cardinal branch contracts a shared readout per spatial stage. Its
+nodes label independently identifiable rows of the head. The spatial features
+and their order must be identical at every training node. Bare masses follow
+from the predicted regular field at the two punctures.
+"""
+from dataclasses import dataclass, replace
+from functools import lru_cache
+from itertools import combinations
+import json
+from pathlib import Path
+import re
+import tomllib
+from typing import NamedTuple
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from . import checkpoint, config, coordinates, model, pn_inputs
+
+
+PARAMETER_NAMES = pn_inputs.INPUT_ORDER
+N_INPUTS = len(PARAMETER_NAMES)
+# Pinndorama +z (heavy) first and -z (light) second. Azimuth is immaterial.
+FOCI = ((0., 0., 0.), (0., np.pi, 0.))
+
+
+class Prediction(NamedTuple):
+    field: jax.Array
+    bare_masses: jax.Array
+
+
+@dataclass(frozen=True)
+class PNConfig:
+    path: Path
+    run: config.RunConfig
+    name: str
+    center: tuple[float, ...]
+    half_width: tuple[float, ...]
+    branch_slope: float
+    mixed_pairs: tuple[tuple[int, int], ...]
+    nrpypn_revision: str
+    table_path: Path
+
+    @property
+    def rank(self):
+        return 1 + 2*N_INPUTS + len(self.mixed_pairs)
+
+
+def _digest(value, length):
+    return isinstance(value, str) and re.fullmatch(rf"[0-9a-f]{{{length}}}", value) is not None
+
+
+def _pairs(raw):
+    if raw == "all":
+        return tuple(combinations(range(N_INPUTS), 2))
+    if not isinstance(raw, list):
+        raise ValueError("mixed_pairs must be 'all' or a list of axis pairs")
+    result = []
+    for pair in raw:
+        if (not isinstance(pair, list) or len(pair) != 2 or any(type(i) is not int for i in pair)
+                or not 0 <= pair[0] < pair[1] < N_INPUTS or tuple(pair) in result):
+            raise ValueError("mixed_pairs requires distinct pairs with 0 <= i < j < 8")
+        result.append(tuple(pair))
+    return tuple(result)
+
+
+def load_config(path):
+    path = Path(path).expanduser().resolve()
+    with path.open("rb") as stream:
+        raw = tomllib.load(stream)
+    config._exact_keys(raw, section="PN operator", required={
+        "schema_version", "base_config", "name", "center", "half_width", "branch_slope",
+        "nrpypn_revision", "pn_table"}, optional={"mixed_pairs"})
+    if raw["schema_version"] != 6 or not isinstance(raw["name"], str) or not raw["name"].strip():
+        raise ValueError("expected a named schema-6 target-mass operator config")
+    center = np.asarray(raw["center"], dtype=np.float64)
+    width = np.asarray(raw["half_width"], dtype=np.float64)
+    if (center.shape != (N_INPUTS,) or width.shape != (N_INPUTS,)
+            or not np.isfinite(center).all() or not np.isfinite(width).all() or np.any(width <= 0)):
+        raise ValueError("center and positive half_width need eight finite entries in NRPyPN order")
+    if np.any(center + width == center) or np.any(center - width == center):
+        raise ValueError("PN domain endpoints coincide at float64 precision")
+    if (center[0] - width[0] < 1 or center[1] - width[1] <= 0
+            or any(np.linalg.norm(abs(center[s]) + width[s]) > 1 for s in (slice(2,5), slice(5,8)))):
+        raise ValueError("the whole configured rectangle must have q>=1, D>0 and both spin norms<=1")
+    if not _digest(raw["nrpypn_revision"], 40):
+        raise ValueError("nrpypn_revision must be a full lowercase Git SHA")
+    if not isinstance(raw["pn_table"], str) or not raw["pn_table"].strip():
+        raise ValueError("pn_table must identify the explicit training momentum table")
+    run = config.load(path.parent / raw["base_config"])
+    if (run.global_operator is None or run.global_operator.sampling != "three_patch"
+            or any(s["arch"] != "azimuthal_fourier_rf_tanh" or not s["freeze_trunk"]
+                   for s in run.architecture.stages)):
+        raise ValueError("the PN target operator requires three-patch sampling and frozen spatial Fourier trunks")
+    return PNConfig(path, run, raw["name"], tuple(center.tolist()), tuple(width.tolist()),
+                    config._positive(raw["branch_slope"], "branch_slope"), _pairs(raw.get("mixed_pairs", [])),
+                    raw["nrpypn_revision"], (path.parent / raw["pn_table"]).resolve())
+
+
+def training_inputs(cfg):
+    """Center, both axis endpoints, then a (+,+) node for each chosen mixed term."""
+    directions = np.zeros((cfg.rank, N_INPUTS), dtype=np.float64)
+    for axis in range(N_INPUTS):
+        directions[1 + 2*axis, axis] = -1
+        directions[2 + 2*axis, axis] = 1
+    for index, axes in enumerate(cfg.mixed_pairs, start=1 + 2*N_INPUTS):
+        directions[index, list(axes)] = 1
+    return np.asarray(cfg.center) + np.asarray(cfg.half_width) * directions
+
+
+def validate_query(cfg, inputs):
+    """Validate one public forward query and its physical training domain."""
+    values = np.asarray(pn_inputs.validate_inputs(inputs), dtype=np.float64)
+    low = np.asarray(cfg.center) - cfg.half_width
+    high = np.asarray(cfg.center) + cfg.half_width
+    if np.any(values < low) or np.any(values > high):
+        raise ValueError("NRPyPN input outside this checkpoint's training domain")
+    return values
+
+
+def target_masses(q):
+    """Return the individual puncture-end masses in (+z heavy, −z light) order, M=1."""
+    q = jnp.asarray(q, dtype=config.jax_dtype())
+    return jnp.stack((q / (1. + q), 1. / (1. + q)), axis=-1)
+
+
+def bare_masses(targets, focus_u, separation):
+    """Eliminate both bare masses from M_i=(1+u_i)m_i + m0*m1/(2D).
+
+    For a_i=1+u_i, x_i=a_i*m_i, c=2D*a0*a1 and s_i=c+M_j-M_i,
+    the physical root solves x_i^2+s_i*x_i-c*M_i=0. Use its rationalized
+    form for nonnegative s_i. Nonphysical trial fields/targets yield NaNs,
+    allowing the residual and line search to reject them.
+    """
+    target = jnp.asarray(targets, dtype=config.jax_dtype())
+    a = 1. + jnp.asarray(focus_u, dtype=jnp.float64)
+    d = jnp.asarray(separation, dtype=jnp.float64)
+    if target.shape[-1:] != (2,) or a.shape[-1:] != (2,):
+        raise ValueError("targets and focus_u need a final length-two axis")
+    c = (2. * d * a[..., 0] * a[..., 1])[..., None]
+    s = c + (target[..., ::-1] - target)
+    root = jnp.hypot(s, 2. * jnp.sqrt(jnp.maximum(c * target, 0.)))
+    x = jnp.where(s >= 0., 2. * c * target / (root + jnp.maximum(s, 0.)), (root - s) / 2.)
+    valid = (d > 0.) & jnp.all((a > 0.) & (target > 0.), axis=-1)
+    return jnp.where(valid[..., None], x / a, jnp.nan)
+
+
+@lru_cache(maxsize=16)
+def _branch_kernel(center, half_width, slope, pairs):
+    @jax.jit
+    def evaluate(inputs):
+        midpoint = jnp.asarray(center)
+        width = jnp.asarray(half_width)
+        lo, hi = midpoint - width, midpoint + width
+        x = (inputs - midpoint) / width
+        t = jnp.tanh(slope * x) / jnp.tanh(slope)
+        # Endpoints were generated in physical coordinates. Keep the nodal
+        # identity exact after subtracting a much larger center and rescaling.
+        t = jnp.where(inputs == lo, -1., jnp.where(inputs == hi, 1., t))
+        minus = 0.5 * t * (t - 1.)
+        plus = 0.5 * t * (t + 1.)
+        mixed = t[..., :0]
+        if pairs:
+            left, right = np.asarray(pairs).T
+            mixed = t[..., left] * t[..., right]
+            plus = plus.at[..., left].add(-mixed).at[..., right].add(-mixed)
+        singles = jnp.stack((minus, plus), axis=-1).reshape((*inputs.shape[:-1], 2*N_INPUTS))
+        outer = jnp.concatenate((singles, mixed), axis=-1)
+        result = jnp.concatenate((1. - jnp.sum(outer, axis=-1, keepdims=True), outer), axis=-1)
+        inside = jnp.all((inputs >= lo) & (inputs <= hi), axis=-1)
+        return jnp.where(inside[..., None], result, jnp.nan)
+    return evaluate
+
+
+def branch_values(cfg, inputs):
+    """Nodal coordinates of all configured constant, linear, square and mixed tanh features."""
+    values = jnp.asarray(inputs, dtype=config.jax_dtype())
+    if values.shape[-1:] != (N_INPUTS,):
+        raise ValueError("branch inputs must have eight components")
+    return _branch_kernel(cfg.center, cfg.half_width, cfg.branch_slope, cfg.mixed_pairs)(values)
+
+
+def geometry_for_input(cfg, inputs):
+    """Native foci at ±D/2, retaining the configured outer radius and radial stretch."""
+    values = validate_query(cfg, inputs)
+    return replace(cfg.run.geometry, bScale=float(values[1]) / 2.)
+
+
+def _float_array(array, shape, key):
+    value = np.asarray(array)
+    if value.dtype != np.float64 or value.shape != shape or not np.isfinite(value).all():
+        raise ValueError(f"invalid float64 target-mass operator array {key}, expected shape {shape}")
+    return value
+
+
+def pack_stage(cfg, index, node_stages):
+    """Form a shared readout; nodal variable-projection scales are absorbed in its rows."""
+    if len(node_stages) != cfg.rank:
+        raise ValueError("a packed PN stage needs a readout from every training node")
+    spec = cfg.run.architecture.stages[index]
+    weights = model.readout_param_size(spec)
+    trunk = model.trunk_param_size(spec)
+    theta = _float_array(node_stages[0]["theta"], (trunk,), "theta")
+    heads = []
+    for stage in node_stages:
+        if not np.array_equal(theta, _float_array(stage["theta"], (trunk,), "theta")):
+            raise ValueError("all nodes of a PN stage must share the identical spatial trunk")
+        eps = _float_array(stage["eps"], (), "eps")
+        heads.append(eps * _float_array(stage["W"], (weights,), "W"))
+    return {"theta": theta, "eps": np.array(1., dtype=np.float64), "head": np.stack(heads)}
+
+
+def node_stage(cfg, index, packed, node_index):
+    """Extract the exact nodal prefix for a continued fit at a training node."""
+    if not 0 <= node_index < cfg.rank:
+        raise ValueError("PN training node index is outside the design")
+    return {**cfg.run.architecture.stages[index], "theta": packed["theta"],
+            "eps": packed["eps"], "W": packed["head"][node_index]}
+
+
+def _effective(specs, stages, branch):
+    return [{**sp, "theta": p["theta"], "eps": p["eps"], "W": branch @ p["head"]}
+            for sp, p in zip(specs, stages, strict=True)]
+
+
+def effective_stages(cfg, stages, inputs):
+    """Physical readouts for one binary, suitable for an independent residual audit."""
+    return _effective(cfg.run.architecture.stages[:len(stages)], stages,
+                      branch_values(cfg, validate_query(cfg, inputs)))
+
+
+@lru_cache(maxsize=32)
+def _kernel(base_geometry, descriptors, rings):
+    specs = tuple(dict(items) for items in descriptors)
+
+    @jax.jit
+    def forward(stages, branch, q, d, x0, x1, x2):
+        geometry = replace(base_geometry, bScale=0.5*d)
+        effective = _effective(specs, stages, branch)
+        if rings:
+            return model._multistage_meridian({"stages": effective}, x0, x1, x2, geometry, xp=jnp)
+        # Include both foci in the same trunk call as the requested points.
+        x0 = jnp.concatenate((x0, jnp.array([0., 0.])))
+        x1 = jnp.concatenate((x1, jnp.array([0., jnp.pi])))
+        x2 = jnp.concatenate((x2, jnp.array([0., 0.])))
+        raw = jnp.zeros_like(x0)
+        for stage in effective:
+            raw += model.eval_stage_contracted(x0, x1, x2, stage["eps"] * stage["W"],
+                                               stage["theta"], stage, geometry, xp=jnp)
+        r = coordinates.spherical_radius_from_xx(x0, x1, geometry, xp=jnp)
+        u = raw / jnp.sqrt(1. + r*r)
+        return Prediction(u[:-2], bare_masses(target_masses(q), u[-2:], d))
+    return forward
+
+
+def _predict(cfg, stages, inputs, x0, x1, phi, rings):
+    values = validate_query(cfg, inputs)
+    if not 0 < len(stages) <= len(cfg.run.architecture.stages):
+        raise ValueError("prediction requires at least one saved PN stage")
+    specs = cfg.run.architecture.stages[:len(stages)]
+    descriptors = tuple(tuple(sorted(spec.items())) for spec in specs)
+    x0, x1, phi = [jnp.asarray(x, dtype=config.jax_dtype()) for x in (x0, x1, phi)]
+    if x0.ndim != 1 or x0.shape != x1.shape or phi.ndim != 1:
+        raise ValueError("expected radial and polar vectors of equal length and a vector of azimuths")
+    return _kernel(cfg.run.geometry, descriptors, rings)(
+        stages, branch_values(cfg, values), values[0], values[1], x0, x1, phi)
+
+
+def predict(cfg, stages, inputs, points):
+    """Evaluate the regular u and both bare masses at a new PN input in one pass.
+
+    Spatial inputs are native coordinates (xx0, polar, azimuth). The masses
+    are ordered (+z heavy, -z light), in units M_target_0+M_target_1=1.
+    """
+    points = jnp.asarray(points, dtype=config.jax_dtype())
+    if points.ndim != 2 or points.shape[1] != 3:
+        raise ValueError("native points must have shape (N, 3)")
+    return _predict(cfg, stages, inputs, points[:, 0], points[:, 1], points[:, 2], False)
+
+
+def predict_rings(cfg, stages, inputs, xx0, xx1, phi):
+    """Evaluate only u on the native meridian-by-azimuth grid for field scoring and flux."""
+    return _predict(cfg, stages, inputs, xx0, xx1, phi, True)
+
+
+def _family(cfg):
+    return {
+        "input_order": list(PARAMETER_NAMES), "total_target_mass": 1.,
+        "labels": "PN object 1=light(-z), object 2=heavy(+z); PN (x,y,z)=(-z,-x,+y) of solver",
+        "mass_equation": "M_i=(1+u_i)*m_i+m0*m1/(2*D)",
+        "bare_mass_order": ["heavy_plus_z", "light_minus_z"],
+        "geometry_rule": "case zPunc=bScale=D/2; fixed AMAX and SINHWAA",
+        "source": "NRPyPN quasicircular P_t,P_r; S_i=M_i^2*chi_i, rotated to solver frame",
+        "nrpypn_revision": cfg.nrpypn_revision, "branch": "sparse_cardinal_tanh_degree_two_v1",
+        "center": list(cfg.center), "half_width": list(cfg.half_width),
+        "branch_slope": cfg.branch_slope, "mixed_pairs": [list(p) for p in cfg.mixed_pairs],
+    }
+
+
+def _scientific_settings(cfg):
+    meta = cfg.run.metadata_sections()
+    # The schema-4 science config supplies the trunk, physical frame and
+    # grid template. Its fixed-case masses/spins are not training labels.
+    meta["template_physics"] = meta.pop("physics")
+    return meta
+
+
+def _stage_shapes(cfg, index):
+    spec = cfg.run.architecture.stages[index]
+    return {"head": (cfg.rank, model.readout_param_size(spec)),
+            "theta": (model.trunk_param_size(spec),), "eps": ()}
+
+
+def _check_provenance(cfg, provenance):
+    if not isinstance(provenance, dict) or not _digest(provenance.get("pn_table_sha256"), 64):
+        raise ValueError("checkpoint requires an authenticated pn_table_sha256")
+    if provenance.get("nrpypn_revision", cfg.nrpypn_revision) != cfg.nrpypn_revision:
+        raise ValueError("checkpoint NRPyPN revision disagrees with the source table provenance")
+
+
+def save(cfg, path, stages, history, parent, *, source_provenance=None):
+    """Save a completed shared prefix with the exact nodal design and source provenance."""
+    if not 0 < len(stages) <= len(cfg.run.architecture.stages) or len(history) != len(stages):
+        raise ValueError("PN checkpoint history must describe each completed stage")
+    _check_provenance(cfg, source_provenance)
+    if parent is not None and not _digest(parent, 64):
+        raise ValueError("parent checkpoint SHA-256 is invalid")
+    base = cfg.run.source_path
+    global_opts = cfg.run.global_operator
+    meta = {**_scientific_settings(cfg), "family": _family(cfg), "source_provenance": source_provenance,
+            "format": "pn_target_adm_deeponet", "schema_version": 1, "stage_count": len(stages),
+            "history": history, "parent_checkpoint_sha256": parent,
+            "config_sha256": checkpoint.sha256(cfg.path), "base_config_sha256": checkpoint.sha256(base),
+            "science_config_sha256": checkpoint.sha256(base.parent / global_opts.science_config),
+            "patch_config_sha256": checkpoint.sha256(base.parent / global_opts.patch_config)}
+    arrays = {"metadata_json": np.frombuffer(checkpoint._json_bytes(meta), dtype=np.uint8)}
+    for i, stage in enumerate(jax.device_get(stages)):
+        shapes = _stage_shapes(cfg, i)
+        if set(stage) != set(shapes):
+            raise ValueError("unexpected PN operator stage arrays")
+        for key, shape in shapes.items():
+            arrays[f"stage_{i}_{key}"] = _float_array(stage[key], shape, key)
+    destination = Path(path)
+    destination.parent.mkdir(exist_ok=True, parents=True)
+    return checkpoint._atomic_write_npz(destination, arrays)
+
+
+def load(cfg, path, *, for_resume=False):
+    """Reload the operator without a PN installation or momentum table at inference."""
+    config.enable_jax_x64()
+    with np.load(path, allow_pickle=False) as archive:
+        raw = archive["metadata_json"]
+        if raw.ndim != 1 or raw.dtype != np.uint8:
+            raise ValueError("invalid PN checkpoint metadata")
+        meta = json.loads(raw.tobytes())
+        if meta.get("format") != "pn_target_adm_deeponet" or meta.get("schema_version") != 1:
+            raise ValueError("incompatible PN checkpoint format")
+        current = _scientific_settings(cfg)
+        if (meta.get("family") != _family(cfg)
+                or any(meta.get(k) != current[k] for k in ("dtype", "geometry", "template_physics", "ansatz"))):
+            raise ValueError("incompatible PN domain, geometry or ansatz")
+        _check_provenance(cfg, meta.get("source_provenance"))
+        if for_resume and checkpoint.sha256(cfg.table_path) != meta["source_provenance"]["pn_table_sha256"]:
+            raise ValueError("incompatible training momentum table for PN restart")
+        count = meta.get("stage_count")
+        if (type(count) is not int or not 1 <= count <= len(cfg.run.architecture.stages)
+                or not isinstance(meta.get("history"), list) or len(meta["history"]) != count
+                or meta.get("parent_checkpoint_sha256") is not None and not _digest(meta["parent_checkpoint_sha256"], 64)):
+            raise ValueError("invalid PN checkpoint progress or lineage")
+        old = meta.get("architecture", {}).get("stages", [])
+        if len(old) < count:
+            raise ValueError("missing PN spatial architecture")
+        stages, expected = [], {"metadata_json"}
+        for i in range(count):
+            if not checkpoint._stage_immutable_match(old[i], cfg.run.architecture.stages[i]):
+                raise ValueError("incompatible PN spatial architecture")
+            stage = {}
+            for key, shape in _stage_shapes(cfg, i).items():
+                name = f"stage_{i}_{key}"
+                if name not in archive:
+                    raise ValueError(f"missing PN parameter {name}")
+                expected.add(name)
+                stage[key] = _float_array(archive[name], shape, name)
+            stages.append(stage)
+        if set(archive.files) != expected:
+            raise ValueError("unexpected PN checkpoint arrays")
+    return stages, meta, checkpoint.sha256(path)

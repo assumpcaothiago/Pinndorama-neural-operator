@@ -58,9 +58,13 @@ def source_terms_jax(
     physics: config.Physics,
 ) -> tuple[Any, Any]:
     """Evaluate the upstream two-puncture source with separation only on z."""
+    return source_terms_with_parameters(xx0, xx1, xx2, geometry, config.source_parameter_dict(physics))
 
+
+def source_terms_with_parameters(xx0, xx1, xx2, geometry, source_parameters):
+    """Evaluate the same pinned expressions with JAX-traceable physical inputs."""
     parameters = {
-        **config.source_parameter_dict(physics),
+        **source_parameters,
         "AMAX": geometry.AMAX,
         "bScale": geometry.bScale,
         "SINHWAA": geometry.SINHWAA,

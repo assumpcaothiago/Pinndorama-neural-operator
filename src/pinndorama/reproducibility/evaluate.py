@@ -29,6 +29,9 @@ def build_parser() -> argparse.ArgumentParser:
         subparser.add_argument("--output", type=Path, required=True)
         if name == "punctures-3d":
             subparser.add_argument("--mass-ratio", type=float, help="Bare mass ratio m0/m1 for a schema-5 checkpoint")
+            subparser.add_argument("--pn-inputs", type=float, nargs=8,
+                                   metavar=("Q", "D", "CHI1X", "CHI1Y", "CHI1Z", "CHI2X", "CHI2Y", "CHI2Z"),
+                                   help="Target mass ratio, full D/M, light and heavy orbital-frame spins (schema 6)")
         if name == "punctures-2d-parametric":
             subparser.add_argument(
                 "--equal-spin-sz",
@@ -58,6 +61,8 @@ def main(argv: list[str] | None = None) -> int:
         command.extend(("--equal-spin-sz", repr(args.equal_spin_sz)))
     if args.solver == "punctures-3d" and args.mass_ratio is not None:
         command.extend(("--mass-ratio", repr(args.mass_ratio)))
+    if args.solver == "punctures-3d" and args.pn_inputs is not None:
+        command.extend(("--pn-inputs", *(repr(value) for value in args.pn_inputs)))
     subprocess.run(command, cwd=REPO_ROOT, check=True)
     return 0
 

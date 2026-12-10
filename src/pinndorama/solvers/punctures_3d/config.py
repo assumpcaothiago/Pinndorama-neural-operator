@@ -11,13 +11,15 @@ from typing import TYPE_CHECKING, Any, Mapping
 
 if TYPE_CHECKING:
     from .mass_ratio_model import MassRatioConfig
+    from .pn_model import PNConfig
 
 SCHEMA_VERSION = 2
 MULTISTAGE_SCHEMA_VERSION = 3
 GLOBAL_OPERATOR_SCHEMA_VERSION = 4
 MASS_RATIO_SCHEMA_VERSION = 5
+PN_SCHEMA_VERSION = 6
 SUPPORTED_SCHEMA_VERSIONS = {SCHEMA_VERSION, MULTISTAGE_SCHEMA_VERSION, GLOBAL_OPERATOR_SCHEMA_VERSION,
-                             MASS_RATIO_SCHEMA_VERSION}
+                             MASS_RATIO_SCHEMA_VERSION, PN_SCHEMA_VERSION}
 DTYPE = "float64"
 ACTIVATION = "tanh"
 INITIALIZATION = "he"
@@ -797,7 +799,7 @@ def _load_global_operator(raw, path):
                    architecture=replace(base.architecture, stages=stages), global_operator=settings)
 
 
-def load(path: str | Path) -> RunConfig | MassRatioConfig:
+def load(path: str | Path) -> RunConfig | MassRatioConfig | PNConfig:
     """Load and strictly validate a publication run configuration."""
 
     source_path = Path(path).expanduser().resolve()
@@ -811,6 +813,9 @@ def load(path: str | Path) -> RunConfig | MassRatioConfig:
         )
     if int(raw_version) == MASS_RATIO_SCHEMA_VERSION:
         from .mass_ratio_model import load_config
+        return load_config(source_path)
+    if int(raw_version) == PN_SCHEMA_VERSION:
+        from .pn_model import load_config
         return load_config(source_path)
     if int(raw_version) == GLOBAL_OPERATOR_SCHEMA_VERSION:
         return _load_global_operator(raw, source_path)
