@@ -29,7 +29,7 @@ When starting or resuming work, open the [GW150914 JAX experiment log](gw150914_
 
 ### From-zero C06-derived baseline on three patches
 
-Use the original C06 seed-503 stage-one and complete checkpoints as independent fixed-case controls. Compare them and the new saved network on identical points against authenticated TwoPunctures. Start each matched three-patch arm at exactly zero. Fit the branch-conditioned linear readout on frozen radial tanh features first. Repeat with trainable radial features from identical weights, geometry, bandwidth and quadrature. Document the stage wall times, how many features moved and how far, and any time-matched follow-up. Choose by held-out field error and elapsed time. Freeze each promoted prefix and select a radial, polar or azimuthal refinement from its measured regional and modal errors. Repeat the selected recipe cold at two seeds and apply the stopping criteria below.
+Keep the archived seed-503 C06 stage-one and final checkpoints as fixed controls. On their original comparison grid they give GW150914 relative field errors of `1.974e-3` and `7.548e-7` against authenticated TwoPunctures. GWJ-019C supplies the three-patch stage-one control. Its from-zero fit of the branch-conditioned readout and one profiled radial dilation achieved `2.946e-2` on the development grid in 67.05 s cold. Its frozen-feature and equal-time controls are recorded in the [experiment log](gw150914_jax_experiments.md).
 
 Use the local JAX CPU backend in float64. The existing environment runs a compiled float64 operation with JAX 0.6.2. Compile and vectorize the training update, spatial derivatives and field evaluation over batches of points. Measure concurrency across spatial work on this one binary. [JAX environment](gpu-jax.md)
 
@@ -44,6 +44,15 @@ Here `χ` are the existing smooth partition-of-unity weights and `ε_s` is a rec
 
 Use the existing cell-centered grids, chart Jacobians and partition-weighted volume rule. Start with a coarse grid on **all three patches**, then refine as the independent audits require. Keep the pinned source, divergence-form `J R_H`, outer Robin operator, shared azimuthal phase, and `raw / sqrt(1+r²)` transform. Differentiate the blended field including the envelope and all partition-weight product terms. Cache static geometry and source data. Verify the JAX operator on a manufactured field at both overlaps, the axes, centers and far radii before interpreting a training curve. [Chart geometry](../src/pinndorama/solvers/punctures_3d_multipatch/coordinates.py) · [Three-patch operator tests](../tests/test_punctures_3d_multipatch.py)
 
+### Select the sampling grid for stage one
+
+Run GWJ-021 before changing the loss, optimizer or number of stages. Hold the seed, initial weights, C06-derived neural trunk, four guarded readout sweeps and physical objective fixed. The three `[collocation]` sinh widths set radial sample locations and their quadrature Jacobians. The original MP01 geometry sets the neural coordinates, overlap functions and physical residual weight `q(r)`. Evaluate the saved network on the same physical points for each comparison.
+
+1. Vary azimuthal resolution, then reallocate radial counts between the balls and exterior at comparable total point count. Vary the ball and exterior sampling widths separately. Record distinct radial locations and maximum physical gaps near each puncture, across both overlaps and in the exterior shell `8 ≤ r ≤ 14`. Cross-check near-puncture volume quadrature with compact probes. GWJ-021C gained three rings inside each half-mass radius over B, lost one overlap ring and changed development field error from .02923 to .02948. [Coverage diagnostic](../src/pinndorama/solvers/punctures_3d_multipatch/jax_grid_coverage.py) · [Experiment log](gw150914_jax_experiments.md)
+2. Run the prespecified lean polar comparison against B. Keep 64 radial points per ball, 170 in the exterior and 16 azimuths. Reduce polar counts from 36 to 29 per ball and from 44 to 36 in the exterior. Record active interior and Robin points separately on the primary, staggered guard and third-cell audit grids, and cold seconds through development scoring. [Reallocated grid](../configs/punctures_3d_multipatch/GWJ17_grid_reallocated.toml) · [Lean grid](../configs/punctures_3d_multipatch/GWJ17_grid_lean.toml)
+3. Check radial convergence by refitting the finalist with 1.5 times as many radial samples, increasing each ball from 64 to 96 and the exterior from 170 to 255. Hold sampling widths, polar and azimuthal resolution, and the fit schedule fixed. Compare training and guard merits, the disjoint audit residual and Robin error, and independent TwoPunctures errors for each core, overlap, near exterior and the full comparison domain. Compare source and flux using identical diagnostic counts on **each** chart for every candidate. Use scoring-resolution variation, regional errors, active points and cold times to decide whether the cheaper grid is adequately resolved.
+4. Freeze the chosen grid and its checkpoint before testing an additive correction, changed residual weight or optimizer. If refinement materially changes the field, use the measured regional deficit to revise the sampling and repeat the convergence check. Once the grid is supported, choose the next correction from the remaining field error and compare it with an equal-time continuation of stage one.
+
 ## 2. Fit the leading field, then its error
 
 | Run | What trains | What earns the next stage |
@@ -56,7 +65,7 @@ Fit using the equation and boundary data. TwoPunctures values score the checkpoi
 
 ## 3. Choose the optimizer by time to accuracy
 
-### GW150914 angular and optimizer comparisons
+### GW150914 angular and optimizer comparisons after grid selection
 
 From the best verified field checkpoint, append one correction with the current Cartesian trunk and one with a learned Fourier-output trunk. Use the same parent bytes, seed, physical loss, collocation, and optimizer. Match trainable parameter counts, effective readout sizes and elapsed local time as closely as practical. Each chart predicts radial and polar amplitudes on a common azimuth. Enforce regularity of every mode at the axis and chart centers before differentiating the blended field in the full nonlinear equation. Score every stage against TwoPunctures, including both overlaps, both cores and the near exterior. Record the monopole flux and source integral separately.
 

@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-021C complete and D running. A lean polar-grid test follows. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** Convergence check on the best 192,320-point primary grid before continuing the equation-only corrections. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -287,3 +287,7 @@ GWJ-021C concentrated more ball samples near each center. Each ball gained three
 The flux/source columns above used each config's proportional ball counts at matched exterior counts. B/C are directly comparable to each other. Independent reviewer gridreview detected that the 144-ring diagnostics used 54 ball shells on B/C and 80 on A. Repeat all finalist flux and shell comparisons with one fixed integration grid and record actual counts.
 
 GWJ-021D runs at `5299c28cae206a2850da7782df3bcd7f4ac8efab`. The widest gap inside r=8–14 falls from 1.212 to 1.024, although the number of exterior centers strictly inside that band changes from seven to six. GWJ-021E will hold B's radial maps, counts, phi, architecture and four-sweep fit fixed and reduce the polar counts from 36/44 to 29/36. Use `GWJ17_grid_lean.toml` and compare its true primary, guard, near-core quadrature and field errors to B. This changes the factorization row count and probes the additional economy available from the multipatch grid.
+
+GWJ-021D widened only the exterior sampling map to .073. The first exterior radius moved from .01885 to .09060 and the number of exterior shells below 15 fell from 47 to 32. Inner field error rose to .0371725 and overlap 0 rose to .05090, even though the separate full-domain error fell to .01623. Reject for the primary aperture. GWJ-021E removed polar rings and reached .0293679 development error with 156,416 primary interior points in 55.46 s. B reached .0292276 with 192,320 in 64.48 s. E is a useful lower-cost control; choose B for accuracy. Independent review recommends ranking on matched regional and historical scores and verified this same polar control and the finite radial displacement in GWJ-019C.
+
+GWJ-021F opens at implementation pin `ceadea04cb284f41ac8405c3b42bc34ec722d052`. Repeat B from zero using `GWJ17_grid_reallocated.toml --Nxx0 255`, increasing ball/exterior radial counts 64/170 → 96/255 with fixed angles, model, weights and fitting. This checks whether B resolves the present field or still changes materially on radial refinement. Run the coverage command on F with the same override. Recheck all finalists using `--grid-config configs/punctures_3d_multipatch/GWJ14_c06_profile.toml` on the 72/144 flux and shell CLIs. On the fine grid that fixes 80 × 52 in each ball and 144 × 64 in the exterior with 24 azimuths. The accepted grid then governs the additive correction comparison.
