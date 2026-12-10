@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-014 cold replay and equal-time control running. Shell diagnostic under preparation. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-014 cold runs complete. Pinning the shell audit. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -165,3 +165,13 @@ For the modal audit run `"$PY" -m pinndorama.solvers.punctures_3d_multipatch.jax
 Opened 15:35 UTC, pin `ecc343cd025b97e37fc2a3ef5210b8e7693b3ed4`. Run GWJ-003 train/score commands from scratch with `GWJ09_fourier.toml` in `GWJ-014A` (seed 507) to reproduce both selected stages in one cold process. Repeat with seed 508 in `GWJ-014B` using `--seed 508` to measure sensitivity. Confirm inner error on the C06 grid for the best development result and give both full-domain scores. In `GWJ-014C` continue the accepted GWJ-011A first stage using `GWJ12_equal_time.toml` and its stage-one checkpoint. Match B of the angular trial's incremental 15.64 s via up to 9.8 s of Adam plus the readout and scoring. Record actual end-to-end time.
 
 Independent decisionreview confirmed the repeated stage-two weights, timings and the three failed attempts to beat the incumbent. The m>2 component of the frozen Cartesian prefix has root-relative error 0.003884 on the development grid. With axisymmetric amplitudes, blend and envelope, any added m≤2 stages leave that component unchanged even under nonlinear training. This is a measured lower bound for this fixed prefix and correction family. An audit of shell Legendre coefficients for radii 8,10,12,14 will distinguish radial monopole, axial dipole and remaining polar error. The review requests testing whether the frozen model's nonlinear source independently predicts the missing low-mode amplitude through the physical Green integral. Require a single l to carry ≥50% of shell error energy, ≥50% removal of its shell error with the equation-only prediction on both refinements and refinement drift <10% of the correction norm before trying a targeted equation constraint. TP is used only to score those predictions.
+
+GWJ-014A/B/C completed 15:38 UTC. A reproduced the accepted parent and correction weights bit for bit from zero at seed 507, reaching 0.050323 then 0.040253 in 22.74 s cold for both stages and development scores. Its final SHA-256 is `bc01893b650ff2d0e5618383a69d58d0192527db07bbc998694144137d767e92`. Its per-stage regions/full/flux match the identical GWJ-011A stage one and GWJ-012B stage two. At seed 508 the error increased from 0.093456 to 0.096602 in 22.26 s. The accuracy advantage of staging is seed-dependent. In C the same first-stage network as GWJ-011A received 4574 additional Adam updates and a full nonlinear readout, in 14.87 s through independent scoring, compared to 15.64 s for the selected Fourier correction. It reached 0.067083. On this matched parent the added Fourier stage beat continuing the first-stage network. B/C final hashes `5590ab044241f562c7ba182051e3bfbb05a1c9318a423cb5e45f413da82da71a` and `e8937479d7adb923faea556007f6a640317e8a0f942642ba94899c12325966e7`.
+
+| Arm | Inner | Core 0 | Overlap 0 | Core 1 | Overlap 1 | Near exterior | Inner 128 | Full 128 | Flux/source 144 | Cold s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GWJ-014B stage 1 | .093456 | .056714 | .166916 | .048911 | .054919 | .093497 | .093425 | .00172572 | .0398643/.0396913 | included below |
+| GWJ-014B | 0.0966021 | 0.0546535 | 0.126813 | 0.0664798 | 0.100157 | 0.0965564 | 0.0965693 | 0.00131775 | 0.0398473/0.0396733 | 22.264 |
+| GWJ-014C | 0.0670829 | 0.032411 | 0.10265 | 0.0488087 | 0.0624861 | 0.0665258 | 0.0670605 | 0.00157076 | 0.0398591/0.0396862 | 14.867 |
+
+Use A, the one-command cold reproduction of the accepted Fourier model, for the reviewer's shell diagnostic. For a field with the stated first-order Robin condition at outer radius L, the Green kernel for degree l is `min(r,R)^l/max(r,R)^(l+1) + [l/(l+1)](rR)^l/L^(2l+1)`. The source integral is computed without TP data. Inspect it against the frozen network field before comparing both to independent TP shell projections.
