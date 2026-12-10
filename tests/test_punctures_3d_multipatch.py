@@ -43,7 +43,7 @@ def _sample_geometry_and_physics(
         geom = config.Geometry(
             coordinate_system=config.SUPPORTED_COORDINATE_SYSTEM,
             AMAX=1.0e6,
-            sinhw_ext=0.11,
+            sinhw_ext=0.065,
             R0_ext=4.0,
             r_in_0=0.0,
             R1_0=1.8,
@@ -265,9 +265,9 @@ def test_distinct_patch_blended_laplacian_matches_cartesian_fd() -> None:
         x,
         y,
         z,
-        h=1.0e-4,
+        h=1.0e-3,
     )
-    assert np.allclose(lap_analytic, lap_fd, rtol=1.0e-7, atol=1.0e-8)
+    assert np.allclose(lap_analytic, lap_fd, rtol=1.0e-8, atol=1.0e-8)
     # Azimuth seam continuity (value & Laplacian identical across phi = +-pi).
     assert abs(u_analytic[8] - u_analytic[9]) < 1.0e-11
     assert abs(lap_analytic[8] - lap_analytic[9]) < 1.0e-10
@@ -314,9 +314,9 @@ def test_asymmetric_annulus_containing_global_origin_is_direction_independent() 
         np.asarray([0.0]),
         np.asarray([0.0]),
         np.asarray([0.0]),
-        h=1.0e-4,
+        h=1.0e-3,
     )[0]
-    assert lap[0] == pytest.approx(lap_fd_origin, rel=1.0e-7, abs=1.0e-8)
+    assert lap[0] == pytest.approx(lap_fd_origin, rel=1.0e-8, abs=1.0e-8)
 
 
 def test_outer_robin_operators_match_radial_fd() -> None:
@@ -385,25 +385,11 @@ def test_pre_contraction_factored_source_and_5angle_match_pinned_nrpy() -> None:
     psi_sym, a2_sym = compute_psi_background_and_ADD_times_AUU("Cartesian")
     geom, physics, loss = _sample_geometry_and_physics()
 
-    subs_map = {
-        sp.Symbol("bare_mass_0"): physics.bare_mass_0,
-        sp.Symbol("bare_mass_1"): physics.bare_mass_1,
-        sp.Symbol("zPunc"): physics.zPunc,
-        sp.Symbol("P0_x"): physics.P0_x,
-        sp.Symbol("P0_y"): physics.P0_y,
-        sp.Symbol("P0_z"): physics.P0_z,
-        sp.Symbol("P1_x"): physics.P1_x,
-        sp.Symbol("P1_y"): physics.P1_y,
-        sp.Symbol("P1_z"): physics.P1_z,
-        sp.Symbol("S0_x"): physics.S0_x,
-        sp.Symbol("S0_y"): physics.S0_y,
-        sp.Symbol("S0_z"): physics.S0_z,
-        sp.Symbol("S1_x"): physics.S1_x,
-        sp.Symbol("S1_y"): physics.S1_y,
-        sp.Symbol("S1_z"): physics.S1_z,
-    }
+    all_syms = {s.name: s for s in (psi_sym.free_symbols | a2_sym.free_symbols)}
+    param_vals = config.source_parameter_dict(physics)
+    subs_map = {all_syms[k]: v for k, v in param_vals.items() if k in all_syms}
     fn_nrpy = sp.lambdify(
-        (sp.Symbol("x"), sp.Symbol("y"), sp.Symbol("z")),
+        (all_syms["xx0"], all_syms["xx1"], all_syms["xx2"]),
         (psi_sym.subs(subs_map), a2_sym.subs(subs_map)),
         "numpy",
     )
