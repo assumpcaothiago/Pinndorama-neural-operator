@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-007 running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-007 completed. GWJ-008 grid refinement running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -79,3 +79,11 @@ GWJ-006 completed at 15:10 UTC. Compilation and seven operator/neural/readout/fl
 ## GWJ-007 — A matched third-stage comparison
 
 Opened 15:13 UTC. Pin `a03d1a176f174565ddb9067ea1dd228f27cd4ad1`. Append a correction to the frozen GWJ-006 checkpoint. A uses `GWJ04_local.toml`, B uses `GWJ04_two_center.toml`, at identical seed, width, rank, 2000 Adam updates and five full-grid readout steps. B changes only the new trunk representation: in addition to the four local inputs, all three charts receive the two smooth features `C_a = L_a sqrt(1+r²)/(sqrt(1+b²) sqrt(L_a²+r_a²))`, where `L_a=R0_a`. Their mean multiplies the learned stage raw field before the usual envelope. Expect stronger exterior-field and flux recovery at the same PDE/Robin weighting. Pinned formula and legacy checkpoint regression checks in `tests/test_gwj_two_center.py`. Use GWJ-003 commands with the respective configs and `--resume-checkpoint "$RUN/GWJ-006/checkpoint_final.npz"`, outputs GWJ-007A/B. Run the 128-grid inner/full-domain and refined flux checks for the better candidate. Run the full repository suite at this cross-cutting revision. RSS reporting starts here; earlier runs lack peak-RSS measurements.
+
+GWJ-007 completed 15:17 UTC. A regressed from the 0.54127 parent to 0.58169. B improved to 0.39789, or 0.39795 on the finer inner grid and 0.45785 over the full domain. Core errors in B were 0.09557 and 0.05238, with 0.43166 in the near exterior. Its independent PDE/Robin norms were 0.18533 / 2.58e-8 and minimum ψ was 1.00000063. Incremental train plus score times were 11.40 s (A) and 13.45 s (B), with trainer peak RSS 534 and 606 MiB. Final hashes A `ce096209035b9923c9f4316305a9d23875816778303fff560a18407f3727389a`, B `fd05275b6fbc3355651412e35ba3ad0da536595bc488e0a5958cb7bb397b304b`. Source/flux at 72 and 144 for B were 0.039858 / 0.021581 and 0.039860 / 0.021576. The exterior remains the limiting region.
+
+Both focused feature-map tests passed. Full suite `"$PY" -m pytest -q` yielded 199 passes and three failures in 182.56 s. Independent inspection by inputs traced both C build fixtures to obsolete reference-solver directory names and the NRPy provenance check to an untracked, ignored release.txt. These paths, tests and vendor tree match the branch baseline at 15f4f14. The three failures remain open for repository maintenance. Independent reviewer spatialreview found 7–8 ball centers inside the respective half-mass radii and prioritized a single equation-derived source/flux moment over further geometry changes. Test collocation sensitivity before attributing the remaining error to the objective.
+
+## GWJ-008 — Refine the collocation rule at fixed architecture
+
+Opened 15:17 UTC, pin `a03d1a176f174565ddb9067ea1dd228f27cd4ad1`. Repeat GWJ-007B exactly from the same GWJ-006 parent, with development scoring unchanged, output `GWJ-008`, and add `--Nxx0 72 --Nxx1 24 --Nxx2 16` to its training command. This changes only the training/audit cell-center counts on the same three charts. Any field difference larger than the 96/128 scoring drift quantifies sensitivity to collocation. Record off-grid residual, wall time, and RSS. Use that evidence to select the grid for subsequent tests.
