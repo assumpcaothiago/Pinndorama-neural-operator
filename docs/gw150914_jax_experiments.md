@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-006 completed. The learned exterior amplitude is too small. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-007 running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -75,3 +75,7 @@ Opened 15:09 UTC. Tested revision `bf09dceab4a661d2ad60ff8e1664fabde207bccc`. Co
 ```
 
 GWJ-006 completed at 15:10 UTC. Compilation and seven operator/neural/readout/flux tests passed in 4.71 s. All 75 effective columns were retained; three updates were accepted. The actual full-grid training loss fell from 0.04485 to 0.04243 and the independent PDE norm to 0.20708, Robin 3.84e-8, minimum ψ 1.00000063. The inner field error improved substantially to 0.54127 (0.54129 on the 128 grid), full-domain error 0.55480. Incremental cold wall plus scoring 7.07 s; the original prefix cost remains additional. Checkpoint `d0de59ac44f9dd57916d4490a0a6a4deed71b17079ed29e7a4cd46dc4cce350e`. GWJ-003 source integral / outward-flux amplitude on the two refined grids was 0.040556 / 0.006773 and 0.040559 / 0.006772. For GWJ-006 it was 0.040380 / 0.017722 and 0.040383 / 0.017718. The flux deficit greatly exceeds its quadrature drift even with a small outer Robin residual. This supports adding two softened puncture-centered monopole features to the learned trunk; test that change against an otherwise identical new stage. The JAX operator, residual, sampling and boundary term carry forward unchanged.
+
+## GWJ-007 — A matched third-stage comparison
+
+Opened 15:13 UTC. Pin `a03d1a176f174565ddb9067ea1dd228f27cd4ad1`. Append a correction to the frozen GWJ-006 checkpoint. A uses `GWJ04_local.toml`, B uses `GWJ04_two_center.toml`, at identical seed, width, rank, 2000 Adam updates and five full-grid readout steps. B changes only the new trunk representation: in addition to the four local inputs, all three charts receive the two smooth features `C_a = L_a sqrt(1+r²)/(sqrt(1+b²) sqrt(L_a²+r_a²))`, where `L_a=R0_a`. Their mean multiplies the learned stage raw field before the usual envelope. Expect stronger exterior-field and flux recovery at the same PDE/Robin weighting. Pinned formula and legacy checkpoint regression checks in `tests/test_gwj_two_center.py`. Use GWJ-003 commands with the respective configs and `--resume-checkpoint "$RUN/GWJ-006/checkpoint_final.npz"`, outputs GWJ-007A/B. Run the 128-grid inner/full-domain and refined flux checks for the better candidate. Run the full repository suite at this cross-cutting revision. RSS reporting starts here; earlier runs lack peak-RSS measurements.
