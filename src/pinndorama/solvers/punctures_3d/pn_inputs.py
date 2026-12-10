@@ -181,11 +181,20 @@ def main(argv=None):
     parser.add_argument("--nrpypn-checkout", required=True, type=Path)
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--inputs", type=Path, help="Optional JSON array of eight-component evaluation cases")
+    design = parser.add_mutually_exclusive_group()
+    design.add_argument("--inputs", type=Path, help="Optional JSON array of eight-component evaluation cases")
+    design.add_argument("--aligned-split", choices=("training", "validation"),
+                        help="Prepare the four-parameter aligned amplitude experiment's joint design")
     args = parser.parse_args(argv)
     cfg = pn_model.load_config(args.config)
-    inputs = (json.loads(args.inputs.read_text(encoding="utf-8"))
-              if args.inputs else pn_model.training_inputs(cfg))
+    if args.aligned_split:
+        from . import pn_aligned_head
+        rows = (pn_aligned_head.stratified_rows(cfg) if args.aligned_split == "training"
+                else pn_aligned_head.independent_validation_rows(cfg))
+        inputs = pn_aligned_head.expand_inputs(rows)
+    else:
+        inputs = (json.loads(args.inputs.read_text(encoding="utf-8"))
+                  if args.inputs else pn_model.training_inputs(cfg))
     cases, meta = prepare_table(inputs, args.nrpypn_checkout, args.output, expected_revision=cfg.nrpypn_revision)
     print(f"Prepared {len(cases)} cases from NRPyPN {meta['nrpypn_revision']} in {args.output}", flush=True)
 

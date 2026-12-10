@@ -282,3 +282,26 @@ python -m pinndorama.solvers.punctures_3d.pn_residual_audit \
   --config "$cfg" --checkpoint "$run/output/checkpoint_final.npz" \
   --pn-table "$run/pn_eval.json" --case-index 0 1 --output "$run/residual_audit.json"
 ```
+
+### Four-input aligned-spin amplitude experiment
+
+The four inputs are the heavy-to-light target mass ratio, full separation in total-mass units, and the two signed dimensionless spin components along the orbital angular momentum (light hole first). The four transverse components are zero. The experiment freezes a G13 checkpoint and fits a 35-coefficient parameter branch to the integrated Hamiltonian equation at 256 Latin-hypercube binaries. Its scale multiplies the regular field before the operator reconstructs both bare masses from the two focus values. The unscaled parent supplies all spatial and angular structure. Training requires the original parent training table at its configured path. Forward evaluation requires the parent weights and aligned head.
+
+With the same G13 `cfg`, frozen parent checkpoint `parent`, output directory `aligned`, and explicit upstream checkout `pn_checkout`, run:
+
+```bash
+export PYTHONPATH=src JAX_ENABLE_X64=true
+for split in training validation; do
+  python -m pinndorama.solvers.punctures_3d.pn_inputs \
+    --config "$cfg" --nrpypn-checkout "$pn_checkout" --aligned-split "$split" \
+    --output "$aligned/$split.json"
+done
+python -m pinndorama.solvers.punctures_3d.pn_aligned_train \
+  --config "$cfg" --parent "$parent" --train-table "$aligned/training.json" \
+  --validation-table "$aligned/validation.json" --output-dir "$aligned/output"
+python -m pinndorama.solvers.punctures_3d.pn_aligned_head \
+  --config "$cfg" --parent "$parent" --checkpoint "$aligned/output/checkpoint_final.npz" \
+  --inputs 1.253 9.95 -0.453 0.303 --coords /path/to/native_points.txt --output "$aligned/field.txt"
+```
+
+During training the scalar target for each binary equates the outer flux to the integrated Hamiltonian source, recomputing both bare masses as the scale varies. The validation table contains 32 independent parameter tuples and uses a finer spatial integration rule. The checkpoint evaluates the learned scale directly. Add `--aligned-head "$aligned/output/checkpoint_final.npz"` to the `pn_score` command above to compare both the frozen parent and the four-input model to a matching aligned-spin reference. The independent `pn_flux_audit` module also accepts the G13 config, parent checkpoint, PN table, case index and output path as in the residual audit, with a single case index per call.

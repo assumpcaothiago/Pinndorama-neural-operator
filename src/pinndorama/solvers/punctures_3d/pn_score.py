@@ -107,10 +107,23 @@ def score(args):
                     checkpoint_config_sha256=meta["config_sha256"], score_config_sha256=checkpoint.sha256(args.config),
                     pn_table_sha256=checkpoint.sha256(args.pn_table), case_index=args.case_index)
     rows, summaries = [], []
+    prefixes = [(stages[:n], {}) for n in range(1, len(stages) + 1)]
+    aligned = {}
+    if args.aligned_head:
+        from . import pn_aligned_head
+        inputs = np.asarray(case.inputs)
+        if np.any(inputs[[2, 3, 5, 6]] != 0):
+            raise ValueError("the aligned-head comparison requires zero transverse spins")
+        four = inputs[[0, 1, 4, 7]]
+        _, coeff, _, head_sha = pn_aligned_head.load(cfg, args.aligned_head, args.checkpoint)
+        scaled = pn_aligned_head.scaled_stages(cfg, stages, coeff, four)
+        aligned = {"aligned_head_sha256": head_sha, "frozen_parent_sha256": sha,
+                   "learned_scale": float(pn_aligned_head.amplitude(cfg, coeff, four))}
+        prefixes.append((scaled, {**aligned, "prediction_sha256": head_sha}))
     sampled, points = _point_samples(native)
-    for n in range(1, len(stages) + 1):
-        prediction = partial(pn_model.predict, cfg, stages[:n], case.inputs)
-        rings = partial(pn_model.predict_rings, cfg, stages[:n], case.inputs)
+    for n, (prefix, variant) in enumerate(prefixes, start=1):
+        prediction = partial(pn_model.predict, cfg, prefix, case.inputs)
+        rings = partial(pn_model.predict_rings, cfg, prefix, case.inputs)
         start = perf_counter()
         field = global_score._field(rings, native.xx0_2d, native.xx1_2d, native.xx2_1d)
         values, masses = jax.device_get(prediction(points))
@@ -133,17 +146,18 @@ def score(args):
         for name, stat in metrics.items():
             if stat["count"] <= 0 or not np.isfinite([stat["rel_l2"], stat["max_abs"]]).all():
                 raise ValueError(f"{name} needs finite comparison metrics and at least one evaluation point")
-            row = {**identity, "prediction_stage": n, "region": name, "sample_count": stat["count"],
+            row = {**identity, "prediction_sha256": variant.get("prediction_sha256", sha),
+                   "prediction_stage": n, "region": name, "sample_count": stat["count"],
                    "relative_l2": stat["rel_l2"], "max_abs_error": stat["max_abs"]}
             for i in (0, 1):
                 row.update({f"bare_mass_{i}": masses[i], f"tp_bare_mass_{i}": reference_bare[i],
                             f"bare_mass_{i}_relative_error": stage["bare_relative_errors"][i]})
             rows.append(row)
         _, model_region = pn_inputs.case_configs(cfg.run, base_patch, case, masses)
-        summaries.append({**stage, "stage": n, "field_errors": metrics, "pointwise_ring_max_abs": discrepancy,
+        summaries.append({**stage, **variant, "stage": n, "field_errors": metrics, "pointwise_ring_max_abs": discrepancy,
                           "first_field_and_masses_seconds": forward_seconds,
                           "flux": _flux(run.geometry, model_region, rings)})
-    summary = {**identity, "nrpypn_revision": cfg.nrpypn_revision, "pn_inputs": list(case.inputs),
+    summary = {**identity, **aligned, "nrpypn_revision": cfg.nrpypn_revision, "pn_inputs": list(case.inputs),
                "input_order": list(pn_inputs.INPUT_ORDER), "is_training_node": is_training,
                "p_t": case.p_t, "p_r": case.p_r, "target_adm_masses": list(case.targets),
                "bare_mass_order": ["heavy_plus_z", "light_minus_z"], "tp_bare_masses": reference_bare.tolist(),
@@ -167,6 +181,7 @@ def main(argv=None):
         parser.add_argument("--"+name, type=comparison._positive_int, default=default)
     parser.add_argument("--radius", type=comparison._positive_float, default=1e6)
     parser.add_argument("--time-forward", action="store_true", help="Repeat and time warmed field and mass evaluation")
+    parser.add_argument("--aligned-head", type=Path, help="Also score a saved four-input correction to this parent")
     score(parser.parse_args(argv))
     return 0
 
