@@ -1,6 +1,21 @@
 # Roadmap: Multi-Stage 3D Neural Operators for Binary Black Hole Initial Data
 
-Start with the [local GW150914 execution roadmap](3d_puncture_operator_execution_roadmap.md) for the three-patch JAX model, stagewise error tests and local timing targets. The design below covers later parameter families and coupled constraints. Its operator accuracy, rank and hardware budgets are projections.
+The active target is a quasi-circular operator covering target mass ratios from 1 to 10 and both signed aligned spins independently from −0.9 to +0.9. The wide-domain campaign below takes priority over the earlier mass–spin pilots. GW150914 supplies one regression test. The [local GW150914 execution roadmap](3d_puncture_operator_execution_roadmap.md) records the original fixed-case milestones.
+
+## Active campaign for wide mass ratios and aligned spins
+
+Use $q=M_{\rm heavy}/M_{\rm light}$ for the individual puncture-end target ADM masses, with their sum fixed to one. Each spin is the signed NRPyPN orbital-frame component along the orbital angular momentum. The two transverse components vanish for each hole. Begin at full separation $D/M=10$, covering the complete mass-ratio and spin intervals from the first experiment. Varying separation will require a declared interval and additional field tests. The public outputs remain the regular field and both bare masses in one forward pass.
+
+| Deliverable | Implementation and decision |
+|---|---|
+| Spatial accuracy at the extremes | Use the existing float64 physics fit with an independently fitted spatial readout for each diagnostic binary. Include equal and unequal spins, zero spin, and opposing high spins at low, intermediate and high mass ratios. Test the existing grid against a mass-dependent inner radial stretch at fixed point counts on the difficult binaries. Keep the three overlapping sampling patches and global regular SinhSymTP field. At fixed separation the current patch radii do not vary with the masses. On the unshifted light-hole patch the number of radial shells inside one light target mass falls from 17 to 8 at stage one and from 42 to 20 at stage four between the GW ratio and $q=10$. Use an independently refined grid and both core field errors to decide whether to change sampling, spatial bandwidth or both. |
+| Shared spatial prediction | Introduce an aligned-family configuration with explicit active inputs and bounds. At each additive stage let a trainable parameter branch predict a vector of coefficients for independent radial, polar and azimuthal field patterns. The existing G13 fitter separates the loss over a prescribed set of cardinal nodes. The new trainer must fit shared weights on arbitrary joint parameter samples, with branch rank independent of the number of binaries. A starting basis can be built from physics-only per-binary readouts and compressed using their actual fields on a common grid. Select its rank by the field error on additional diagnostic binaries. |
+| Training on one H100 | Start with 256 space-filling joint draws in `log(q)` and the two signed spins, with explicit boundary examples. Draw the training, development and final test sets separately. Train with fixed-shape case minibatches in one JAX float64 process. Cache geometry and spatial derivatives wherever shared, carry each binary's own NRPyPN momenta and raw spins, and differentiate through the bare masses reconstructed from its predicted focal values. Optimize the full nonlinear `J R_H` and outer Robin condition, monitor source–flux balance, and freeze accepted prefixes. Record cold compilation, warm cases per second, peak device memory and checkpoint progress within the two-hour debug limit. Increase sample count when field error at unseen parameters is the limiting factor. |
+| Accuracy decision | Compare the shared operator and independently fitted readouts on the same development binaries. If individual solves miss the target, establish spatial accuracy there. If individual solves pass while the shared model misses, measure the best fit obtainable in its spatial basis and then test branch rank, training density or optimization. Freeze the checkpoint before scoring new interior and near-boundary binaries. Use TwoPunctures with the same target ADM masses and orbital data only for evaluation. Check reference resolution on difficult cases. Require relative field L2 inside $r/M<15$ and each bare-mass relative error at or below $10^{-5}$ on the declared panel. Report the worst case, full-domain field error, both cores, both overlaps and near exterior separately. Report any optional inference correction separately from the forward-pass measurements. |
+
+**Why change the trainer.** At the reserved GWJ-037 edge, the lowest possible inner field error from multiplying the parent field by any scalar was $1.427\times10^{-5}$, measured by volume-weighted projection. A shared model must be able to change the spatial shape. The measured H100 costs were 21.76 s for the 256-binary scalar fit with a frozen parent and 655.36 s for the earlier four-stage, 45-binary spatial fit. The budget for a wide-domain spatial fit must come from its own measured throughput. As an input check, the pinned NRPyPN prescription produced finite tangential and inward momenta at $q=1,10$ for all four combinations of ±0.9 spins at $D/M=10$. Field accuracy at those corners is open. [Experiments GWJ-036 and GWJ-037](gw150914_jax_experiments.md#gwj-037--256-joint-aligned-spin-training-binaries-with-a-frozen-spatial-parent)
+
+## Longer-term operator design
 
 This note documents the architectural, mathematical, and engineering roadmap for
 extending Pinndorama's multi-stage `SinhSymTP` solver into **physics-informed 3D
@@ -239,7 +254,9 @@ Three natural parameter-space scopes:
   unaligned $(\mathbf{P}_+, \mathbf{P}_-)$ modulo $z$-rotation (5 components),
   and arbitrary $(\mathbf{S}_+, \mathbf{S}_-)$ (6 components).
 
-#### First expansion beyond the mass-ratio operator
+#### Historical proposal for the first expansion beyond the mass-ratio operator
+
+The following pilot design predates the target-ADM NRPyPN operator. The active campaign above uses the requested wide aligned-spin family.
 
 GWJ-033 gives a measured starting point. One four-stage network takes bare
 mass ratio $q$ in $[1,2]$. Its worst inner field error on six untrained
