@@ -206,7 +206,6 @@ def build_c06_evaluation_grid_3d(
         AMAX=float(amax),
         bScale=float(z_punc),
         SINHWAA=float(sinhwaa),
-        coordinate_system="SinhSymTP",
     )
     dxx0 = 1.0 / float(nxx0)
     dxx1 = math.pi / float(nxx1)
