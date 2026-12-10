@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-021B completed and the same-budget ball-width test is running. Exterior-width control specified. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-021C complete and D running. A lean polar-grid test follows. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -276,3 +276,14 @@ GWJ-021B/C pin `e1f370d0b1ea58c91e29bf503f5e41e4fbaeb928`. Run GWJ-003 from zero
 GWJ-021B's cold error was .0292276 in 64.48 s. Its unchanged split (training/third-cell audit) gave strong residual norms consistent to about one percent. The development gain over A is small. Complete the regional and refined scoring before selecting a grid. Thirteen tests passed at the sampling implementation pin. The independent coverage diagnostic and its two specific tests are pinned at `65aa7d3cd148817cae7c5b2258d6d0c82690bdcd`. It reports stored/active PDE and Robin points for primary, guard and audit separately, distinct radial positions, physical gaps and exactly integrable compact probes around both punctures. The inherited staggered guard repeats its final radial shell; the third-offset audit is disjoint. Compact-probe agreement tests the rule's physical volume and does not measure PDE solution accuracy.
 
 GWJ-021D is a one-factor exterior map check following C. Use `GWJ17_grid_exterior.toml` and the same from-zero trained-stage recipe. The exterior sample-only sinh width .073 increases physical radial sampling density around the binary and the 8–14 shell relative to .065. Check the resulting shell locations and field error. Training physics, pointwise mapping of the branch–trunk field, objective and readout settings stay shared across these comparisons.
+
+GWJ-021C concentrated more ball samples near each center. Each ball gained three radial positions inside its half-mass radius, going from 27 to 30; each lost one overlap ring. The held-out strong/Robin merit agreed more closely with training, but the field slightly regressed relative to B (.0294811 versus .0292276). B reached .02942454 on the historical C06 grid. Near-term field selection therefore favors B over C.
+
+| Arm | Inner | Core 0 | Overlap 0 | Core 1 | Overlap 1 | Near exterior | Inner 128 | Full 128 | Flux/source 144 | Cold s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GWJ-021B | 0.0292276 | 0.016023 | 0.0285342 | 0.00433261 | 0.0117106 | 0.0315685 | 0.029229 | 0.0315265 | 0.0410488/0.0397768 | 64.481 |
+| GWJ-021C | 0.0294811 | 0.0161016 | 0.0286791 | 0.00442962 | 0.011891 | 0.0318448 | 0.0294826 | 0.0318809 | 0.0410629/0.0397765 | 65.309 |
+
+The flux/source columns above used each config's proportional ball counts at matched exterior counts. B/C are directly comparable to each other. Independent reviewer gridreview detected that the 144-ring diagnostics used 54 ball shells on B/C and 80 on A. Repeat all finalist flux and shell comparisons with one fixed integration grid and record actual counts.
+
+GWJ-021D runs at `5299c28cae206a2850da7782df3bcd7f4ac8efab`. The widest gap inside r=8–14 falls from 1.212 to 1.024, although the number of exterior centers strictly inside that band changes from seven to six. GWJ-021E will hold B's radial maps, counts, phi, architecture and four-sweep fit fixed and reduce the polar counts from 36/44 to 29/36. Use `GWJ17_grid_lean.toml` and compare its true primary, guard, near-core quadrature and field errors to B. This changes the factorization row count and probes the additional economy available from the multipatch grid.
