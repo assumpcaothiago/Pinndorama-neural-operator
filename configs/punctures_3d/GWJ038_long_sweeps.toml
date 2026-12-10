@@ -1,0 +1,6 @@
+# Measure nonlinear convergence on the original three-patch grids.
+schema_version = 1
+pn_template = "G13_pn_target.toml"
+sampling_arms = ["original"]
+reference_target_mass_ratio = 1.2413793103448276
+stage_sweeps = [24, 12, 6, 4]

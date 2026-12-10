@@ -20,7 +20,8 @@ def load_experiment(path):
     with path.open("rb") as stream:
         raw = tomllib.load(stream)
     config._exact_keys(raw, section="fixed-binary spatial controls", required={
-        "schema_version", "pn_template", "sampling_arms", "reference_target_mass_ratio"})
+        "schema_version", "pn_template", "sampling_arms", "reference_target_mass_ratio"},
+        optional={"stage_sweeps"})
     arms = raw["sampling_arms"]
     if (raw["schema_version"] != 1 or not isinstance(arms, list) or not arms
             or any(a not in ("original", "mass_scaled") for a in arms) or len(set(arms)) != len(arms)):
@@ -28,7 +29,16 @@ def load_experiment(path):
     qref = float(raw["reference_target_mass_ratio"])
     if not np.isfinite(qref) or qref < 1:
         raise ValueError("reference target mass ratio must be finite and >= 1")
-    return pn_model.load_config(path.parent / raw["pn_template"]), arms, qref
+    cfg = pn_model.load_config(path.parent / raw["pn_template"])
+    if "stage_sweeps" in raw:
+        sweeps = raw["stage_sweeps"]
+        stages = cfg.run.architecture.stages
+        if (not isinstance(sweeps, list) or len(sweeps) != len(stages)
+                or any(type(n) is not int or n < 1 for n in sweeps)):
+            raise ValueError("stage_sweeps requires one positive integer per spatial stage")
+        specs = tuple(dict(spec, steps=n) for spec, n in zip(stages, sweeps, strict=True))
+        cfg = replace(cfg, run=replace(cfg.run, architecture=replace(cfg.run.architecture, stages=specs)))
+    return cfg, arms, qref
 
 
 def _mass_width(radius, width, reference_mass, target_mass):
@@ -92,7 +102,8 @@ def fit(cfg, table_path, index, arm, reference_q, output_dir, *, experiment_sha2
     dest = Path(output_dir) / arm / f"case_{index:02d}"
     stages, history, parent = [], [], None
     tag = {**identity, "sampling": arm, "sampling_widths": widths, "reference_q": reference_q,
-           "experiment_config_sha256": experiment_sha256}
+           "experiment_config_sha256": experiment_sha256,
+           "stage_sweeps": [spec["steps"] for spec in cfg.run.architecture.stages]}
     print(f"start arm={arm} case={index} targets={case.targets} widths={widths}", flush=True)
     for i, counts in enumerate(opts.patch_counts):
         record, diag = pn_fit.fit_stage(run=run, patch=patch, counts=counts, stage_index=i,

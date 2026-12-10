@@ -4,12 +4,23 @@ import numpy as np
 import pytest
 
 from pinndorama._paths import solver_config_dir
-from pinndorama.solvers.punctures_3d import model, pn_inputs, pn_spatial_control as control
+from pinndorama.solvers.punctures_3d import model, pn_inputs, pn_model, pn_residual_audit, pn_spatial_control as control
 from pinndorama.solvers.punctures_3d_multipatch import config as patch_config
 from pinndorama.solvers.punctures_3d_multipatch import coordinates
 
 
 PATH = solver_config_dir("punctures_3d") / "GWJ038_spatial_controls.toml"
+
+
+def test_long_sweep_control_changes_only_iteration_budgets():
+    short, _, qref = control.load_experiment(PATH)
+    long, arms, new_qref = control.load_experiment(PATH.with_name("GWJ038_long_sweeps.toml"))
+    assert arms == ["original"] and new_qref == qref
+    specs = long.run.architecture.stages
+    assert [spec["steps"] for spec in specs] == [24, 12, 6, 4]
+    assert [spec["steps"] for spec in short.run.architecture.stages] == [4, 2, 2, 2]
+    reset = tuple(dict(spec, steps=ref["steps"]) for spec,ref in zip(specs,short.run.architecture.stages,strict=True))
+    assert replace(long, run=replace(long.run, architecture=replace(long.run.architecture, stages=reset))) == short
 
 
 def test_mass_stretch_matches_shell_locations_and_keeps_patch_supports():
@@ -62,3 +73,24 @@ def test_control_checkpoint_matches_fitted_field_and_binds_pn_row(tmp_path, monk
     np.testing.assert_allclose(out.bare_masses, meta["history"][0]["bare_masses"], atol=5e-13)
     ring = control.predict_rings(cfg, stages, cases[0], pts[:,0], pts[:,1], pts[:,2])
     np.testing.assert_allclose(np.diag(ring), out.field, atol=5e-13)
+    monkeypatch.setattr(pn_model, "load_config", lambda _: cfg)
+    monkeypatch.setattr(pn_residual_audit, "COUNTS", (15, 17, 13))
+    audit = pn_residual_audit.audit(PATH, path, table, [0], spatial_control=True)
+    assert audit["checkpoint_sha256"] == sha
+    case_audit = audit["cases"]["0"]
+    assert case_audit["sampling"] == "mass_scaled"
+    assert case_audit["rows"][0]["combined_over_zero"] == 1.
+    assert 0 < case_audit["rows"][1]["combined_over_zero"] < 1.
+    distribution = case_audit["rows"][-1]["interior_distribution"]
+    np.testing.assert_allclose(sum(distribution["azimuthal_fractions"]), 1., atol=2e-14)
+    np.testing.assert_allclose(sum(distribution["mass_shell_fractions"].values()), 1., atol=2e-14)
+
+
+@pytest.mark.parametrize("nphi", [12, 13])
+def test_residual_distribution_resolves_a_single_azimuthal_harmonic(nphi):
+    phi = 2*np.pi*(np.arange(nphi) + .37)/nphi
+    weighted = np.array([1., 2.])[:,None] * np.cos(3*phi)
+    dist = pn_residual_audit._interior_distribution(weighted, np.array([[2.,.1],[.1,2.]]), [0.7,0.3])
+    np.testing.assert_allclose(dist["azimuthal_fractions"][3], 1., atol=1e-14)
+    np.testing.assert_allclose(dist["mass_shell_fractions"]["heavy_0_1"], .2, atol=1e-14)
+    np.testing.assert_allclose(dist["mass_shell_fractions"]["light_0_1"], .8, atol=1e-14)

@@ -67,15 +67,44 @@ def _masses(targets, focus, separation):
     return np.array([delta + x_light, x_light]) / ampl
 
 
+def _interior_distribution(weighted, greens, targets):
+    """Partition the squared PDE norm by azimuth and by distance in individual mass units."""
+    # Parseval for an odd or even real, uniformly sampled periodic azimuth.
+    modes = np.fft.rfft(weighted, axis=1, norm="ortho")
+    power = np.sum(np.abs(modes)**2, axis=0)
+    power[1:] *= 2.
+    if weighted.shape[1] % 2 == 0:
+        power[-1] *= .5
+    meridian_power = np.sum(weighted**2, axis=1)
+    total = meridian_power.sum()
+    if total == 0:
+        return {"azimuthal_fractions": np.zeros_like(power).tolist(), "mass_shell_fractions": {}}
+    # Divide shared exterior rows at r_H/M_H=r_L/M_L so every row counts exactly once.
+    distance = .5 / (greens * np.asarray(targets))
+    nearest = np.argmin(distance, axis=1)
+    shells = {}
+    for i, label in enumerate(("heavy", "light")):
+        near = nearest == i
+        for lo, hi in ((0, 1), (1, 3), (3, np.inf)):
+            shell = near & (distance[:, i] >= lo) & (distance[:, i] < hi)
+            shells[f"{label}_{lo}_{hi}"] = float(meridian_power[shell].sum()/total)
+    return {"azimuthal_fractions": (power/total).tolist(), "mass_shell_fractions": shells}
+
+
 def _measure(cfg, stages, case, axes):
-    run = replace(cfg.run, geometry=pn_model.geometry_for_input(cfg, case.inputs),
+    effective = pn_model.effective_stages(cfg, stages, case.inputs)
+    direct = pn_model.predict(cfg, stages, case.inputs, np.asarray(pn_model.FOCI))
+    return _measure_effective(cfg, effective, case, axes, direct)
+
+
+def _measure_effective(cfg, effective, case, axes, direct):
+    run = replace(cfg.run, geometry=replace(cfg.run.geometry, bScale=case.inputs[1]/2),
                   physics=replace(cfg.run.physics, **case.source_parameters()))
     grid = multistage._precompute_3d_grid_system(
         *axes, xx0_max=1., geometry=run.geometry, physics=run.physics, loss_cfg=run.loss)
     source, greens = _cartesian_source(grid, run)
     wi = grid["w_int_2d"][:, None]
     wb = grid["w_bc_1d"][:, None]
-    effective = pn_model.effective_stages(cfg, stages, case.inputs)
     u = np.zeros_like(source)
     lap = np.zeros_like(source)
     robin = np.zeros((len(axes[1]), len(axes[2])))
@@ -99,7 +128,8 @@ def _measure(cfg, stages, case, axes):
         source_difference = np.linalg.norm(wi*(grid["src_3d"] - source)*nonlinear) / np.linalg.norm(wi*forcing)
         if not np.isfinite(source_difference) or source_difference > 1e-9:
             raise ValueError(f"Cartesian and training source disagree at prefix {n}")
-        interior = float(np.linalg.norm(wi*(lap + forcing)))
+        weighted = wi*(lap + forcing)
+        interior = float(np.linalg.norm(weighted))
         boundary = float(np.linalg.norm(wb*robin))
         combined = float(np.hypot(interior, boundary))
         if not np.isfinite(combined) or (n == 0 and combined <= 0):
@@ -107,10 +137,10 @@ def _measure(cfg, stages, case, axes):
         rows.append(dict(prefix=n, combined=combined, interior=interior, robin=boundary,
                          combined_over_zero=combined/rows[0]["combined"] if n else 1.,
                          min_psi=float(np.min(psi)), focus=focus.tolist(), bare=bare.tolist(),
-                         source_check_relative=float(source_difference)))
+                         source_check_relative=float(source_difference),
+                         interior_distribution=_interior_distribution(weighted, greens, case.targets)))
 
     # Verify the NumPy prefix accumulation and independent scalar inverse against the exported graph.
-    direct = pn_model.predict(cfg, stages, case.inputs, foci)
     focus_diff = float(np.max(np.abs(direct.field - focus)))
     mass_diff = float(np.max(np.abs(direct.bare_masses - bare)))
     if not np.isfinite([focus_diff, mass_diff]).all() or max(focus_diff, mass_diff) > 1e-9:
@@ -132,18 +162,28 @@ def verified_config_hashes(cfg, meta):
     return hashes
 
 
-def audit(config_path, checkpoint_path, table_path, indices):
+def audit(config_path, checkpoint_path, table_path, indices, *, spatial_control=False):
     cfg = pn_model.load_config(config_path)
-    stages, meta, sha = pn_model.load(cfg, checkpoint_path)
-    hashes = verified_config_hashes(cfg, meta)
     if not indices or len(set(indices)) != len(indices):
         raise ValueError("supply one or more distinct case indices")
     cases = {}
     axes = _axes()
-    for index in indices:
-        case, is_training = pn_model.authenticated_case(cfg, meta, table_path, index)
-        cases[str(index)] = {**_measure(cfg, stages, case, axes), "is_training_input": is_training}
-    return {**hashes, "checkpoint_sha256": sha, "nrpypn_revision": cfg.nrpypn_revision,
+    if spatial_control:
+        from . import pn_inputs, pn_spatial_control
+        if len(indices) != 1:
+            raise ValueError("a fixed-case checkpoint has exactly one physics query")
+        index = indices[0]
+        stages, meta, sha = pn_spatial_control.load(cfg, checkpoint_path, table_path, index)
+        case = pn_inputs.load_table(table_path)[0][index]
+        direct = pn_spatial_control.predict(cfg, stages, case, np.asarray(pn_model.FOCI))
+        cases[str(index)] = {**_measure_effective(cfg, stages, case, axes, direct),
+                             "is_training_input": True, "sampling": meta["sampling"]}
+    else:
+        stages, meta, sha = pn_model.load(cfg, checkpoint_path)
+        for index in indices:
+            case, is_training = pn_model.authenticated_case(cfg, meta, table_path, index)
+            cases[str(index)] = {**_measure(cfg, stages, case, axes), "is_training_input": is_training}
+    return {**verified_config_hashes(cfg, meta), "checkpoint_sha256": sha, "nrpypn_revision": cfg.nrpypn_revision,
             "query_pn_table_sha256": checkpoint.sha256(table_path),
             "training_pn_table_sha256": meta["source_provenance"]["pn_table_sha256"],
             "grid": {"N": COUNTS, "fractional_offsets": OFFSETS, "n_interior": int(np.prod(COUNTS)),
@@ -158,8 +198,9 @@ def main(argv=None):
     for arg in ("config", "checkpoint", "pn-table", "output"):
         parser.add_argument("--"+arg, type=Path, required=True)
     parser.add_argument("--case-index", type=int, nargs="+", required=True, help="Zero-based query-table indices")
+    parser.add_argument("--spatial-control", action="store_true", help="Audit one independently fitted PN binary")
     args = parser.parse_args(argv)
-    report = audit(args.config, args.checkpoint, args.pn_table, args.case_index)
+    report = audit(args.config, args.checkpoint, args.pn_table, args.case_index, spatial_control=args.spatial_control)
     atomic_json(args.output, report)
     for index, case in report["cases"].items():
         print(f"Case {index}, residual / zero: " + ", ".join(f"{r['combined_over_zero']:.8g}" for r in case["rows"]))
