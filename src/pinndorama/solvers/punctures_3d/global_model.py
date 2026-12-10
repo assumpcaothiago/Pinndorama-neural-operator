@@ -31,13 +31,13 @@ def _seeded_branch(run, index):
 def condition_readout(run, index, fitted):
     """Lift the identifiable fixed-input coefficient vector into a rank-R readout."""
     config.enable_jax_x64()
-    params = {**_seeded_branch(run, index), "theta": np.asarray(fitted["theta"]),
-              "eps": np.asarray(fitted["eps"], dtype=np.float64)}
-    latent = np.asarray(_latent(params, _physical_input(run.physics)))
-    norm2 = float(latent @ latent)
-    if not np.isfinite(norm2) or norm2 <= np.finfo(float).tiny:
+    params = {**_seeded_branch(run, index), "theta": jnp.asarray(fitted["theta"]),
+              "eps": jnp.asarray(fitted["eps"], dtype=jnp.float64)}
+    latent = _latent(params, _physical_input(run.physics))
+    norm2 = latent @ latent
+    if not bool(jax.device_get(jnp.isfinite(norm2) & (norm2 > jnp.finfo(jnp.float64).tiny))):
         raise ValueError("physical branch has no finite readout direction")
-    params["head"] = np.outer(latent / norm2, fitted["W"])
+    params["head"] = jnp.outer(latent / norm2, fitted["W"])
     return params
 
 
@@ -97,15 +97,18 @@ def _effective(spec, params, mu):
             "eps": params["eps"], "theta": params["theta"]}
 
 
-def effective_stages(run, stages):
-    """Contract saved heads on this binary for fitting a new, frozen-prefix stage."""
+def device_effective_stages(run, stages):
+    """Contract each branch and head for the current binary on the JAX device."""
     config.enable_jax_x64()
     mu = _physical_input(run.physics)
-    result = []
-    for spec, params in zip(run.architecture.stages, stages):
-        record = _effective(spec, params, mu)
-        result.append({**record, "W": np.asarray(record["W"]), "eps": float(record["eps"])})
-    return result
+    return [_effective(spec, params, mu) for spec, params in zip(run.architecture.stages, stages)]
+
+
+def effective_stages(run, stages):
+    """Materialize coefficients for native checkpoint readers and independent audits."""
+    host = jax.device_get(device_effective_stages(run, stages))
+    return [{**stage, "W": np.asarray(stage["W"]), "theta": np.asarray(stage["theta"]),
+             "eps": float(stage["eps"])} for stage in host]
 
 
 @lru_cache(maxsize=32)
@@ -170,7 +173,7 @@ def save(run, path, stages, history, parent):
     if run.global_operator.patch_config:
         meta["patch_config_sha256"] = checkpoint.sha256(run.source_path.parent / run.global_operator.patch_config)
     arrays = {"metadata_json": np.frombuffer(checkpoint._json_bytes(meta), dtype=np.uint8)}
-    for i, (params, spec) in enumerate(zip(stages, run.architecture.stages)):
+    for i, (params, spec) in enumerate(zip(jax.device_get(stages), run.architecture.stages)):
         for key, shape in _shapes(run, spec).items():
             arrays[f"stage_{i}_{key}"] = _validate(params[key], shape, key)
     return checkpoint._atomic_write_npz(Path(path), arrays)

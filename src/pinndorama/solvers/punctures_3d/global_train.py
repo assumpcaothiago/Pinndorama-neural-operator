@@ -2,13 +2,14 @@
 from pathlib import Path
 from time import perf_counter
 
+import jax
 import numpy as np
 
 from . import config, global_model, multistage
 
 
 def train(run, *, output_dir, resume_checkpoint=None):
-    from .global_fit import fit_global_stage
+    from .global_jax_fit import fit_global_stage
 
     config.enable_jax_x64()
     destination = Path(output_dir)
@@ -33,7 +34,7 @@ def train(run, *, output_dir, resume_checkpoint=None):
         if patch_run:
             grids = tuple(build_global_patch_grid(run, spec, patch_run, settings.patch_counts[index],
                                                   shifted=shifted) for shifted in (False, True))
-        fitted, diag = fit_global_stage(stage_index=index, base_stages=global_model.effective_stages(run, stages),
+        fitted, diag = fit_global_stage(stage_index=index, base_stages=global_model.device_effective_stages(run, stages),
                                        stage_spec=spec, run=run, grids=grids,
                                        branch_prefit=settings.branch_prefit)
         if settings.branch_prefit:
@@ -41,7 +42,7 @@ def train(run, *, output_dir, resume_checkpoint=None):
         else:
             stages.append(global_model.condition_readout(run, index, fitted))
         effective = global_model.effective_stages(run, stages)
-        diag["readout_max_abs_roundtrip"] = float(np.max(np.abs(effective[-1]["W"] - fitted["W"])))
+        diag["readout_max_abs_roundtrip"] = float(np.max(np.abs(effective[-1]["W"] - jax.device_get(fitted["W"]))))
         diag["offgrid"] = multistage.audit_physics_3d({"kind": "multistage", "stages": effective}, run)
         diag["stage_wall_s"] = perf_counter() - start
         history.append(diag)
