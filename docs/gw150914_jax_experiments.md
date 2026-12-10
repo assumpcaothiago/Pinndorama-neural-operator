@@ -451,3 +451,78 @@ Repeat selection uses the development results. Among spherical samplers meeting 
 Matched-budget G02 finished. Stage 3 reached 2.175825e-6 inside r<15 and 2.274635e-6 full domain, in 52.90 s cold through development scoring. Use the actual elapsed times to compare speed. For the native G04 single-stage control, allow up to 100 sweeps and finish the current sweep when its fit time exceeds 44 s, close to the native three-stage training interval. An earlier stop on exhausted guarded updates is recorded.
 
 The reduced G03 sampler met the development gate in 42.23 s at seed 503, reaching 3.27898e-6. Repeat G03 from zero as GWJ-025D using seed 504 on the original numerical pin. G05 (GWJ-025E) is its same-sampling, single-stage time control, using only the original first-stage grid and basis, up to 100 sweeps, and a 40 s fit budget. Also measure the native single-stage control G04 as GWJ-025F. New fit time caps apply only to the controls. Readout convergence may shorten either control.
+All metrics below use the regular field and the physical-volume-weighted relative L2 norm against the authenticated TP72 field. Development uses 96 × 96 × 24 inside r<15. The reserved 256 × 256 × 64 grid has 925,440 inner points and 4,194,304 full-domain points to r<10⁶. Cold time is a fresh trainer process through checkpoint write plus the separate development scoring process. Reserved verification includes all stages, direct archived controls, a pointwise forward check and the fine flux quadrature.
+
+| Run / sampling | Seed | Stage 1 inner | Stage 2 inner | Stage 3 inner | Final full | Train s | Dev s | Cold s | Reserved s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A · native | 503 | 0.001973622 | 6.747302e-05 | 1.747933e-06 | 3.623766e-06 | 44.12 | 2.87 | 46.99 | 17.29 |
+| B · matched spherical | 503 | 0.001754344 | 5.578569e-05 | 2.175825e-06 | 2.274634e-06 | 50.09 | 2.81 | 52.90 | 17.24 |
+| C · reduced spherical | 503 | 0.001918046 | 5.443227e-05 | 3.255327e-06 | 8.17246e-06 | 39.52 | 2.71 | 42.23 | 17.41 |
+| D · reduced spherical repeat | 504 | 0.001902548 | 5.478854e-05 | 3.673866e-06 | 1.204507e-05 | 38.92 | 2.66 | 41.58 | 18.09 |
+| E · reduced spherical single stage | 503 | 0.001918042 | — | — | 0.002008704 | 42.04 | 1.02 | 43.06 | 12.62 |
+| F · native single stage | 503 | 0.001973622 | — | — | 0.002081842 | 4.83 | 0.89 | 5.72 | 12.24 |
+
+Per-stage held-out results follow. The PDE and scaled outer Robin columns are RMS values from the independent native audit. Source minus flux uses the one-third-cell-offset 80 × 52 ball / 144 × 64 exterior fine grid with 24 azimuths and both quantities normalized by 4π. Each run’s reserved.tsv includes regional maximum absolute errors, input hashes and point counts.
+
+| Run.stage | Full | Core 0 | Overlap 0 | Core 1 | Overlap 1 | Near exterior | Off-grid PDE | Robin | Source − flux |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A.1 | 0.002082 | 0.001289 | 0.001633 | 0.002264 | 0.002048 | 0.001978 | 0.03092 | 5.232e-07 | -8.662e-05 |
+| A.2 | 6.45e-05 | 5.472e-05 | 6.066e-05 | 0.0001256 | 8.466e-05 | 6.1e-05 | 0.004089 | 4.452e-07 | -1.133e-06 |
+| A.3 | 3.624e-06 | 1.958e-06 | 2.006e-06 | 4.646e-06 | 2.984e-06 | 1.149e-06 | 0.0003182 | 4.45e-07 | 1.675e-06 |
+| B.1 | 0.001844 | 0.001186 | 0.001494 | 0.00209 | 0.001802 | 0.001752 | 0.03087 | 8.012e-07 | -7.536e-05 |
+| B.2 | 4.788e-05 | 5.19e-05 | 5.511e-05 | 0.000117 | 7.255e-05 | 4.788e-05 | 0.004078 | 8.034e-07 | -6.761e-07 |
+| B.3 | 2.275e-06 | 2.076e-06 | 2.584e-06 | 4.826e-06 | 3.467e-06 | 1.683e-06 | 0.000324 | 8.03e-07 | 1.389e-06 |
+| C.1 | 0.002009 | 0.001252 | 0.001649 | 0.002141 | 0.002002 | 0.001922 | 0.03097 | 1.29e-06 | -8.202e-05 |
+| C.2 | 5.708e-05 | 5.059e-05 | 5.316e-05 | 0.0001175 | 7.179e-05 | 4.612e-05 | 0.004084 | 1.297e-06 | -8.3e-07 |
+| C.3 | 8.172e-06 | 2.517e-06 | 3.535e-06 | 5.104e-06 | 4.505e-06 | 2.955e-06 | 0.0003549 | 1.297e-06 | 1.434e-06 |
+| D.1 | 0.001984 | 0.001245 | 0.001633 | 0.002136 | 0.001988 | 0.001906 | 0.03097 | 9.789e-07 | -8.142e-05 |
+| D.2 | 4.23e-05 | 5.06e-05 | 5.331e-05 | 0.000118 | 7.278e-05 | 4.641e-05 | 0.00409 | 9.915e-07 | -5.819e-07 |
+| D.3 | 1.205e-05 | 2.307e-06 | 3.56e-06 | 5.31e-06 | 5.165e-06 | 3.403e-06 | 0.0004012 | 9.92e-07 | 1.553e-06 |
+| E.1 | 0.002009 | 0.001252 | 0.001649 | 0.002141 | 0.002002 | 0.001922 | 0.03097 | 1.295e-06 | -8.202e-05 |
+| F.1 | 0.002082 | 0.001289 | 0.001633 | 0.002264 | 0.002048 | 0.001978 | 0.03092 | 5.232e-07 | -8.662e-05 |
+
+Final checkpoint hashes in the explicit run directories are listed here. Stage files, console logs, dev.tsv, reserved.tsv, flux.json and timing.json are stored alongside them.
+
+- `runs/gwj/GWJ-025A/checkpoint_final.npz` · `04348211aaacb688a9214118a224b15961ad0b5cd56dd53fe6172765fad21e4b`
+- `runs/gwj/GWJ-025B/checkpoint_final.npz` · `0aeb6da214f228dec406a9e8c22f73105d061fae4709fa18bd9071f358afed7e`
+- `runs/gwj/GWJ-025C/checkpoint_final.npz` · `981c2cbb23c020d6fae0c7c4a92d67c4367c327f4ff4a6b0cb14cc67e388926f`
+- `runs/gwj/GWJ-025D/checkpoint_final.npz` · `7ee6da82bbed5014860700894b0a4e0567430c36705b43b434c8b0c44d703806`
+- `runs/gwj/GWJ-025E/checkpoint_final.npz` · `b72b04742e89ec56d298294f8ac9882eb451ee4c814a46684f4462664c116307`
+- `runs/gwj/GWJ-025F/checkpoint_final.npz` · `6686915740bbf05a07f08f32cbdc805d828713adf72ffca33d692465b5827de4`
+
+
+The matched-grid stagewise interior counts were 221,312 / 644,160 / 1,473,072 against 221,184 / 645,120 / 1,474,560 native. G03 used 154,624 / 451,040 / 1,034,208. This removes 29.95% of primary fit points in aggregate. Its separate guards used 154,560 / 450,880 / 1,034,112 points, with unchanged native outer Robin rows and native spectrum and diagnostic grids. G03 seed 503 was 10.1% faster than the native run through development scoring on this machine. Three-patch sampling at comparable counts took 5.91 s longer than native. Seed 503’s native solution was the most accurate of the three inside r<15. The matched three-patch solution was the most accurate on the full aperture.
+
+E completed 77 accepted readout sweeps in 40.03 s of fitting. Its single-stage inner error was 589 times the three-stage error at essentially the same cold time. F exhausted guard-accepted improvements after three sweeps and stopped early. Both controls used unchanged first-stage capacity and resolution. Staging here combines new features, higher resolution and additive fitting. This comparison tests the combined schedule.
+
+The 128 × 128 × 32 check on both saved final G03 checkpoints gave 3.27521e-6 / 3.63275e-6 inside r<15 and 8.15972e-6 / 1.20214e-5 over the full domain. TP60 vs TP72 differed by 6.50e-11 and 2.82e-10 on those apertures. The two-seed accuracy gate applies inside r<15. Seed 504 exceeds 1e-5 over the full domain. The fine flux and source agree to about four parts in 100,000 at stage three. Public forward-only reload in fresh processes evaluated 208 held-out points per checkpoint including focal, polar and outer-boundary points. The maximum differences versus independent NumPy contractions were 4.32e-14 and 1.73e-12. The supplementary tables are under `runs/gwj/GWJ-025-checks/`.
+
+Independent review traced the same nonlinear Hamiltonian and physical density through both samplers, checked C06 checkpoint numbering and hashes, verified finite float64 leaves, parent SHA-256 values and byte-identical frozen prefixes, and reproduced the regional, timing and control conclusions. At one binary each fitted effective readout has a minimum-norm lift into the branch-conditioned head. Physics variation in this branch has yet to be learned. Retain GWJ-025C from the reduced grid for the single-case milestone and keep A as the native reproduction baseline. Stop here with the local two-cold-run inner gate satisfied. The next campaign can vary raw Bowen–York S0_y around GW150914 with all other binary inputs fixed, train a shared parameter-dependent branch on those binaries, and evaluate held-out spin values with forward-only inference. The five-stage original C06 result remains the fixed-case accuracy benchmark.
+
+For reproduction, run in a checkout at the numerical revision with the repository environment active and `PYTHONPATH=src`. G01/G02/G03 use `c75bb28b6b20b47c023fe41389390a1d69a7175d`. G04/G05 use `2372550a3e3a9ac6648584175dc733e323b06f23`. The configuration inherits C06 seed 503. Pass 504 only for the reduced-grid repeat. Set `RUN` to the absolute `runs/gwj` directory and `H` to the absolute archived `runs/punctures_3d_benchmarks/C06_seed503` directory. This example reproduces C. A and B use G01 and G02 above. D uses the C config. For E and F use G05 and G04 respectively, and only the first stage/first C06 control when scoring. The checkpoint load and reference identity are verified by the scorer.
+
+```bash
+CFG=configs/punctures_3d/G03_global_c06_patch_lean.toml
+REG=configs/punctures_3d_multipatch/GWJ14_c06_profile.toml
+OUT="$RUN/GWJ-025C"
+TP="$RUN/references/mp01_72x72x32"
+python -m pinndorama.solvers.punctures_3d.train \
+  --config "$CFG" --seed 503 --output-dir "$OUT"
+score025() {
+  python -m pinndorama.solvers.punctures_3d.global_score \
+    --config "$CFG" --region-config "$REG" \
+    --checkpoint "$OUT/checkpoint_stage_01.npz" \
+    --checkpoint "$OUT/checkpoint_stage_02.npz" \
+    --checkpoint "$OUT/checkpoint_stage_03.npz" \
+    --tp-binary "$TP.bin" --tp-reference-config "$TP.tp_reference.toml" "$@"
+}
+score025 --Nxx0 96 --Nxx1 96 --Nxx2 24 --radius 15 --output "$OUT/dev.tsv"
+score025 --Nxx0 256 --Nxx1 256 --Nxx2 64 --radius 1000000 \
+  --c06-config configs/punctures_3d/C06_multistage_3d.toml \
+  --c06-checkpoint "$H/checkpoint_stage_00.npz" \
+  --c06-checkpoint "$H/checkpoint_stage_01.npz" \
+  --c06-checkpoint "$H/checkpoint_stage_02.npz" \
+  --output "$OUT/reserved.tsv" --flux-output "$OUT/flux.json"
+```
+
+The retained config is `configs/punctures_3d/G03_global_c06_patch_lean.toml` (SHA-256 `f2ae0f49d97a46399a4243bf3ca4d3594abb18fedcf0c92244aaab4e4408e3f5`). The evaluation references are `$RUN/references/mp01_72x72x32.bin` (`62e2f391126c81b759d0b4a65df48d0137f18f800abe69113836a1b1a4ff3060`) and its `.tp_reference.toml` (`8fb1a993c7a02f1585d5b849f77e56cde0c2beef45e7765055f5b401ed0935a9`), plus `mp01_60x60x28.bin` (`441204821d4957ed86f2747f2c69c5787f641d07650594835811b5980c7f18aa`) and its sidecar (`ed50db887610ad23764f603c6dfe2f5da0c5e7fdec47b2c284d2624e19c60072`) in the same directory.
