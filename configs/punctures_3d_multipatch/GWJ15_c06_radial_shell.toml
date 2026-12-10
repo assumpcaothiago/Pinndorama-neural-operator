@@ -62,11 +62,11 @@ shell_ntheta = 64
 
 [collocation]
 sampling = "cell_centered"
-ball_n0 = 80
+ball_n0 = 64
 ball_n1 = 36
-ext_n0 = 144
+ext_n0 = 170
 ext_n1 = 44
-n_phi = 24
+n_phi = 16
 
 [training]
 optimizer = "c06_radial_readout"
