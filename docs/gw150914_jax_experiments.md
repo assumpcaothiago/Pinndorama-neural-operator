@@ -620,3 +620,58 @@ A/B trained sequentially at `12c968b566c9486d77dae8a7d32d5d9c635ef57a`; cold pro
 On the common historical inner grid, define the signed target as mean over phi of TP minus the parent. Rank its 14,460 rings by pilot squared field correction times ring volume. The 1,446 top-ranked rings contained 50.975% of true squared m=0 error using the 144 × 112 × 32 pilot. Volume-only ranking captured 22.398%; the maximum possible share was 91.129%. The signed weighted cosine was 0.429 and the predicted norm was 2.722 times the true norm. The independent 288 × 224 × 32 pilot reached 91.082%, cosine 0.9990 and norm ratio 0.9872. These measurements used the reference only after both arms finished.
 
 **C follow-up, opened 18:37 UTC.** Test whether improving the estimator alone recovers inner accuracy. Keep all original A/B controls, the 144 × 112 candidate-cell grid, 24 fixed global centers, same random draws and stage scale. Sum the finer pilot's inner error mass in each 2 × 2 block before drawing the remaining centers. This follow-up was chosen after the reference audit. Inspect the historical metrics and check inner field error on a separate 320 × 320 × 80 grid. The fine pilot remains a training-only estimate from the equation and Robin condition.
+
+**Closed, retain C06 stage five.** C trained at `2a91ae6007ab9c2cc39d5a57672bafb392e08b9b` and took 6.73 s cold, including 0.80 s in the pilot. B's pilot took 0.16 s. C ran during repository validation, so its time is indicative. The table reports historical-grid physical-volume-weighted relative L2 error of the saved forward field versus TP72. Core and overlap indices follow the regional scoring configuration.
+
+| Checkpoint | r < 15 | Full domain | Core 0 | Overlap 0 | Core 1 | Overlap 1 | Near exterior |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| C06 stage 5 | 7.54807e-7 | 3.30310e-6 | 2.58609e-7 | 3.06183e-7 | 1.00892e-6 | 1.20201e-6 | 7.03970e-7 |
+| A uniform | 7.76829e-7 | 3.29067e-6 | 3.13581e-7 | 4.04883e-7 | 1.00859e-6 | 1.20064e-6 | 7.30075e-7 |
+| B coarse pilot | 3.02975e-6 | 3.05216e-6 | 2.82061e-7 | 3.43444e-7 | 2.27758e-6 | 4.26942e-6 | 3.03950e-6 |
+| C refined pilot | 1.46344e-6 | 4.44189e-6 | 4.48742e-7 | 6.86481e-7 | 1.48291e-6 | 2.11675e-6 | 1.43051e-6 |
+
+The separate 320 × 320 × 80 check inside radius 15 gave 7.58325e-7 for the parent and 1.46233e-6 for C on 1,805,920 retained points. Fine-grid integrated source minus outward-flux magnitude, both normalized by 4π, was +1.69690e-6 (parent), +1.69658e-6 (A), +1.82730e-6 (B) and +1.63379e-6 (C). The source integral was about 0.0397993 in every case. Independent physical-radius differentiation agreed with the scored flux to 2.1e-8 relative. A fresh-process forward check for C agreed with the ring evaluator to 2.78e-17. The A, B, C final NPZ SHA-256 values respectively are `1a6e00a3a4a2b4623ad7eb15c5cc42b6906887626bcbb6958875867d029915c2`, `005aaa93f50636b8757f7a18facac396e36263353bf428a6acac1c48a8088f5e` and `ad82fb167e92cb69806accad384981f5955e96995982be59d6a46088b08cef63`.
+
+The signed cosine of each learned correction with the true missing 3D field inside r < 15 was +0.067 (A), −0.070 (B) and +0.084 (C). C's increment was 1.75 times the norm of the missing field. Its PDE-trained direction gives little scope for improvement from scalar rescaling. The three arms met their residual and grid guards; each missed the primary field threshold. C produced 89 distinct center cells, 77 of the 96 centers inside the aperture. Ridge centers specify where gradients are steepest; individual ridges extend away from their centers.
+
+To separate feature capacity from readout fitting, we projected the signed 288 × 224 pilot correction onto each saved 97-column stage-six field basis on half the inner pilot cells, weighted by physical volume. Checkerboard validation on the other 7,114 cells gave relative field mismatch 0.892 (A), 0.899 (B) and 0.722 (C), with column-normalized SVD cutoff 1e-12. This diagnostic uses only the physics-derived pilot and leaves every checkpoint unchanged. It measures capacity only inside r < 15. The archived probe is `runs/gwj/GWJ-027-checks/probe_span.py`; its orthogonal projection neither enforces outer Robin nor certifies a full-domain result. Independent review recommends trying the signed pilot correction as a readout target or regularizer alongside the full nonlinear residual and Robin guard. This is a new training objective for a future comparison.
+
+Reproduce A/B at the training pin; C and all scorers can use the C pin. From the repo root with the repository Python environment:
+
+```bash
+export PYTHONPATH=src JAX_ENABLE_X64=1
+RUN=runs/gwj
+CHECK="$RUN/GWJ-027-checks"
+PARENT=runs/punctures_3d_benchmarks/C06_seed503/checkpoint_stage_04.npz
+TP="$RUN/references/mp01_72x72x32"
+mkdir -p "$CHECK"
+for arm in A B C; do
+  case "$arm" in
+    A) policy=uniform ;;
+    B) policy=defect ;;
+    C) policy=defect_fine ;;
+  esac
+  cfg="configs/punctures_3d/C06_stage6_${policy}.toml"
+  out="$RUN/GWJ-027${arm}"
+  python -m pinndorama.solvers.punctures_3d.train --config "$cfg" \
+    --resume-checkpoint "$PARENT" --output-dir "$out"
+  set -- --checkpoint "$out/checkpoint_final.npz"
+  if [ "$arm" = A ]; then set -- --checkpoint "$PARENT" "$@"; fi
+  python -m pinndorama.solvers.punctures_3d.c06_sweep_score \
+    --config "$cfg" --region-config configs/punctures_3d_multipatch/GWJ14_c06_profile.toml \
+    --tp-binary "$TP.bin" --tp-reference-config "$TP.tp_reference.toml" \
+    --Nxx0 256 --Nxx1 256 --Nxx2 64 --radius 1000000 "$@" \
+    --output "$CHECK/$arm.json" --flux-output "$CHECK/flux_$arm.json"
+done
+python -m pinndorama.solvers.punctures_3d.c06_sweep_score --config "$cfg" \
+  --region-config configs/punctures_3d_multipatch/GWJ14_c06_profile.toml \
+  --tp-binary "$TP.bin" --tp-reference-config "$TP.tp_reference.toml" \
+  --Nxx0 320 --Nxx1 320 --Nxx2 80 --radius 15 --checkpoint "$PARENT" \
+  --checkpoint "$RUN/GWJ-027C/checkpoint_final.npz" --output "$CHECK/C_grid_check.json"
+python -m pinndorama.solvers.punctures_3d.defect_pilot_audit \
+  --config configs/punctures_3d/C06_multistage_3d.toml --checkpoint "$PARENT" \
+  --tp-binary "$TP.bin" --tp-reference-config "$TP.tp_reference.toml" \
+  --output "$CHECK/pilot_localization.json"
+```
+
+Validation included an analytic manufactured defect with second-order convergence, agreement between explicit 3D and compressed m=0 least squares, default and refined placement compatibility, mixed-stage inference, cold forward reloads and numerical flux checks. The final focused suite, including the 3D float64 Adam-to-SSBroyden smoke, passed all 25 tests in 33.81 s. The full-suite run begun on the A/B scoring pin returned 266 passes and three unrelated failures. Both C build tests expect absent directories; both failed on clean exports before and after this experiment. The vendor-integrity test picked up local Python bytecode and passed on both clean exports. The inputs, outputs and complete test logs remain under `runs/gwj/GWJ-027-checks`. The same runs confirmed both arms' exact frozen prefix, matched slopes and globally reserved centers. This fixed-case result does not measure performance across binaries.
