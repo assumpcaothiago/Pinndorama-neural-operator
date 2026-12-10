@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** The guarded frozen prefix is verified. A profiled finite-feature comparison and radial correction are next. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-019D frozen time control running. GWJ-020 radial and Gauss correction controls are pinned. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -240,3 +240,9 @@ GWJ-019A/B complete. On the original C06 grid the frozen network scored .0302705
 | GWJ-019B | 0.0300533 | 0.0160436 | 0.02868 | 0.0047913 | 0.0125566 | 0.0324765 | 0.030055 | 0.0327868 | 0.0410989/0.0397758 | 67.616 |
 
 Radial undersampling accounted for most of the coarse-grid failure. Residual weighting (C06's cylindrical-axis-balanced loss versus MP01's weighted chart coverage), the change from global SinhSymTP to the three chart radii, and regularization of spatial modes at chart centers change the approximation and training problem even at identical angular bandwidth. The refined field error has not been attributed to one of these differences. The small guarded A/B difference is below the change with independent scoring resolution. Compare a finite profiled hidden update and the cost of additional unchanged readout cycles, then constrain the dominant radial component with additive fits.
+
+GWJ-019D opened as a timed eight-cycle frozen control on pin `e4113a0ead58026d506f4d78c430a46f1c05c9a4`. Cold-start `GWJ15_c06_frozen_eight_sweeps.toml` using the GWJ-003 commands. Compare with the four-cycle frozen and trained-radial fits. The finite hidden-motion arm GWJ-019C will re-solve the readouts at each radial trial to allow meaningful displacements.
+
+## GWJ-020 — Isolate what a radial correction and the integrated equation recover
+
+Use the stronger verified stage-one prefix after the profiled comparison. The default frozen parent is GWJ-019A. From that one saved prefix, append an independently initialized zero-head chartwise monopole with 8 inner and 18 outer tanh features, one constant per chart, and core_max=.30 for better coverage of the observed R=8–14 shell deficit. This supplies 81 independently fitted effective coefficients. Hold seed, grid, four guarded cycles, earlier weights and the full nonlinear PDE and Robin loss fixed. In B include the squared global Gauss defect with unit coefficient. On the prefix the squared physical defect is about 1.75e-6, comparable to the strong equation loss of 2.09e-6. Fit only to the equation. Use `GWJ15_c06_radial.toml` (A) and `GWJ15_c06_radial_moment.toml` (B) and the explicit `--resume-checkpoint "$RUN/GWJ-019A/checkpoint_final.npz"` if A remains the selected stage-one prefix. Verify each retained parent array and repeat the source/flux integration at both independent resolutions. Config pin `e4113a0ead58026d506f4d78c430a46f1c05c9a4`.
