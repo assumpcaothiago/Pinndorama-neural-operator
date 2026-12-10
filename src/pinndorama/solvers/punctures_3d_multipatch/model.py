@@ -224,6 +224,20 @@ def ball_cusp_powers_for_l(l_val: int, stage_spec: Mapping[str, Any]) -> tuple[i
     return tuple(range(start, cusp_n_max + 1, 2))
 
 
+def _taper_radial_for_m(n_val: int, m: int, *, min_val: int = 4) -> int:
+    """Smoothly taper radial basis counts with azimuthal wavenumber ``m``."""
+
+    if n_val <= 0:
+        return 0
+    if m == 0:
+        return int(n_val)
+    if m <= 2:
+        return min(int(n_val), max(min_val, (4 * int(n_val) + 4) // 5))
+    if m <= 4:
+        return min(int(n_val), max(min_val, (2 * int(n_val) + 2) // 3))
+    return min(int(n_val), max(min_val, (int(n_val) + 1) // 2))
+
+
 def ball_spectral_cusp_n_rad_for_l(
     l_val: int, m: int, stage_spec: Mapping[str, Any]
 ) -> int:
@@ -239,7 +253,7 @@ def ball_spectral_cusp_n_rad_for_l(
     base_n = int(stage_spec.get("cusp_n_rad", 0))
     if base_n <= 0:
         return 0
-    return base_n if m <= 4 else max(4, (3 * base_n) // 4)
+    return _taper_radial_for_m(base_n, m, min_val=min(4, base_n))
 
 
 def mode_patch_descriptors(
@@ -262,25 +276,25 @@ def mode_patch_descriptors(
     ext_mp_n_rad = int(stage_spec.get("ext_mp_n_rad", 0))
     ext_mp_l_max = int(stage_spec.get("ext_mp_l_max", 0))
 
-    # Gentle radial tapering for higher m while preserving full coverage on m <= 4.
+    # Smooth radial tapering with azimuthal wavenumber m (keeping m=0 at 100%,
+    # m=1..2 at ~80%, m=3..4 at ~67%, m>=5 at ~50%) to preserve full angular expressivity
+    # while bounding coupled 2*n_cols memory and SVD cost well below 1 GB RSS.
+    b_n = _taper_radial_for_m(ball_n_rad, m, min_val=min(4, ball_n_rad))
+    e_in = _taper_radial_for_m(ext_n_rad_inner, m, min_val=min(4, ext_n_rad_inner))
+    e_out = min(e_in, _taper_radial_for_m(ext_n_rad_outer, m, min_val=min(4, ext_n_rad_outer)))
+    emp_n = (
+        _taper_radial_for_m(ext_mp_n_rad, m, min_val=min(4, ext_mp_n_rad))
+        if ext_mp_n_rad > 0
+        else 0
+    )
+    b_lmax = ball_l_max
+    emp_lmax = ext_mp_l_max
     if m <= 4:
-        b_n = ball_n_rad
-        e_in = ext_n_rad_inner
-        e_out = ext_n_rad_outer
-        b_lmax = ball_l_max
         e_lmax = ext_l_max
         e_lfull = ext_l_full
-        emp_n = ext_mp_n_rad
-        emp_lmax = ext_mp_l_max
     else:
-        b_n = max(4, (3 * ball_n_rad) // 4)
-        e_in = max(6, (3 * ext_n_rad_inner) // 4)
-        e_out = max(4, min(e_in, (3 * ext_n_rad_outer) // 4))
-        b_lmax = max(m, ball_l_max)
         e_lmax = max(m, min(ext_l_max, max(m + 8, (3 * ext_l_max) // 4)))
         e_lfull = min(ext_l_full, e_lmax)
-        emp_n = max(4, (3 * ext_mp_n_rad) // 4) if ext_mp_n_rad > 0 else 0
-        emp_lmax = ext_mp_l_max
 
     blocks: list[dict[str, Any]] = []
     offset = 0

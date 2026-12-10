@@ -15,6 +15,7 @@ Implements:
 from __future__ import annotations
 
 from collections import OrderedDict
+import gc
 import math
 from pathlib import Path
 import platform
@@ -43,7 +44,7 @@ _ALPHA_LADDER = (1.0, 0.5, 0.25, 0.1)
 _MERIDIAN_GRID_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 _MODE_BASIS_CACHE: OrderedDict[tuple[Any, ...], tuple[int, dict[str, Any]]] = OrderedDict()
 _MODE_BASIS_CACHE_BYTES = 0
-_MAX_BASIS_CACHE_BYTES = 200 * 1024 * 1024  # 200 MiB hard cap
+_MAX_BASIS_CACHE_BYTES = 64 * 1024 * 1024  # 64 MiB hard cap for < 1 GB RSS
 
 
 def peak_rss_mib() -> float:
@@ -392,14 +393,15 @@ def _get_mode_basis_blocks(
 def streamed_qr_svd_factor(
     chunk_factory: Callable[[], Iterable[tuple[np.ndarray, np.ndarray]]],
     n_cols: int,
+    *,
+    qr_chunk_rows: int = 1024,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Two-pass row-block-streamed incremental Householder QR (``mode="r"``) + SVD.
 
     Pass 1 accumulates exact column Euclidean norms across row chunks without
-    materializing the full dense Jacobian. Pass 2 streams column-equilibrated
-    ``[J_chunk / col_scale, b_chunk]`` chunks into an incremental upper-triangular
-    buffer of size ``<= (n_cols + 1, n_cols + 1)``, then computes the SVD of ``R``.
-    Solves ``min ||A x - b||_2`` via ``solve_from_svd``.
+    materializing the full dense Jacobian. Pass 2 fills a single pre-allocated
+    ``(n_cols + 1 + chunk_cap, n_cols + 1)`` buffer in-place (zero ``vstack``
+    allocations) and frees it before calling ``np.linalg.svd`` on ``R``.
     """
 
     n_cols = int(n_cols)
@@ -422,30 +424,49 @@ def streamed_qr_svd_factor(
     col_scale = np.maximum(c_norms, max(1.0e-12 * max_col, 1.0e-15))
     inv_scale = 1.0 / col_scale
 
-    # Pass 2: incremental Householder QR (`mode="r"`) on equilibrated augmented chunks.
-    r_aug: np.ndarray | None = None
-    for j_chunk, b_chunk in chunk_factory():
-        n_r = int(j_chunk.shape[0])
-        if n_r == 0:
-            continue
-        aug_chunk = np.empty((n_r, n_cols + 1), dtype=np.float64)
-        np.multiply(j_chunk, inv_scale[None, :], out=aug_chunk[:, :n_cols])
-        aug_chunk[:, n_cols] = b_chunk
-        if r_aug is None:
-            r_aug = np.linalg.qr(aug_chunk, mode="r")
-        else:
-            stacked = np.vstack((r_aug, aug_chunk))
-            r_aug = np.linalg.qr(stacked, mode="r")
-
-    if r_aug is None or total_rows == 0:
+    if total_rows == 0:
         empty = np.zeros((0, 0), dtype=np.float64)
         empty1 = np.zeros(0, dtype=np.float64)
         return empty, empty1, empty, empty1, col_scale
 
-    n_k = min(int(r_aug.shape[0]), n_cols)
-    r_mat = r_aug[:n_k, :n_cols]
-    qtr = r_aug[:n_k, n_cols].copy()
+    # Pass 2: pre-allocated in-place incremental Householder QR (`mode="r"`).
+    chunk_cap = min(max(int(qr_chunk_rows), 64), 1024)
+    work = np.empty((n_cols + 1 + chunk_cap, n_cols + 1), dtype=np.float64)
+    n_cur = 0
+    for j_chunk, b_chunk in chunk_factory():
+        n_r = int(j_chunk.shape[0])
+        if n_r == 0:
+            continue
+        pos = 0
+        while pos < n_r:
+            take = min(chunk_cap, n_r - pos)
+            np.multiply(
+                j_chunk[pos : pos + take],
+                inv_scale[None, :],
+                out=work[n_cur : n_cur + take, :n_cols],
+            )
+            work[n_cur : n_cur + take, n_cols] = b_chunk[pos : pos + take]
+            n_cur += take
+            pos += take
+            if n_cur >= n_cols + 1 + chunk_cap // 2 or pos == n_r:
+                r_out = np.linalg.qr(work[:n_cur, :], mode="r")
+                n_cur = int(r_out.shape[0])
+                work[:n_cur, :] = r_out
+                del r_out
+
+    if n_cur > n_cols + 1:
+        r_out = np.linalg.qr(work[:n_cur, :], mode="r")
+        n_cur = int(r_out.shape[0])
+        work[:n_cur, :] = r_out
+        del r_out
+
+    n_k = min(n_cur, n_cols)
+    r_mat = work[:n_k, :n_cols].copy()
+    qtr = work[:n_k, n_cols].copy()
+    del work
+    gc.collect()
     u_r, s_vals, vt_mat = np.linalg.svd(r_mat, full_matrices=False)
+    del r_mat
     return u_r, s_vals, vt_mat, qtr, col_scale
 
 
@@ -799,7 +820,7 @@ def fit_single_stage(
             sq += float(np.sum(rp["rb_sin"] ** 2))
         return math.sqrt(sq)
 
-    def _solve_mode(m_val: int) -> bool:
+    def _solve_mode(m_val: int, *, rel_rhs_tol: float = 1.0e-5) -> bool:
         nonlocal norm_cur, guard_cur, state_tr, state_gd, accepted_updates
 
         patch_projs = [
@@ -821,7 +842,7 @@ def fit_single_stage(
         rhs_sq += float(np.sum(rob_proj["rb_cos"] ** 2)) + (
             float(np.sum(rob_proj["rb_sin"] ** 2)) if m_val > 0 else 0.0
         )
-        if math.sqrt(rhs_sq) <= 1.0e-15 * max(norm_cur, 1.0e-30):
+        if math.sqrt(rhs_sq) <= rel_rhs_tol * max(norm_cur, 1.0e-30):
             return False
 
         basis_blocks = _get_mode_basis_blocks(
@@ -829,13 +850,15 @@ def fit_single_stage(
         )
         n_c = int(basis_blocks["bc_rob"].shape[0])
         n_coupled = n_c if m_val == 0 else 2 * n_c
+        chunk_eff = min(max(qr_chunk_rows, 64), 1024)
 
         try:
             u_r, s_vals, vt_mat, qtr, col_scale = streamed_qr_svd_factor(
                 lambda: iter_coupled_mode_chunks(
-                    m_val, basis_blocks, patch_projs, rob_proj, qr_chunk_rows=qr_chunk_rows
+                    m_val, basis_blocks, patch_projs, rob_proj, qr_chunk_rows=chunk_eff
                 ),
                 n_coupled,
+                qr_chunk_rows=chunk_eff,
             )
         except np.linalg.LinAlgError:
             return False
@@ -949,10 +972,10 @@ def fit_single_stage(
                     }
                     ridge_accepted = True
                     break
-            # Fast exit when unregularized/near-zero-ridge Newton achieves strong descent.
-            if ridge_accepted and rel_ridge <= 1.0e-12 and best_choice is not None:
-                if best_choice["norm"] < 0.7 * norm_cur and (
-                    not anti_alias_guard or best_choice["guard_norm"] <= 1.05 * guard_cur
+            # Fast exit on the first (smallest) ridge candidate that achieves a valid guarded decrease.
+            if ridge_accepted and best_choice is not None:
+                if (not anti_alias_guard) or (
+                    best_choice["guard_norm"] <= max(1.02 * guard_cur, 1.5 * best_choice["norm"])
                 ):
                     break
 
@@ -986,17 +1009,20 @@ def fit_single_stage(
 
     even_seq = _v_cycle_order(even_ms)
     odd_seq = _v_cycle_order(odd_ms)
+    inv_sqrt_nm = 1.0 / math.sqrt(float(max(len(by_m), 1)))
 
-    for _vc in range(v_cycles):
+    for vc_idx in range(v_cycles):
         cycle_improved = False
+        # Skip negligible modes on early V-cycles; polish all active modes down to 1e-5 on final cycle.
+        rel_tol = (1.0e-5 if vc_idx == v_cycles - 1 else 5.0e-3) * inv_sqrt_nm
         for m_val in even_seq:
-            if _solve_mode(m_val):
+            if _solve_mode(m_val, rel_rhs_tol=rel_tol):
                 cycle_improved = True
         if odd_seq:
             odd_norm = math.sqrt(sum(_projected_mode_rhs_norm(m_val, state_tr) ** 2 for m_val in odd_ms))
-            if odd_norm > 1.0e-15 * max(norm_cur, 1.0e-30):
+            if odd_norm > rel_tol * max(norm_cur, 1.0e-30):
                 for m_val in odd_seq:
-                    if _solve_mode(m_val):
+                    if _solve_mode(m_val, rel_rhs_tol=rel_tol):
                         cycle_improved = True
         if not cycle_improved:
             break
@@ -1008,14 +1034,16 @@ def fit_single_stage(
     )
     # Only run optional even-only polish sweeps after verifying odd modes are converged/subdominant.
     if even_polish > 0 and odd_norm_before_polish <= 0.25 * max(norm_cur, 1.0e-30):
+        polish_tol = 1.0e-5 * inv_sqrt_nm
         for _ep in range(even_polish):
             improved = False
             for m_val in even_seq:
-                if _solve_mode(m_val):
+                if _solve_mode(m_val, rel_rhs_tol=polish_tol):
                     improved = True
             if not improved:
                 break
 
+    gc.collect()
     entry = {"spec": checkpoint._serialize_stage_descriptor(stage_spec), "W": w_vec}
     diag = {
         "stage_index": int(stage_index),
