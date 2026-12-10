@@ -254,3 +254,23 @@ python -m pinndorama.reproducibility.evaluate punctures-3d \
 ```
 
 Each output row contains the three native coordinates, three Cartesian coordinates, the field, and the two bare masses in heavy/light order. The same masses apply to every point of that binary. The Python equivalent is `pn_model.predict(cfg, stages, inputs, points)`, which returns named arrays `field` and `bare_masses`. The G13 box and all 28 pairwise branch terms are specified in the [training configuration](../../configs/punctures_3d/G13_pn_target.toml).
+
+For an independent comparison prepare a separate PN table for the binaries being evaluated. The JSON input is an array of rows in the same eight-parameter order. With the project environment active and the standalone reference executable built, run the following for row zero.
+
+```bash
+python -m pinndorama.solvers.punctures_3d.pn_inputs \
+  --config "$cfg" --nrpypn-checkout /path/to/nrpypn --inputs /path/to/cases.json \
+  --output "$run/pn_eval.json"
+python -m pinndorama.reproducibility.pn_reference \
+  --config "$cfg" --pn-table "$run/pn_eval.json" --case-index 0 \
+  --tp-solver /path/to/tp_solver --output "$run/case0.bin" \
+  --reference-output "$run/case0.tp_reference.toml" --npoints-A 60 --npoints-B 60 --npoints-phi 28
+python -m pinndorama.solvers.punctures_3d.pn_score \
+  --config "$cfg" --checkpoint "$run/output/checkpoint_final.npz" \
+  --pn-table "$run/pn_eval.json" --case-index 0 --tp-binary "$run/case0.bin" \
+  --tp-reference-config "$run/case0.tp_reference.toml" \
+  --reference-report "$run/case0.pn_target.json" --output "$run/case0.tsv" \
+  --summary "$run/case0.json" --time-forward
+```
+
+TwoPunctures starts with zero regular field and uses the target masses as initial bare-mass guesses. The comparison binds both runs to the same orbital inputs, source revision, momenta, raw spins and separation. The TSV records every saved prefix on the historical 256 × 256 × 64 grid. The summary reports the errors in both bare masses, the ADM mass identities, the integrals of flux and source, and timings. The bare-mass errors use the independent converged values from the spectral binary.

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -173,6 +174,75 @@ def test_tp_binary_and_reference_metadata_authentication(tmp_path: Path) -> None
     binary.write_bytes(bytes(raw))
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         load_tp_reference_metadata(ref_path, binary)
+
+
+@pytest.mark.slow
+def test_target_adm_mass_mode_and_pn_provenance(tmp_path, monkeypatch):
+    from pinndorama._paths import solver_config_dir
+    from pinndorama.reproducibility import pn_reference
+    from pinndorama.solvers.punctures_3d import pn_inputs, pn_model
+
+    if not _gsl_and_cc_available():
+        pytest.skip("C compiler, make, or GSL headers are unavailable")
+    build = tmp_path / "tp"
+    shutil.copytree(TWOPUNCTURES_ROOT, build, ignore=shutil.ignore_patterns("*.o", "tp_reader", "tp_solver"))
+    subprocess.run(["make", "-j4", "tp_solver"], cwd=build, check=True)
+    binary = tmp_path / "zero.bin"
+    cmd = [str(build / "tp_solver"), "--output", str(binary), "--target-adm-0", ".55",
+           "--target-adm-1", ".45", "--zPunc", "5", "--npoints-A", "8", "--npoints-B", "8",
+           "--npoints-phi", "6", "--adm-tol", "1e-13", "--quiet"]
+    try:
+        subprocess.run(cmd, check=True)
+        header = load_tp_binary_header(binary)
+        m0, m1 = (header.physics[k] for k in ("bare_mass_0", "bare_mass_1"))
+        assert header.residual_inf == 0.
+        np.testing.assert_allclose([m0 + m0*m1/20, m1 + m0*m1/20], [.55, .45], atol=2e-15, rtol=0)
+        assert subprocess.run([*cmd, "--bare-mass-0", ".5"]).returncode != 0
+        assert subprocess.run([*cmd, "--P0-x", ".08", "--adm-maxit", "1"]).returncode != 0
+        assert load_tp_binary_header(binary).residual_inf == 0.  # no overwrite after failure
+
+        cfg = pn_model.load_config(solver_config_dir("punctures_3d") / "G13_pn_target.toml")
+        case = pn_inputs.PNCase(cfg.center, .0953259307527857, .0009939366792188174)
+        sources = {"runner.py": "f" * 64}
+        meta = dict(nrpypn_revision=cfg.nrpypn_revision, nrpypn_sources=sources,
+                    nrpypn_source_sha256=pn_inputs._digest(sources))
+        monkeypatch.setattr(pn_inputs, "_evaluator", lambda *a: (lambda _v: case, meta))
+        table = tmp_path / "pn.json"
+        pn_inputs.prepare_table([case.inputs], tmp_path, table)
+        spectral = tmp_path / "orbit.bin"
+        sidecar = tmp_path / "orbit.tp_reference.toml"
+        tp, record = pn_reference.generate(cfg, pn_table=table, case_index=0, tp_solver=build/"tp_solver",
+                                          output=spectral, reference_output=sidecar, npoints=(8, 8, 6),
+                                          newton_tol=2e-10, adm_tol=2e-10, quiet=True)
+        report = spectral.with_suffix(".pn_target.json")
+        loaded = load_tp_reference_metadata(sidecar, spectral)
+        assert loaded.binary_sha256 == tp.binary_sha256
+        assert pn_reference.authenticate_target(loaded, case, pn_table=table, report=report,
+                                               expected_revision=cfg.nrpypn_revision) == record
+        # Resolve the identical binary from scratch through the original fixed-bare path.
+        fixed = tmp_path / "fixed.bin"
+        fixed_cmd = [str(build / "tp_solver"), "--output", str(fixed), "--bare-mass-0", repr(record["bare_masses"][0]),
+                     "--bare-mass-1", repr(record["bare_masses"][1]), "--zPunc", repr(case.inputs[1]/2),
+                     "--npoints-A", "8", "--npoints-B", "8", "--npoints-phi", "6", "--newton-tol", "2e-10", "--quiet"]
+        params = case.source_parameters(record["bare_masses"])
+        for vector in ("P0", "P1", "S0", "S1"):
+            for axis in "xyz":
+                fixed_cmd += [f"--{vector}-{axis}", repr(params[f"{vector}_{axis}"])]
+        subprocess.run(fixed_cmd, check=True)
+        from pinndorama.solvers.punctures_3d_multipatch.relative_l2_twopunctures import evaluate_tpspec01_cancellation_free
+        points = np.array([[0., 0., 5.], [0., 0., -5.], [.2, .4, 3.9], [1.7, -.1, -.3], [-4., 8., 13.]])
+        u_fixed = evaluate_tpspec01_cancellation_free(fixed, points)
+        u_target = evaluate_tpspec01_cancellation_free(spectral, points)
+        np.testing.assert_allclose(u_fixed, u_target, rtol=5e-9, atol=2e-10)
+        hdr = load_tp_binary_header(fixed)
+        np.testing.assert_allclose((hdr.mp_adm, hdr.mm_adm), case.targets, rtol=0., atol=1e-9)
+        record["target_adm_masses"][0] += 1e-4
+        report.write_text(json.dumps(record))
+        with pytest.raises(ValueError, match="inconsistent"):
+            pn_reference.authenticate_target(loaded, case, pn_table=table, report=report,
+                                             expected_revision=cfg.nrpypn_revision)
+    finally:
+        subprocess.run(["make", "clean"], cwd=build, check=True)
 
 
 @pytest.mark.slow

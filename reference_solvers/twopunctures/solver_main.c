@@ -11,11 +11,14 @@
 #include <string.h>
 
 extern void TP_solve(ID_persist_struct *par);
+extern int tp_solve_target_masses(ID_persist_struct *par, int mass_maxit);
 
 typedef struct {
   const char *output_path;
   double bare_mass_0;
   double bare_mass_1;
+  double target0, target1, adm_tol;
+  int adm_maxit;
   double zPunc;
   double P0[3];
   double P1[3];
@@ -29,13 +32,17 @@ typedef struct {
   bool has_output;
   bool has_bare_mass_0;
   bool has_bare_mass_1;
+  bool has_target0, has_target1, has_adm_option;
+  bool has_newton_maxit;
   bool has_zPunc;
   bool quiet;
 } solver_cli_options;
 
 static void print_usage(FILE *stream, const char *program) {
   fprintf(stream,
-          "Usage: %s --output FILE --bare-mass-0 REAL --bare-mass-1 REAL --zPunc REAL [options]\n"
+          "Usage: %s --output FILE --zPunc REAL [mass specification] [options]\n"
+          "  --bare-mass-0 REAL --bare-mass-1 REAL  Prescribed bare puncture masses, or\n"
+          "  --target-adm-0 REAL --target-adm-1 REAL  Prescribed individual puncture-end ADM masses\n"
           "\n"
           "Solve the conformally flat Bowen-York two-puncture Hamiltonian constraint\n"
           "with Ansorg's single-domain spectral method (TwoPunctures) and write a\n"
@@ -55,7 +62,9 @@ static void print_usage(FILE *stream, const char *program) {
           "  --npoints-B INT      Chebyshev collocation points in B (default 48, >= 4)\n"
           "  --npoints-phi INT    Fourier collocation points in phi (default 4, >= 4, even)\n"
           "  --newton-tol REAL    Newton max-residual tolerance (default 1e-12)\n"
-          "  --newton-maxit INT   Maximum Newton iterations (default 15, >= 1)\n"
+          "  --newton-maxit INT   Maximum field Newton steps (default 15 bare, 25 target)\n"
+          "  --adm-tol REAL       Absolute tolerance on each target ADM mass (default 1e-10)\n"
+          "  --adm-maxit INT      Maximum bare-mass updates in target mode (default 40)\n"
           "  --quiet              Suppress TwoPunctures Newton/BiCGSTAB log output\n"
           "  -h, --help           Show this help message and exit\n",
           program);
@@ -92,6 +101,8 @@ static int parse_cli(const int argc, const char *argv[], solver_cli_options *opt
   opts->npoints_phi = 4;
   opts->newton_tol = 1.0e-12;
   opts->newton_maxit = 15;
+  opts->adm_tol = 1.e-10;
+  opts->adm_maxit = 40;
 
   if (argc == 2 && (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
     print_usage(stdout, argv[0]);
@@ -124,6 +135,18 @@ static int parse_cli(const int argc, const char *argv[], solver_cli_options *opt
       if (parse_double_arg(arg, val, &opts->bare_mass_1) != 0)
         return -1;
       opts->has_bare_mass_1 = true;
+    } else if (strcmp(arg, "--target-adm-0") == 0) {
+      if (parse_double_arg(arg, val, &opts->target0) != 0) return -1;
+      opts->has_target0 = true;
+    } else if (strcmp(arg, "--target-adm-1") == 0) {
+      if (parse_double_arg(arg, val, &opts->target1) != 0) return -1;
+      opts->has_target1 = true;
+    } else if (strcmp(arg, "--adm-tol") == 0) {
+      if (parse_double_arg(arg, val, &opts->adm_tol) != 0) return -1;
+      opts->has_adm_option = true;
+    } else if (strcmp(arg, "--adm-maxit") == 0) {
+      if (parse_int_arg(arg, val, &opts->adm_maxit) != 0) return -1;
+      opts->has_adm_option = true;
     } else if (strcmp(arg, "--zPunc") == 0) {
       if (parse_double_arg(arg, val, &opts->zPunc) != 0)
         return -1;
@@ -179,16 +202,26 @@ static int parse_cli(const int argc, const char *argv[], solver_cli_options *opt
     } else if (strcmp(arg, "--newton-maxit") == 0) {
       if (parse_int_arg(arg, val, &opts->newton_maxit) != 0)
         return -1;
+      opts->has_newton_maxit = true;
     } else {
       fprintf(stderr, "Unknown argument: %s\n", arg);
       return -1;
     }
   }
 
-  if (!opts->has_output || !opts->has_bare_mass_0 || !opts->has_bare_mass_1 || !opts->has_zPunc) {
-    fprintf(stderr, "--output, --bare-mass-0, --bare-mass-1, and --zPunc are required.\n");
+  bool bare = opts->has_bare_mass_0 && opts->has_bare_mass_1 && !opts->has_target0 && !opts->has_target1;
+  bool target = opts->has_target0 && opts->has_target1 && !opts->has_bare_mass_0 && !opts->has_bare_mass_1;
+  if (!opts->has_output || !opts->has_zPunc || (!bare && !target)) {
+    fprintf(stderr, "Supply output, zPunc, and exactly one complete pair of bare or target ADM masses.\n");
     return -1;
   }
+  if ((target && (opts->target0 <= 0. || opts->target1 <= 0. || opts->adm_tol <= 0. || opts->adm_maxit < 1))
+      || (bare && opts->has_adm_option)) {
+    fprintf(stderr, "ADM target masses, tolerance and update count must be positive and apply only in target mode.\n");
+    return -1;
+  }
+  if (target && !opts->has_newton_maxit)
+    opts->newton_maxit = 25;
   if (opts->bare_mass_0 < 0.0 || opts->bare_mass_1 < 0.0) {
     fprintf(stderr, "Bare masses must be non-negative.\n");
     return -1;
@@ -226,11 +259,11 @@ int main(const int argc, const char *argv[]) {
   par.npoints_phi = opts.npoints_phi;
   par.Newton_maxit = opts.newton_maxit;
   par.Newton_tol = opts.newton_tol;
-  par.adm_tol = 1.0e-10;
+  par.adm_tol = opts.adm_tol;
   par.TP_epsilon = 0.0;
   par.TP_Tiny = 0.0;
   par.TP_Extend_Radius = 0.0;
-  par.give_bare_mass = true;
+  par.give_bare_mass = !opts.has_target0;
   par.verbose = !opts.quiet;
   par.keep_u_around = false;
   par.use_sources = false;
@@ -248,10 +281,10 @@ int main(const int argc, const char *argv[]) {
    * Puncture 0 at (0, 0, +zPunc) -> TwoPunctures plus at (+b, 0, 0).
    * Puncture 1 at (0, 0, -zPunc) -> TwoPunctures minus at (-b, 0, 0). */
   par.par_b = opts.zPunc;
-  par.par_m_plus = opts.bare_mass_0;
-  par.par_m_minus = opts.bare_mass_1;
-  par.mp = opts.bare_mass_0;
-  par.mm = opts.bare_mass_1;
+  par.target_M_plus = opts.target0;
+  par.target_M_minus = opts.target1;
+  par.mp = par.par_m_plus = par.give_bare_mass ? opts.bare_mass_0 : opts.target0;
+  par.mm = par.par_m_minus = par.give_bare_mass ? opts.bare_mass_1 : opts.target1;
 
   par.par_P_plus[0] = opts.P0[2];
   par.par_P_plus[1] = opts.P0[0];
@@ -279,7 +312,7 @@ int main(const int argc, const char *argv[]) {
 
   /* Guard zero-source (Brill-Lindquist) cases so TP_Newton never enters
    * bicgstab with tol == 0 when v == 0 already satisfies |F|_inf <= tol. */
-  {
+  if (par.give_bare_mass) {
     REAL *F_init = dvector(0, ntotal - 1);
     derivs v_init, u_init;
     allocate_derivs(&v_init, ntotal);
@@ -300,9 +333,12 @@ int main(const int argc, const char *argv[]) {
     if (isfinite(init_inf) && init_inf <= par.Newton_tol) {
       par.Newton_maxit = 0;
     }
+    TP_solve(&par);
+  } else if (tp_solve_target_masses(&par, opts.adm_maxit) != 0) {
+    free_derivs(&par.v, ntotal);
+    free_derivs(&par.cf_v, ntotal);
+    return 1;
   }
-
-  TP_solve(&par);
 
   /* Measure final spectral residual directly after TP_solve. */
   REAL *F_final = dvector(0, ntotal - 1);
@@ -337,8 +373,8 @@ int main(const int argc, const char *argv[]) {
   header.npoints_B = n2;
   header.npoints_phi = n3;
   header.total_coeffs = ntotal;
-  header.bare_mass_0 = opts.bare_mass_0;
-  header.bare_mass_1 = opts.bare_mass_1;
+  header.bare_mass_0 = par.mp;
+  header.bare_mass_1 = par.mm;
   header.zPunc = opts.zPunc;
   header.P0_x = opts.P0[0];
   header.P0_y = opts.P0[1];

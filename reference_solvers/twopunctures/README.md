@@ -42,9 +42,10 @@ make clean
    $$(X_{\mathrm{TP}}, Y_{\mathrm{TP}}, Z_{\mathrm{TP}}) = (z, x, y),$$
    preserving $\mathbf{n} \times \mathbf{S}$ and $\bar{A}_{ij}\bar{A}^{ij}$
    for arbitrary 3D puncture data.
-2. **Unsmoothed spectral puncture field `u`:**
-   `tp_solver` solves with `give_bare_mass = true` and writes the Chebyshev--Fourier
-   coefficients `cf_v.d0` into a self-describing `TPSPEC01` binary after verifying
+2. **Unsmoothed spectral puncture field `u`.**
+   `tp_solver` accepts either a bare-mass pair or two individual target ADM
+   masses. It writes the Chebyshev--Fourier coefficients `cf_v.d0` and the
+   actual bare masses into a `TPSPEC01` binary after verifying
    `||F(v)||_inf <= newton_tol`. `tp_reader` evaluates the raw spectral correction
    field $u$ via `PunctIntPolAtArbitPositionFast` (with no puncture smoothing).
 3. **Outer boundary distinction:**
@@ -65,6 +66,17 @@ make clean
 
 ./tp_reader --binary solution.bin --coords cartesian_xyz.txt --output spectral_uu.txt
 ```
+
+For a target-mass solve, replace the two bare-mass arguments with
+`--target-adm-0 0.55 --target-adm-1 0.45`. The driver starts with zero
+regular field and bare masses equal to the targets. It evaluates the
+spectral field at the two foci and updates both bare masses using
+$M_i=(1+u_i)m_i+m_0m_1/(2D)$ with full separation $D=2b$. At the updated
+masses it advances the field with the pinned TwoPunctures Newton routine.
+It checks each final mass against `--adm-tol` and the equation against
+`--newton-tol` before publishing the binary. `--adm-maxit` and
+`--newton-maxit` bound the total numbers of mass updates and field Newton
+steps. The standalone target-mode loop lives in `TP_target_solve.c`.
 
 Because Chebyshev second-derivative float64 roundoff scales as $\mathcal{O}(N^2 \epsilon_{\mathrm{mach}})$
 and floors `||F(v)||_inf` near `1e-14`–`1e-13` for $N \ge 48$, `--newton-tol`
