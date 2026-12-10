@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-003 running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-004 running. The initial staged fit is below the required accuracy. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -51,3 +51,9 @@ OUT="$RUN/GWJ-003"
 ```
 
 Store output and the process identifier under `runs/gwj/GWJ-003/`. Include cold process start, checkpoint writes and development scoring in elapsed time.
+
+GWJ-003 completed at 15:03:56 UTC. All changed modules compiled and 22 tests passed in 11.08 s, including a fresh-process evaluation and frozen-prefix continuation. GWJ01 SHA-256 `458ee291d13f347fa79f7ad14d793441f6fb87f9acf94df930fe70c4d6e3026d`. Training and scoring in one timed shell group took 8.158 s. Stage 1/2 inner field errors were 0.840715 / 0.793377, audit PDE norms 0.24070 / 0.21503, Robin norms 2.71e-8 / 2.70e-8 and minimum ψ 1.00000061 in both. Core 0 worsened from 0.4173 to 0.4380. The TP60 versus TP72 inner difference was 6.62e-11. Prefix/final NPZ SHA-256 `c02897ac03243d177aabd83c0d84f172d4ad1862e441dc593475724583b908ad` / `048e54bb7b8574824baf60f84e0f1486046018349dbb6ce447940679b7eef287`. The correction reduced the inner field error by 5.6% but missed the target. Independent reviewer checkfit identified extra optimizer time as an alternative explanation. Queue a stage-1-only continuation matched to the 2.195 s synchronized stage-2 fit, including its compilation/cache cost.
+
+## GWJ-004 — Adam length ablation
+
+Opened 15:04 UTC, same pinned revision and seed as GWJ-003. Repeat its commands with `OUT="$RUN/GWJ-004"` and `--adam-steps 5000` on the train command. The only scientific change is the number of Adam updates per stage. Score the same development grid, and score each stage also at 128 × 128 × 32, radius 15 and radius 1e6, using the same TP binaries. If a tenfold stage-2 increase leaves a large field error, try a deterministic full-grid optimizer and inspect which regions dominate before changing the network.
