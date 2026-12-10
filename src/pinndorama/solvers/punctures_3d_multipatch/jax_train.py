@@ -53,7 +53,12 @@ def train(run, output_dir, resume_checkpoint=None):
 
             if spec.c06_guard and guard_rows is None:
                 guard_rows = jax_grid.build_grid(run, "guard")
-            active, fit = jax_c06_fit.refine(
+            refine = jax_c06_fit.refine
+            if spec.shell_radii:
+                from . import jax_shell_moment
+
+                refine = jax_shell_moment.refine
+            active, fit = refine(
                 run, i, active, previous, train_rows,
                 guard_grid=guard_rows if spec.c06_guard else None,
             )

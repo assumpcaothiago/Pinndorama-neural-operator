@@ -303,6 +303,7 @@ def build_patch_meridian_grid(
     loss_cfg: config.LossConfig,
     *,
     shifted: bool = False,
+    sampling_width: float | None = None,
 ) -> dict[str, Any]:
     """Build 2D meridian coordinates, Jacobians, and chart-independent row weights."""
 
@@ -327,7 +328,7 @@ def build_patch_meridian_grid(
         raise ValueError(f"unknown patch name: {patch!r}")
 
     r_1d, dr_1d, d2r_1d, s_over_r_dr_1d = sinh_map_r_and_derivs(
-        s_1d, length=length, width=width
+        s_1d, length=length, width=width if sampling_width is None else sampling_width
     )
     sin_1d = np.sin(th_1d)
     cos_1d = np.cos(th_1d)

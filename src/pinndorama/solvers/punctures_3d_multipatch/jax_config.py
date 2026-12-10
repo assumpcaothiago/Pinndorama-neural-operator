@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
+import math
 from pathlib import Path
 import tomllib
 from typing import Any, Mapping
@@ -43,6 +44,16 @@ class NeuralStage:
     omega: float = 0.0
     c06_guard: bool = False
     c06_profile_radial: bool = False
+    shell_radii: tuple[float, ...] = ()
+    shell_moment_weight: float = 0.0
+    shell_ntheta: int = 0
+
+    def to_dict(self):
+        settings = asdict(self)
+        if not self.shell_radii:
+            for key in ("shell_radii", "shell_moment_weight", "shell_ntheta"):
+                del settings[key]
+        return settings
 
 
 @dataclass(frozen=True)
@@ -52,6 +63,17 @@ class GridSizes:
     ext_n0: int
     ext_n1: int
     n_phi: int
+
+
+@dataclass(frozen=True)
+class SamplingWidths:
+    """Optional radial sampling map, separate from the field and scoring geometry."""
+    sinhw_0: float | None = None
+    sinhw_1: float | None = None
+    sinhw_ext: float | None = None
+
+    def to_dict(self):
+        return {key: value for key, value in asdict(self).items() if value is not None}
 
 
 @dataclass(frozen=True)
@@ -69,6 +91,8 @@ class NeuralRun:
     batch_size: int
     resume_mode: str
     zero_initial_field: bool = False
+    residual_weighting: str = "mp01"
+    sampling_widths: SamplingWidths = SamplingWidths()
 
     def to_dict(self) -> dict[str, Any]:
         """Expanded scientific contract suitable for JSON checkpoint metadata."""
@@ -80,13 +104,14 @@ class NeuralRun:
             "geometry": self.geometry.to_dict(),
             "physics": self.physics.to_dict(),
             "ansatz": self.ansatz.to_dict(),
-            "loss": self.loss.to_dict(),
+            "loss": {**self.loss.to_dict(), "residual_weighting": self.residual_weighting},
             "architecture": {
                 "kind": "multipatch_branch_trunk",
                 "activation": "tanh",
-                "stages": [asdict(stage) for stage in self.stages],
+                "stages": [stage.to_dict() for stage in self.stages],
             },
-            "collocation": {"sampling": "cell_centered", **asdict(self.collocation)},
+            "collocation": {"sampling": "cell_centered", **asdict(self.collocation),
+                            **self.sampling_widths.to_dict()},
             "training": {
                 "optimizer": _optimizer_name(self.stages),
                 "seed": self.seed,
@@ -119,7 +144,7 @@ def _positive_int(table: Mapping[str, Any], key: str, section: str) -> int:
     return value
 
 
-def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
+def _stage(table: Mapping[str, Any], index: int, outer_radius=float("inf")) -> NeuralStage:
     section = f"architecture.stages[{index}]"
     if not isinstance(table, dict):
         raise ValueError(f"{section} must be a table")
@@ -128,9 +153,10 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         "lbfgs_line_search",
     }
     lm_fields = {"lm_steps", "lm_directions", "lm_damping", "lm_max_trials"}
+    shell_fields = {"shell_radii", "shell_moment_weight", "shell_ntheta"}
     basis_fields = {"n_core", "n_outer", "k_full", "k_max", "core_max", "omega", "c06_guard", "c06_profile_radial"}
     config._check_keys(table, section, {"width", "depth", "rank", "scale", "steps", "learning_rate"},
-                       lbfgs_fields | lm_fields | basis_fields | {"max_seconds", "readout_steps", "readout_cutoff", "feature_map", "gauss_moment_weight", "m_max", "zero_trunk_head"})
+                       lbfgs_fields | lm_fields | basis_fields | shell_fields | {"max_seconds", "readout_steps", "readout_cutoff", "feature_map", "gauss_moment_weight", "m_max", "zero_trunk_head"})
     scale = config._require_float(table, "scale", section)
     learning_rate = config._require_float(table, "learning_rate", section)
     if min(scale, learning_rate) <= 0:
@@ -218,6 +244,20 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
             raise ValueError(f"{section}.width must give every Fourier channel at least one hidden unit")
     elif "m_max" in table:
         raise ValueError(f"{section}.m_max applies only to fourier_output stages")
+    if shell_fields.intersection(table):
+        if feature_map != "c06_tensor" or m_max or steps:
+            raise ValueError(f"{section} shell moments require a frozen m=0 C06 tensor readout")
+        radii = table.get("shell_radii")
+        if not isinstance(radii, list) or not radii or not all(
+            isinstance(r, (int, float)) and not isinstance(r, bool) and math.isfinite(r)
+            and 0 < r <= outer_radius for r in radii
+        ):
+            raise ValueError(f"{section}.shell_radii must be positive finite radii inside the Robin sphere")
+        basis["shell_radii"] = tuple(map(float, radii))
+        basis["shell_ntheta"] = _positive_int(table, "shell_ntheta", section)
+        basis["shell_moment_weight"] = config._require_float(table, "shell_moment_weight", section)
+        if basis["shell_moment_weight"] <= 0 or basis["shell_ntheta"] < 2:
+            raise ValueError(f"{section} shell moments require positive weight and at least two polar nodes")
     zero_trunk_head = (
         config._require_bool(table, "zero_trunk_head", section) if "zero_trunk_head" in table else False
     )
@@ -269,6 +309,7 @@ def load(path: str | Path) -> NeuralRun:
             "collocation",
             "training",
         },
+        {"loss"},
     )
     if (
         config._require_int(doc, "schema_version", "root") != 1
@@ -284,6 +325,14 @@ def load(path: str | Path) -> NeuralRun:
             "the neural pilot requires the scaled first-order Robin operator"
         )
 
+    residual_weighting = "mp01"
+    if "loss" in doc:
+        loss = config._require_mapping(doc, "loss")
+        config._check_keys(loss, "loss", {"residual_weighting"})
+        residual_weighting = loss["residual_weighting"]
+        if residual_weighting not in ("mp01", "c06_cylindrical_axis_balanced"):
+            raise ValueError("unsupported multipatch neural loss.residual_weighting")
+
     arch = config._require_mapping(doc, "architecture")
     config._check_keys(arch, "architecture", {"kind", "activation", "stages"})
     if arch["kind"] != "multipatch_branch_trunk" or arch["activation"] != "tanh":
@@ -292,11 +341,16 @@ def load(path: str | Path) -> NeuralRun:
         )
     if not isinstance(arch["stages"], list) or not arch["stages"]:
         raise ValueError("architecture.stages must be a nonempty array of tables")
-    stages = tuple(_stage(table, i) for i, table in enumerate(arch["stages"]))
+    stages = tuple(_stage(table, i, science.geometry.AMAX) for i, table in enumerate(arch["stages"]))
 
     col = config._require_mapping(doc, "collocation")
     counts = ("ball_n0", "ball_n1", "ext_n0", "ext_n1", "n_phi")
-    config._check_keys(col, "collocation", {"sampling", *counts})
+    width_keys = ("sinhw_0", "sinhw_1", "sinhw_ext")
+    config._check_keys(col, "collocation", {"sampling", *counts}, set(width_keys))
+    widths = {key: config._require_float(col, key, "collocation") for key in width_keys if key in col}
+    if any(width <= 0.0 for width in widths.values()):
+        raise ValueError("collocation radial sampling widths must be positive")
+
     if col["sampling"] != "cell_centered":
         raise ValueError("training collocation must be cell_centered")
     sizes = GridSizes(**{k: _positive_int(col, k, "collocation") for k in counts})
@@ -323,6 +377,8 @@ def load(path: str | Path) -> NeuralRun:
         physics=science.physics,
         ansatz=science.ansatz,
         loss=science.loss,
+        residual_weighting=residual_weighting,
+        sampling_widths=SamplingWidths(**widths),
         collocation=sizes,
         stages=stages,
         seed=seed,

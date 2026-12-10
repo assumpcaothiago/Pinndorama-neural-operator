@@ -120,6 +120,7 @@ def _build_offset_patch_meridian_grid(
     loss_cfg: config.LossConfig,
     *,
     cell_offset: float,
+    sampling_width: float | None = None,
 ) -> dict[str, Any]:
     """Build patch meridian grid at fractional cell offset ``cell_offset in (0, 1)``."""
 
@@ -141,7 +142,7 @@ def _build_offset_patch_meridian_grid(
         raise ValueError(f"unknown patch name: {patch!r}")
 
     r_1d, dr_1d, d2r_1d, srd_1d = coordinates.sinh_map_r_and_derivs(
-        s_1d, length=length, width=width
+        s_1d, length=length, width=width if sampling_width is None else sampling_width
     )
     sin_1d = np.sin(th_1d)
     cos_1d = np.cos(th_1d)
@@ -246,6 +247,9 @@ def get_grid_system(
     loss_cfg: config.LossConfig,
     *,
     kind: str = "train",
+    sinhw_0: float | None = None,
+    sinhw_1: float | None = None,
+    sinhw_ext: float | None = None,
 ) -> dict[str, Any]:
     """Build or reuse cached 3-patch meridian grids plus precomputed 5-angle source."""
 
@@ -259,59 +263,36 @@ def get_grid_system(
         int(n_phi),
         str(kind),
     )
+    widths = (sinhw_0, sinhw_1, sinhw_ext)
+    if any(w is not None for w in widths):
+        gkey += (widths,)
     cached_geom = _MERIDIAN_GRID_CACHE.get(gkey)
     if cached_geom is None:
-        if kind == "train":
-            patches = (
+        charts = (("ball_0", ball_n0, ball_n1, sinhw_0), ("ball_1", ball_n0, ball_n1, sinhw_1),
+                  ("ext", ext_n0, ext_n1, sinhw_ext))
+        if kind in ("train", "guard"):
+            shifted = kind == "guard"
+            patches = tuple(
                 coordinates.build_patch_meridian_grid(
-                    "ball_0", ball_n0, ball_n1, n_phi, geometry, physics.zPunc, loss_cfg, shifted=False
-                ),
-                coordinates.build_patch_meridian_grid(
-                    "ball_1", ball_n0, ball_n1, n_phi, geometry, physics.zPunc, loss_cfg, shifted=False
-                ),
-                coordinates.build_patch_meridian_grid(
-                    "ext", ext_n0, ext_n1, n_phi, geometry, physics.zPunc, loss_cfg, shifted=False
-                ),
+                    patch, nr, nt, n_phi, geometry, physics.zPunc, loss_cfg,
+                    shifted=shifted, sampling_width=width,
+                )
+                for patch, nr, nt, width in charts
             )
-            rob = coordinates.build_outer_robin_meridian(
-                ext_n1, n_phi, geometry, loss_cfg, shifted=False
-            )
+            rob = coordinates.build_outer_robin_meridian(ext_n1, n_phi, geometry, loss_cfg, shifted=shifted)
             phi_1d = coordinates.cell_centers_1d(-math.pi, math.pi, n_phi)
-        elif kind == "guard":
-            patches = (
-                coordinates.build_patch_meridian_grid(
-                    "ball_0", ball_n0, ball_n1, n_phi, geometry, physics.zPunc, loss_cfg, shifted=True
-                ),
-                coordinates.build_patch_meridian_grid(
-                    "ball_1", ball_n0, ball_n1, n_phi, geometry, physics.zPunc, loss_cfg, shifted=True
-                ),
-                coordinates.build_patch_meridian_grid(
-                    "ext", ext_n0, ext_n1, n_phi, geometry, physics.zPunc, loss_cfg, shifted=True
-                ),
-            )
-            rob = coordinates.build_outer_robin_meridian(
-                ext_n1, n_phi, geometry, loss_cfg, shifted=True
-            )
-            phi_1d = coordinates.midpoint_periodic_1d(
-                coordinates.cell_centers_1d(-math.pi, math.pi, n_phi), -math.pi, math.pi
-            )
+            if shifted:
+                phi_1d = coordinates.midpoint_periodic_1d(phi_1d, -math.pi, math.pi)
         elif kind == "audit":
-            # Disjoint 1/3-cell offset: strictly disjoint from both 1/2-cell train and 0/1-cell guard!
             off = 1.0 / 3.0
-            patches = (
+            patches = tuple(
                 _build_offset_patch_meridian_grid(
-                    "ball_0", ball_n0, ball_n1, n_phi, geometry, physics.zPunc, loss_cfg, cell_offset=off
-                ),
-                _build_offset_patch_meridian_grid(
-                    "ball_1", ball_n0, ball_n1, n_phi, geometry, physics.zPunc, loss_cfg, cell_offset=off
-                ),
-                _build_offset_patch_meridian_grid(
-                    "ext", ext_n0, ext_n1, n_phi, geometry, physics.zPunc, loss_cfg, cell_offset=off
-                ),
+                    patch, nr, nt, n_phi, geometry, physics.zPunc, loss_cfg,
+                    cell_offset=off, sampling_width=width,
+                )
+                for patch, nr, nt, width in charts
             )
-            rob = _build_offset_robin_meridian(
-                ext_n1, n_phi, geometry, loss_cfg, cell_offset=off
-            )
+            rob = _build_offset_robin_meridian(ext_n1, n_phi, geometry, loss_cfg, cell_offset=off)
             dphi = (2.0 * math.pi) / float(n_phi)
             phi_1d = (-math.pi + (np.arange(n_phi, dtype=np.float64) + off) * dphi).astype(
                 np.float64, copy=False
