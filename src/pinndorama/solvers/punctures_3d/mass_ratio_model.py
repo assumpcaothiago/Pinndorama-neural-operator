@@ -84,15 +84,21 @@ def _branch_transform(rank, slope):
     return centers, transform
 
 
-def branch_values(cfg, q):
-    """Evaluate a scalar or batched runtime branch input; the last axis is rank."""
-    q = jnp.asarray(q, dtype=config.jax_dtype())
-    low, high = _asymmetry(cfg.q_min), _asymmetry(cfg.q_max)
+@jax.jit
+def _branch_values(q, q_min, q_max, slope, centers, transform):
+    low, high = _asymmetry(q_min), _asymmetry(q_max)
     x = 2.0 * (_asymmetry(q) - low) / (high - low) - 1.0
-    centers, transform = _branch_transform(cfg.rank, cfg.branch_slope)
-    units = jnp.tanh(cfg.branch_slope * (x[..., None] - centers))
+    units = jnp.tanh(slope * (x[..., None] - centers))
     raw = jnp.concatenate((jnp.ones_like(x)[..., None], units), axis=-1)
-    return raw @ transform
+    valid = (q >= q_min) & (q <= q_max)
+    return jnp.where(valid[..., None], raw @ transform, jnp.nan)
+
+
+def branch_values(cfg, q):
+    """Evaluate scalar or batched runtime ratios. Out-of-domain entries return NaN."""
+    q = jnp.asarray(q, dtype=config.jax_dtype())
+    return _branch_values(q, cfg.q_min, cfg.q_max, cfg.branch_slope,
+                          *_branch_transform(cfg.rank, cfg.branch_slope))
 
 
 def _effective(specs, stages, branch):
@@ -125,6 +131,8 @@ def _kernel(geometry, signature, rings):
 
 
 def _predict(cfg, stages, q, x0, x1, phi, rings):
+    if isinstance(q, (int, float, np.number)) and not cfg.q_min <= q <= cfg.q_max:
+        raise ValueError(f"bare-mass ratio must be in [{cfg.q_min}, {cfg.q_max}]")
     signature = tuple(tuple(sorted(s.items())) for s in cfg.run.architecture.stages[:len(stages)])
     branch = branch_values(cfg, q)
     if branch.ndim != 1:
@@ -224,11 +232,12 @@ def load(cfg, path, *, for_resume=False):
         immutable = ("dtype", "geometry", "physics", "ansatz")
         if meta.get("family") != _family(cfg) or any(meta.get(k) != current[k] for k in immutable):
             raise ValueError("incompatible mass-ratio physics, geometry, ansatz or branch")
-        if for_resume and (any(meta.get(k) != v for k, v in _hashes(cfg).items())
-                           or any(meta.get(k) != v for k, v in current.items())):
-            raise ValueError("incompatible mass-ratio restart configuration")
         count, completed, sweep = (meta[k] for k in ("stage_count", "completed_stages", "sweep"))
         _check_progress(cfg, count, completed, sweep, meta["history"])
+        if for_resume and completed < count:
+            if (any(meta.get(k) != v for k, v in _hashes(cfg).items())
+                    or any(meta.get(k) != v for k, v in current.items())):
+                raise ValueError("incompatible mass-ratio restart configuration for active sweep")
         stages, expected = [], {"metadata_json"}
         for i in range(count):
             if not checkpoint._stage_immutable_match(meta["architecture"]["stages"][i], cfg.run.architecture.stages[i]):

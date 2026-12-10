@@ -1,8 +1,5 @@
 """Check branch inputs, public fields, and lossless mass-family checkpoints."""
 from dataclasses import replace
-import json
-
-import jax
 import numpy as np
 import pytest
 
@@ -32,6 +29,7 @@ def test_ratio_and_conditioned_neural_branch(cfg):
     assert np.linalg.cond(branch) < 10
     with pytest.raises(ValueError, match="ratio"):
         family.physics_for_ratio(cfg, cfg.q_max + 0.1)
+    assert np.isnan(family.branch_values(cfg, np.array([cfg.q_max + .1]))).all()
 
 
 def test_stage_and_sweep_checkpoint_forward(cfg, tmp_path):
@@ -76,6 +74,7 @@ def test_stage_and_sweep_checkpoint_forward(cfg, tmp_path):
     family.load(changed, active_path)
     with pytest.raises(ValueError, match="restart"):
         family.load(changed, active_path, for_resume=True)
+    family.load(changed, prefix_path, for_resume=True)
     with pytest.raises(ValueError, match="branch"):
         family.load(replace(cfg, branch_slope=1.1), active_path)
     with pytest.raises(ValueError, match="progress"):
