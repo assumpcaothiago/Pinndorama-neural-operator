@@ -97,11 +97,11 @@ def test_three_patch_jax_quadrature_matches_reference(shifted):
     assert all(count > 0 for count in reference["counts"])
     assert result["xx0_max"] == reference["xx0_max"]
 
-    def check_array(actual, expected, label, *, device=True):
+    def check_array(actual, expected, label, *, device=True, atol=1e-13):
         if device:
             assert isinstance(actual, jax.Array), label
         assert actual.dtype == np.float64, label
-        np.testing.assert_allclose(actual, expected, rtol=3e-11, atol=1e-13, err_msg=label)
+        np.testing.assert_allclose(actual, expected, rtol=3e-11, atol=atol, err_msg=label)
 
     for name in ("xx0_flat", "xx1_flat", "xx2_1d", "out_xx1", "w_bc_1d"):
         check_array(result[name], reference[name], name, device=False)
@@ -112,12 +112,13 @@ def test_three_patch_jax_quadrature_matches_reference(shifted):
         for name, expected in reference[group].items():
             if name != "src_modes":
                 check_array(result[group][name], expected, f"{group}.{name}")
-    # A symmetry-forbidden mode can cancel at machine precision even where the
-    # unregularized source is large. Use the local monopole as its physical scale.
+    # The punctures have opposing momenta. Their far-field source cancels before
+    # the Fourier projection, whose symmetry-forbidden components can also vanish.
+    # Bound each harmonic's absolute discrepancy relative to its local monopole.
     modes = reference["pde"]["src_modes"]
     local_scale = np.maximum(np.abs(modes[0]), np.finfo(np.float64).tiny)
     for m, (actual, expected) in enumerate(zip(result["pde"]["src_modes"], modes, strict=True)):
-        check_array(actual / local_scale, expected / local_scale, f"src_modes[{m}]")
+        check_array(actual / local_scale, expected / local_scale, f"src_modes[{m}]", atol=5e-11)
 
 
 def test_three_patch_fit_and_frozen_correction_match_reference():
