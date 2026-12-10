@@ -812,3 +812,14 @@ cold_deeponet "$cfg" runs/gwj/GWJ-030A 503 3
 cold_deeponet "$cfg" runs/gwj/GWJ-030B 504 3
 cold_deeponet configs/punctures_3d/G07_deeponet_single.toml runs/gwj/GWJ-030C 503 1
 ```
+
+**A–C trained at `b3fe144dca98157d896d679bf8bc0b7e974fa383`.** Both multistage runs passed the development gate in about 46 s. Independent inspection found that the hidden weights of the physical-input branch stayed exactly at initialization in all six stages. Five branch output layers changed. The initial output projection was zero and every stage accepted at most one branch update, so the input-to-hidden gradient was zero on the only accepted update. The spatial readout accounted for over 99.7% of the weighted merit reduction. This limits what A/B demonstrate about training the network.
+
+**D–F follow-up, opened before launching D.** Change only the branch initialization to give the hidden weights a physical-field derivative at the first step. Matched hidden neurons with opposite output weights preserve the exact zero starting field. Repeat the same three-stage cold runs and single-stage time control. Check the physical residual before and after the branch fit, and measure changes in both the input-to-hidden weights and the output projection against each stage’s actual seeded initialization. Score the full trained network and frozen prefixes as above. Stop after the reserved checks and two repetitions of the fixed-case target.
+
+```bash
+cfg=configs/punctures_3d/G08_deeponet_hidden.toml
+cold_deeponet "$cfg" runs/gwj/GWJ-030D 503 3
+cold_deeponet "$cfg" runs/gwj/GWJ-030E 504 3
+cold_deeponet configs/punctures_3d/G09_deeponet_hidden_single.toml runs/gwj/GWJ-030F 503 1
+```

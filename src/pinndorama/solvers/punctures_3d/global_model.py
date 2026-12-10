@@ -58,6 +58,20 @@ def init_deeponet_stage(run, index, theta, eps):
     head = np.zeros((rank, model.readout_param_size(spec)))
     n_radial = model.stage_channel_slices(spec)[0][4]
     count = min(rank - 1, n_radial)
+    if run.global_operator.branch_hidden_start:
+        pairs = min(count, run.global_operator.width // 2)
+        if pairs == 0:
+            raise ValueError("branch_hidden_start requires a width of at least two")
+        # Paired hidden units have identical activations. Their exactly opposite
+        # unit weights give zero signal but independent, nonzero derivatives
+        # with respect to their two sets of trainable input weights and biases.
+        for i in range(count):
+            left = 2 * (i % pairs)
+            right = left + 1
+            branch["input_w"][:, right] = branch["input_w"][:, left]
+            branch["input_b"][right] = branch["input_b"][left]
+            branch["latent_w"][left, i + 1] = 1.
+            branch["latent_w"][right, i + 1] = -1.
     columns = np.linspace(0, n_radial - 1, count, dtype=int)
     head[np.arange(1, count + 1), columns] = 1.
     return {**branch, "head": head, "eps": np.asarray(eps, dtype=np.float64),

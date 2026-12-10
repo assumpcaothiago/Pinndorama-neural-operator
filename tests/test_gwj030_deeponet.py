@@ -11,8 +11,8 @@ from pinndorama.solvers.punctures_3d import config, global_fit, global_model, mu
 from pinndorama.solvers.punctures_3d_multipatch.jax_model import _physical_input
 
 
-def _small_run():
-    run = config.load(solver_config_dir("punctures_3d") / "G06_multistage_deeponet.toml")
+def _small_run(filename="G06_multistage_deeponet.toml"):
+    run = config.load(solver_config_dir("punctures_3d") / filename)
     spec = dict(run.architecture.stages[0], Nxx0=15, Nxx1=13, Nxx2=12,
                 n_core=3, n_outer=2, k_full=2, k_max=4, m_phi_max=2, steps=1)
     return replace(run, architecture=replace(run.architecture, stages=(spec, spec)))
@@ -33,9 +33,10 @@ def _native_merit(stage, grid):
                     np.linalg.norm(grid["w_bc_1d"][:, None] * state["bc_base"]))
 
 
-def test_branch_and_head_are_trained_on_equation_and_saved(tmp_path):
+@pytest.mark.parametrize("filename", ["G06_multistage_deeponet.toml", "G08_deeponet_hidden.toml"])
+def test_branch_and_head_are_trained_on_equation_and_saved(tmp_path, filename):
     config.enable_jax_x64()
-    run = _small_run()
+    run = _small_run(filename)
     spec = run.architecture.stages[0]
     theta = multistage.init_stage_trunk(spec, run.training.seed)
     initial = global_model.init_deeponet_stage(run, 0, theta, 1.0)
@@ -49,6 +50,13 @@ def test_branch_and_head_are_trained_on_equation_and_saved(tmp_path):
     assert diag["branch_norm_final"] < diag["branch_norm_start"]
     assert diag["branch_field_max_abs"] > 0.
     assert diag["branch_param_delta_l2"] > 0.
+    if run.global_operator.branch_hidden_start:
+        for key in ("input_w", "input_b", "latent_w", "latent_b"):
+            assert np.linalg.norm(trained[key] - initial[key]) > 0., key
+        mu = np.asarray(_physical_input(run.physics))
+        h0 = np.tanh(mu @ initial["input_w"] + initial["input_b"])
+        h1 = np.tanh(mu @ trained["input_w"] + trained["input_b"])
+        assert np.linalg.norm(h1 - h0) > 0.
     assert not np.array_equal(initial["head"], trained["head"])
     np.testing.assert_array_equal(theta, trained["theta"])
 
@@ -84,6 +92,12 @@ def test_branch_fit_is_opt_in_and_validated():
         config._load_global_operator({**raw, "branch_prefit": "true"}, path)
     with pytest.raises(ValueError, match="rank"):
         config._load_global_operator({**raw, "rank": 1}, path)
+    assert not config.load(path).global_operator.branch_hidden_start
+    assert config.load(directory / "G08_deeponet_hidden.toml").global_operator.branch_hidden_start
+    for invalid in ({"branch_prefit": False, "branch_hidden_start": True},
+                    {"branch_hidden_start": "true"}, {"width": 1, "branch_hidden_start": True}):
+        with pytest.raises(ValueError, match="branch_hidden_start"):
+            config._load_global_operator({**raw, **invalid}, path)
 
 
 def test_rejected_correction_has_zero_effective_field():

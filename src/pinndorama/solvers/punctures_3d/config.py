@@ -179,6 +179,7 @@ class GlobalOperator:
     patch_counts: tuple[tuple[int, ...], ...]
     max_fit_seconds: float | None = None
     branch_prefit: bool = False
+    branch_hidden_start: bool = False
 
 
 @dataclass(frozen=True)
@@ -741,7 +742,8 @@ def _load_global_operator(raw, path):
     """Import the selected unmodified C06 stages and declare the sampling arm."""
     _exact_keys(raw, section="global operator", required={
         "schema_version", "name", "science_config", "stage_count", "width", "rank", "sampling"
-    }, optional={"patch_config", "patch_counts", "readout_steps", "max_fit_seconds", "branch_prefit"})
+    }, optional={"patch_config", "patch_counts", "readout_steps", "max_fit_seconds",
+                 "branch_prefit", "branch_hidden_start"})
     if not isinstance(raw["name"], str) or not raw["name"].strip():
         raise ValueError("name must be a non-empty string")
     science_path = path.parent / raw["science_config"]
@@ -770,14 +772,21 @@ def _load_global_operator(raw, path):
     elif sampling != "native" or "patch_counts" in raw or "patch_config" in raw:
         raise ValueError("invalid global operator sampling or patch settings")
     branch_prefit = _boolean(raw.get("branch_prefit", False), "branch_prefit")
+    branch_hidden_start = _boolean(raw.get("branch_hidden_start", False), "branch_hidden_start")
+    if branch_hidden_start and not branch_prefit:
+        raise ValueError("branch_hidden_start requires branch_prefit")
+    width = _positive_int(raw["width"], "width")
+    if branch_hidden_start and width < 2:
+        raise ValueError("branch_hidden_start requires a width of at least two")
     rank = _positive_int(raw["rank"], "rank")
     if branch_prefit and rank < 2:
         raise ValueError("branch_prefit requires a rank of at least two")
     settings = GlobalOperator(
-        raw["science_config"], _positive_int(raw["width"], "width"), rank, sampling,
+        raw["science_config"], width, rank, sampling,
         raw.get("patch_config"), counts,
         _positive(raw["max_fit_seconds"], "max_fit_seconds") if "max_fit_seconds" in raw else None,
         branch_prefit=branch_prefit,
+        branch_hidden_start=branch_hidden_start,
     )
     return replace(base, name=raw["name"], source_path=path, schema_version=GLOBAL_OPERATOR_SCHEMA_VERSION,
                    architecture=replace(base.architecture, stages=stages), global_operator=settings)
