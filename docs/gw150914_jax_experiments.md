@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-011 cold runs A and B in progress. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-011A stage one accepted. Preparing the angular representation comparison. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -105,3 +105,12 @@ GWJ-010 completed 15:21 UTC. Compilation and six focused tests passed in 5.91 s.
 ## GWJ-011 — Cold conservation fit and neural width
 
 Opened 15:21 UTC. Pin `ba6283b90b8e0a1bbe706521a7a81509ab695c0b`. Use GWJ-009 cold commands, same zero field, original grid, seed and schedule. A uses `GWJ07_cold_moment.toml` (`OUT="$RUN/GWJ-011A"`) and the same active readout moment as GWJ-010 in each stage. B uses `GWJ08_wide.toml` (`OUT="$RUN/GWJ-011B"`) and changes width from 24 to 64 at fixed depth and branch rank. Run serially, score both stages and verify the stronger run on the 128 inner and full grid. Require improvement in the held-out inner field and document separate error changes for each stage. Compare A against GWJ-009, then B against A.
+
+GWJ-011A finished before the campaign resumed at 15:23 UTC. Cold elapsed through both scores was 19.87 s, peak trainer RSS 576 MiB. At the two stages the 96-grid field errors were 0.050323 and 0.067193. The corresponding 128-grid inner values were 0.050306 and 0.067171, full-domain values 0.0014129 and 0.0012363. Stage one is the best verified checkpoint. Retain `runs/gwj/GWJ-011A/checkpoint_stage_01.npz`, SHA-256 `06603bf4e49dd35893b1d05bb28cb64374b7ae68f3a7b091a5e5f89f46b9e6d6`. Reject stage two for the inner target (`108cb331f1d50b09d82bf7e62e8aec788bf8b22fe6072d2a54c1f8033b6b0a6e`). GWJ-011B had no process or output at resumption and was deferred before launch at the user's direction to prioritize angular structure.
+
+| GWJ-011A stage | Core 0 | Overlap 0 | Core 1 | Overlap 1 | Near exterior | PDE norm | Robin norm | Refined flux / source |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | .02977 | .09955 | .04189 | .02343 | .04897 | .14897 | 4.52e-8 | .0398533 / .0396808 |
+| 2 | .02895 | .06321 | .06234 | .09716 | .06451 | .14556 | 5.24e-8 | .0398455 / .0396714 |
+
+The independent flux check used GWJ-006's command for each stage file at both refinements; the stage-one 72-grid flux/source was .0398613/.0396781. Independent shell projection on the earlier GWJ-010 by capacity identified a largely axisymmetric axial dipole in the near exterior at radii 8–14. That result motivates reporting radial/flux and regional errors alongside the azimuthal test; it predates the stronger GWJ-011A parent. Next compare a single Cartesian correction with an explicit regular Fourier-output correction from this same stage-one file. Then compare optimizer schedules on the winning representation from that same parent.

@@ -52,6 +52,12 @@ Fit using the equation and boundary data. TwoPunctures values score the checkpoi
 
 ## 3. Choose the optimizer by time to accuracy
 
+### GW150914 angular and optimizer comparisons
+
+From the best verified field checkpoint, append one correction with the current Cartesian trunk and one with a learned Fourier-output trunk. Use the same parent bytes, seed, physical loss, collocation, and optimizer. Match trainable parameter counts, effective readout sizes and elapsed local time as closely as practical. Each chart predicts radial and polar amplitudes on a common azimuth. Enforce regularity of every mode at the axis and chart centers before differentiating the blended field in the full nonlinear equation. Score every stage against TwoPunctures, including both overlaps, both cores and the near exterior. Record the monopole flux and source integral separately.
+
+Take the better correction architecture into a second same-parent comparison. Compare the current optimizer with a variable-projection and Levenberg–Marquardt fit of the active hidden features, followed by readout-only corrections on a frozen prefix. Report the exact optimized subspace, nonlinear readout solves, training time and achieved field errors. Use the development grid for selection. Verify promising checkpoints on the historical C06 grid and score the full domain separately. The fixed-case benchmark remains the C06 field error of `7.55e-7`. The two independent cold runs and the readiness and stall criteria below still govern handoff.
+
 Start the **new local pilot with JIT-compiled Adam and zero SSBroyden steps**. This is a proposed pilot-specific optimizer schedule. The existing dense PINN paths provide the Adam-to-vendored-SSBroyden control. The existing multipatch TOMLs drive a different, NumPy variable-projection trainer, so changing its Adam step count does not implement the neural experiment. [Dense JAX trainer](../src/pinndorama/solvers/punctures_3d/train.py) · [Multipatch trainer](../src/pinndorama/solvers/punctures_3d_multipatch/multistage.py)
 
 If Adam plateaus before the accuracy target, start two short continuations from the **same checkpoint** and give them equal wall time. Compare more Adam with a deterministic limited-memory quasi-Newton finish such as L-BFGS on the active stage. Vendored SSBroyden is also a candidate if the active parameter count makes a short local trial practical. Select the schedule by time to the next verified reduction in field error. Record the optimizer and step counts in each checkpoint.
