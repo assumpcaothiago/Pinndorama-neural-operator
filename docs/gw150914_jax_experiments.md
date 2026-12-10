@@ -1150,3 +1150,20 @@ The 1e-5 joint field-and-mass criterion passed on two of the three binaries. All
 Independent review reproduced the fitted coefficients to 9.9e-20 and the public field at 815 points to 4.32e-14 on validation binary 17. The reconstructed bare masses agreed to 3.33e-16. On a third integration grid the flux/source mismatch there fell from −2.81e-5 to −7.88e-8. The shifted-grid Hamiltonian-plus-Robin norm changed from 3.802e-4 to 3.800e-4. A separate fresh-process check at the reserved edge verified the ordinary four-input CLI and focal identities. These checks and the scalar-floor calculation are in `runs/gwj/GWJ-037/review/`.
 
 A direct weighted projection using all 925,312 inner edge points gave an optimal scalar of 0.9999957415706917 and minimum relative L2 of 1.42687162427494e-5, agreeing with the independent two-norm calculation. The full repository test rerun with bytecode kept outside the vendored source passed 321 tests. The same two historical NRPyElliptic build tests failed because their C source directories are absent. An earlier run also detected generated Python bytecode inside the checksum tree; moving that cache outside the tree restored the vendor integrity check. No vendored sources or checksums changed.
+
+## GWJ-038 — wide-domain spatial accuracy and sampling controls
+
+Opened 2026-12-10 23:46 UTC from `7475bb4574d4183e18b9018dcaeb2edb3204ecc3`. The active target is the regular field and both bare masses in a forward pass over the entire aligned-spin family, target ratio 1 to 10 and independent signed spins −0.9 to +0.9, at full separation 10 in units of the summed individual target masses. GWJ-037 supplies a regression control restricted to its original bounds. Start the wide solve from zero and retain its predecessor's verified JAX float64 field representation, ADM mass closure, nonlinear Hamiltonian residual and outer Robin condition.
+
+Compare the original three-patch sampling against changing the two balls' radial stretching at matched resolution. Fit spatial readouts independently at the first four configurations before attributing any error to parameter interpolation. The evaluation rows below give (target ratio, signed light spin, signed heavy spin). Transverse spins are zero.
+
+| Index | Role | Parameters |
+|---|---|---|
+| 0 | Equal-mass nonspinning control | (1, 0, 0) |
+| 1 | Intermediate development | (4, 0.45, −0.6) |
+| 2 | Extreme development | (10, 0.9, −0.9) |
+| 3 | Extreme development, reversed spins | (10, −0.9, 0.9) |
+| 4 | Reserved interior | (2.73, −0.37, 0.58) |
+| 5 | Reserved high-ratio edge | (9.37, −0.83, 0.73) |
+
+The six-row NRPyPN table is `runs/gwj/GWJ-038/pn_eval.json`, SHA-256 `9c3c09b888a0b74bc2529f9153d07f3f4db8d1e35daba7264b7e5e280d15f5a8`. Training uses equation data only. Independently converge the TwoPunctures targets from zero, measure reference resolution changes on difficult cases, and verify serialized fields at both foci. Score inner and full-domain volume-weighted L2, both cores and overlaps, near exterior, both bare masses, residual and flux. The shared operator must pass 1e-5 on the inner field and both masses at reserved inputs. A per-binary fit diagnoses spatial capacity and cannot satisfy the operator goal. Keep reserved field values out of development, and freeze a shared checkpoint before unsealing them.
