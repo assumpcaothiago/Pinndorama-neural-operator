@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-022 verification complete. Relative field error is 1.04401e-3 inside radius 15 on the historical C06 grid and 5.42741e-4 over the full domain on the same resolution. Training remains stopped. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-023 is comparing three GWJ-020-style second stages from the verified GWJ-022 checkpoint against original C06 stages one, two and five. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -349,3 +349,9 @@ for r in 15 1000000; do
     --radius "$r" --output "$OUT/dev128_r${r}.tsv"
 done
 ```
+
+## GWJ-023 — Repeat the GWJ-020 additive correction from GWJ-022
+
+Opened 2026-12-10 at 16:32 UTC. Use the explicit parent `$RUN/GWJ-022/checkpoint_final.npz` (SHA-256 `c305b8098b86e12d2cefc9faaa0d9eccd68b09d2ee13d7782e289b68e52e700b`). Three separate continuations each append one zero-initialized chartwise monopole stage to the same frozen first stage. The 81 effective radial coefficients, stage-two seed 504, four guarded readouts, branch inputs, cell centers, full nonlinear Hamiltonian residual, scaled Robin condition and C06 interior weighting are shared. A uses the equation and boundary alone, B adds the unit squared global Gauss defect, and C also adds the unit mean-squared shell defects at radii 8, 11 and 14. The three correction definitions match GWJ-020A/B/C. Neither reference field enters fitting. Select the arm with lowest development relative L2 inside r<15, retain its prefix if it regresses and report every arm on the common historical grid. Compare against the original two-stage checkpoint as well as stage one and the five-stage benchmark. Count training time from restart separately from parent training time.
+
+Run the normal train and dev score commands from GWJ-003 with `--resume-checkpoint "$RUN/GWJ-022/checkpoint_final.npz"`, outputs `GWJ-023A/B/C`, and configs `GWJ20_c06_weight_radial.toml`, `GWJ20_c06_weight_radial_moment.toml`, `GWJ20_c06_weight_radial_shell.toml`, respectively. For each child, run the GWJ-022 historical comparison at 256 × 256 × 64 over the full domain, with `checkpoint_stage_02.npz` as the neural model, and add `--c06-checkpoint "$H/checkpoint_stage_01.npz"` for the original second stage. Use the explicit r_lt_15 and all masks on that grid for the two aperture scores. Verify saved parent arrays, regional scores and physical flux using the GWJ-021 common quadratures.
