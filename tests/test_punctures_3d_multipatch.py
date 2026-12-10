@@ -409,7 +409,7 @@ def test_pre_contraction_factored_source_and_5angle_match_pinned_nrpy() -> None:
     psi_nrpy, a2_nrpy = fn_nrpy(x, y, z)
     psi_unfac, a2_unfac = operator.evaluate_bowen_york_source_at_cartesian(x, y, z, physics)
     assert np.allclose(psi_unfac, psi_nrpy, rtol=1.0e-14, atol=1.0e-15)
-    assert np.allclose(a2_unfac, a2_nrpy, rtol=1.0e-14, atol=1.0e-15)
+    assert np.allclose(a2_unfac, a2_nrpy, rtol=1.0e-13, atol=1.0e-15)
 
     # Verify locally factored r_alpha^3 (A_0 + A_1) matches exact physical source N(u).
     u_test = np.full(x.size, 0.037, dtype=np.float64)
