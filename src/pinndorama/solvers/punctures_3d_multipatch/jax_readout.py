@@ -58,7 +58,12 @@ def _readout_update(run, index, active):
     return apply, len(enabled) * (spec.width + bias_count)
 
 
-def _columns(fn, apply, active, xyz, size, chunk_size):
+def check_deadline(deadline):
+    if deadline is not None and time.monotonic() >= deadline:
+        raise TimeoutError("stage wall-clock budget exhausted")
+
+
+def _columns(fn, apply, active, xyz, size, chunk_size, deadline=None):
     """Differentiate the existing batched stage evaluator one spatial chunk at a time."""
     zero = jnp.zeros(size, dtype=jnp.float64)
 
@@ -68,6 +73,7 @@ def _columns(fn, apply, active, xyz, size, chunk_size):
 
     matrices = None
     for start in range(0, len(xyz), chunk_size):
+        check_deadline(deadline)
         points = xyz[start : start + chunk_size]
         n = len(points)
         if n < chunk_size:
@@ -93,6 +99,7 @@ def refine(
     chunk_size=64,
     svd_rel_cutoff=1e-10,
     max_backtracks=12,
+    deadline=None,
 ):
     """Refit the effective readout of a nonzero branch against the full training grid.
 
@@ -103,14 +110,15 @@ def refine(
     if steps < 1 or chunk_size < 1 or max_backtracks < 0 or not 0 < svd_rel_cutoff < 1:
         raise ValueError("invalid readout refinement settings")
     started = time.monotonic()
+    check_deadline(deadline)
     interior, boundary = grid
     spec = run.stages[index]
     apply, size = _readout_update(run, index, active)
     values, jets, robin = jax_model.make_stage_functions(
         run.geometry, run.physics, spec.scale
     )
-    du, dlap = _columns(jets, apply, active, interior["xyz"], size, chunk_size)
-    (db,) = _columns(robin, apply, active, boundary["xyz"], size, chunk_size)
+    du, dlap = _columns(jets, apply, active, interior["xyz"], size, chunk_size, deadline)
+    (db,) = _columns(robin, apply, active, boundary["xyz"], size, chunk_size, deadline)
     prefix = jax_fit._cache_prefix(run, previous, grid, chunk_size)
     bg, scale, prefactor = (
         interior[k] for k in ("psi_bg_scaled", "u_scale", "source_prefactor")
@@ -131,7 +139,7 @@ def refine(
                 solid_angle @ np.asarray(frozen_flux(frozen, boundary["xyz"]))
             )
         (surface_columns,) = _columns(
-            flux_fn, apply, active, boundary["xyz"], size, chunk_size
+            flux_fn, apply, active, boundary["xyz"], size, chunk_size, deadline
         )
         flux_jac = solid_angle @ surface_columns
         del surface_columns
@@ -171,6 +179,7 @@ def refine(
     history = []
     accepted = 0
     for _ in range(steps):
+        check_deadline(deadline)
         scaled_psi = bg + scale * fields[0]
         dsource = -7 * prefactor * scale / scaled_psi**8
 
@@ -198,6 +207,7 @@ def refine(
             increment += (float(flux_jac @ delta),)
         accepted_fraction = 0.0
         for backtrack in range(max_backtracks + 1):
+            check_deadline(deadline)
             fraction = 0.5**backtrack
             trial = tuple(
                 a + fraction * b for a, b in zip(fields, increment, strict=True)

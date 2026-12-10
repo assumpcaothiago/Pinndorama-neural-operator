@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-012C/D controls running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-012 completed. Width-24 Fourier selected for the optimizer comparison. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -133,3 +133,12 @@ GWJ-012A/B completed at 15:29 UTC. All 34 operator, neural, optimizer and histor
 Fourier reduced the parent's inner error by 20%, Cartesian worsened it by 61%. The C06-grid confirmation for Fourier was 0.039647 (parent 0.049504); both the historical and current TP60 files differed from TP72 by less than 6.31e-11 on that grid. The 128-grid full-domain metric favors Cartesian, which underlines the importance of choosing by the specified inner aperture. Both restored the monopole to within 0.5% on the independent fine grid. Checkpoint SHA-256 A `e6d945121ddb17a1a42fb11776493532fe0646c9edf1524bbf80ad94075ec197`; B `da95e71a27f90e59ec47e9f6763c9d83c960083441eebf5134083e3fe9c40eff`. Run a 75-column Fourier arm and a longer Cartesian control using the same parent to check the advantages in parameter count and runtime before comparing optimizers.
 
 C/D opened 15:30 UTC, pinned `0c39bc621fd86ed0122fcd2ab69d7a54bbdf03d3`. Both use the A/B commands and GWJ-011A stage-one parent. C uses `GWJ09_fourier_w20.toml` in `GWJ-012C`, reducing active width to 20 to match Cartesian's 75 readout columns. D uses `GWJ09_cartesian.toml` in `GWJ-012D` and adds `--adam-steps 3300`; its extra 1300 steps target the measured 2.92 s cold difference at the steady training rate. Record the achieved times. These are sensitivity controls for the comparison, and the original A/B keep the optimizer schedule identical. Use stage-two flux, regional/inner and full-domain scores for both.
+
+C/D completed 15:31 UTC. With 75 readout columns each, the narrower Fourier stage still beat Cartesian A but narrowly missed the parent. Giving Cartesian 3300 Adam updates yielded a 14.49 s cold pair against Fourier B's 15.64 s (7.4% shorter). It still lost to Fourier by a wide margin. These controls support selecting width-24 Fourier on the primary metric at this seed. Reducing Fourier width changes the random feature realization as well as capacity. C SHA-256 `d6511aa8bddb606dbb23312f8a12a7891fc8e80b19b87326fb51830297b863c1`, D `b00a97389fac37fdea18fcc09b11030ea1c25b0aa0c4fc623f8271d1c6f6551d`.
+
+| Arm | Inner | Core 0 | Overlap 0 | Core 1 | Overlap 1 | Near exterior | Inner 128 | Full 128 | Flux/source 144 | Cold s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GWJ-012C | 0.050648 | 0.0355755 | 0.10393 | 0.0314642 | 0.0167073 | 0.0495325 | 0.0506314 | 0.00224252 | 0.0398865/0.0397136 | 14.757 |
+| GWJ-012D | 0.0687783 | 0.0272186 | 0.0483152 | 0.0682185 | 0.114389 | 0.0640628 | 0.068755 | 0.000710508 | 0.0398235/0.0396494 | 14.487 |
+
+The next test compares Adam/readout and profiled LM on exactly B's representation, prefix, initial stage, physics and quadrature. Reuse the GWJ-012B result and rerun its command under the optimizer revision. Then test a frozen-hidden readout-only stage on both resulting prefixes. An azimuthal Parseval audit will partition the independent field error into measured m=0,1,2,>2 power. This evaluation-only diagnostic shares the scorer's region masks. Its three synthetic tests and CLI/compile checks passed during development; rerun from the pin.

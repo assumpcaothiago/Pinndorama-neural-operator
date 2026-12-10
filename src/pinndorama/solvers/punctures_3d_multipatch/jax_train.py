@@ -41,8 +41,16 @@ def train(run, output_dir, resume_checkpoint=None):
         previous = [(p, s.scale) for p, s in zip(stages, run.stages)]
         if active is None:
             active = _initial_stage(run, i)
+        phase_start = time.monotonic()
         active, fit = jax_fit.fit_stage(run, i, active, previous, train_rows)
-        if spec.readout_steps:
+        if spec.lm_steps:
+            from . import jax_varpro
+
+            deadline = phase_start + spec.max_seconds if spec.max_seconds is not None else None
+            active, fit["varpro_lm"] = jax_varpro.refine(
+                run, i, active, previous, train_rows, deadline=deadline,
+            )
+        elif spec.readout_steps:
             from . import jax_readout
 
             active, fit["readout"] = jax_readout.refine(

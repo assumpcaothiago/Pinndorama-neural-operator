@@ -255,6 +255,27 @@ def build_c06_evaluation_grid_3d(
     )
 
 
+def regional_meridian_masks(
+    grid: EvaluationGrid3D,
+    geometry: config.Geometry,
+    z_punc: float,
+) -> dict[str, np.ndarray]:
+    """Select full azimuthal rings for each region of the C06 field comparison."""
+    r_ext_2d = np.hypot(grid.rho_2d, grid.z_2d)
+    r0_2d = np.hypot(grid.rho_2d, grid.z_2d - float(z_punc))
+    r1_2d = np.hypot(grid.rho_2d, grid.z_2d + float(z_punc))
+
+    return {
+        "all": np.ones(grid.rho_2d.size, dtype=bool),
+        "r_lt_15": r_ext_2d < 15.0,
+        "core_0": r0_2d <= geometry.R1_0,
+        "annulus_0": (r0_2d > geometry.R1_0) & (r0_2d < geometry.R2_0),
+        "core_1": r1_2d <= geometry.R1_1,
+        "annulus_1": (r1_2d > geometry.R1_1) & (r1_2d < geometry.R2_1),
+        "exterior_near": (r_ext_2d < 15.0) & (r0_2d >= geometry.R2_0) & (r1_2d >= geometry.R2_1),
+    }
+
+
 def regional_error_metrics(
     prediction: np.ndarray,
     reference: np.ndarray,
@@ -263,23 +284,10 @@ def regional_error_metrics(
     z_punc: float,
 ) -> dict[str, dict[str, float]]:
     """Compute volume-weighted relative L2 and pointwise max_abs across spatial regions."""
-
     diff = prediction - reference
     n_mer = grid.rho_2d.size
     n_phi = grid.phi_1d.size
-    r_ext_2d = np.hypot(grid.rho_2d, grid.z_2d)
-    r0_2d = np.hypot(grid.rho_2d, grid.z_2d - float(z_punc))
-    r1_2d = np.hypot(grid.rho_2d, grid.z_2d + float(z_punc))
-
-    masks_2d = {
-        "all": np.ones(n_mer, dtype=bool),
-        "r_lt_15": r_ext_2d < 15.0,
-        "core_0": r0_2d <= geometry.R1_0,
-        "annulus_0": (r0_2d > geometry.R1_0) & (r0_2d < geometry.R2_0),
-        "core_1": r1_2d <= geometry.R1_1,
-        "annulus_1": (r1_2d > geometry.R1_1) & (r1_2d < geometry.R2_1),
-        "exterior_near": (r_ext_2d < 15.0) & (r0_2d >= geometry.R2_0) & (r1_2d >= geometry.R2_1),
-    }
+    masks_2d = regional_meridian_masks(grid, geometry, z_punc)
     diff_2d = diff.reshape(n_mer, n_phi)
     ref_2d = reference.reshape(n_mer, n_phi)
     w_2d = grid.weights.reshape(n_mer, n_phi)

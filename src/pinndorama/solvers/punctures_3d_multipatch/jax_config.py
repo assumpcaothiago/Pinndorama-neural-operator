@@ -30,6 +30,10 @@ class NeuralStage:
     feature_map: str = "local"
     m_max: int = 0
     zero_trunk_head: bool = False
+    lm_steps: int = 0
+    lm_directions: int = 0
+    lm_damping: float = 0.01
+    lm_max_trials: int = 0
     gauss_moment_weight: float = 0.0
 
 
@@ -91,6 +95,8 @@ def _optimizer_name(stages):
         parts.append("lbfgs")
     if any(stage.readout_steps for stage in stages):
         parts.append("readout")
+    if any(stage.lm_steps for stage in stages):
+        parts.append("lm")
     return "_".join(parts)
 
 
@@ -109,8 +115,9 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         "lbfgs_steps", "lbfgs_max_evals", "lbfgs_history", "lbfgs_gtol", "lbfgs_ftol",
         "lbfgs_line_search",
     }
+    lm_fields = {"lm_steps", "lm_directions", "lm_damping", "lm_max_trials"}
     config._check_keys(table, section, {"width", "depth", "rank", "scale", "steps", "learning_rate"},
-                       lbfgs_fields | {"max_seconds", "readout_steps", "readout_cutoff", "feature_map", "gauss_moment_weight", "m_max", "zero_trunk_head"})
+                       lbfgs_fields | lm_fields | {"max_seconds", "readout_steps", "readout_cutoff", "feature_map", "gauss_moment_weight", "m_max", "zero_trunk_head"})
     scale = config._require_float(table, "scale", section)
     learning_rate = config._require_float(table, "learning_rate", section)
     if min(scale, learning_rate) <= 0:
@@ -136,6 +143,15 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         if not 0 < cutoff < 1:
             raise ValueError(f"{section}.readout_cutoff must be between zero and one")
         readout["readout_cutoff"] = cutoff
+    lm = {}
+    if lm_fields.intersection(table):
+        if not readout or lm_fields.difference(table):
+            raise ValueError(f"{section} projected LM requires readout settings and all four lm_* fields")
+        for key in ("lm_steps", "lm_directions", "lm_max_trials"):
+            lm[key] = _positive_int(table, key, section)
+        lm["lm_damping"] = config._require_float(table, "lm_damping", section)
+        if lm["lm_damping"] <= 0:
+            raise ValueError(f"{section}.lm_damping must be positive")
     weight = 0.0
     if "gauss_moment_weight" in table:
         weight = config._require_float(table, "gauss_moment_weight", section)
@@ -177,6 +193,7 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         max_seconds=max_seconds,
         **lbfgs,
         **readout,
+        **lm,
     )
 
 
