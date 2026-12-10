@@ -707,3 +707,19 @@ for grid in historical refined; do
     --checkpoint "$parent" --checkpoint "$out/checkpoint_final.npz" "$@" --output "$check/$grid.json"
 done
 ```
+
+**Closed. Accept GWJ-028 as the new inner-accuracy prefix for this fixed binary.** The cold process completed in 6.43 s (4.62 s for the stage fit including 0.79 s to compute the pilot). Training and scoring used `604edf447487a0554a0e4adc32ca2e1275a2545b`. The final checkpoint is `runs/gwj/GWJ-028/checkpoint_final.npz`, SHA-256 `e1e56aa2cfe432b1e2fdb6946796d033516f2975b4cef79ff79530d822eaf4cd`. The 256 × 256 × 64 historical score used 925,440 points inside radius 15 and 4,194,304 in the full domain. The table uses volume-weighted relative L2 field error against the authenticated TP72 reference.
+
+| Checkpoint | r < 15 | Full domain | Core 0 | Overlap 0 | Core 1 | Overlap 1 | Near exterior |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| C06 stage 5 | 7.54807e-7 | 3.30310e-6 | 2.58609e-7 | 3.06183e-7 | 1.00892e-6 | 1.20201e-6 | 7.03970e-7 |
+| GWJ-027C residual-only | 1.46344e-6 | 4.44189e-6 | 4.48742e-7 | 6.86481e-7 | 1.48291e-6 | 2.11675e-6 | 1.43051e-6 |
+| GWJ-028 signed pilot | 7.41522e-7 | 3.30512e-6 | 2.58455e-7 | 3.04210e-7 | 1.00864e-6 | 1.19738e-6 | 6.87178e-7 |
+
+The historical inner error improved 1.760% versus stage five. Full-domain error rose 0.0611%, within the prespecified 1% tolerance. Both cores, both overlaps and the near exterior improved. On the separate 320 × 320 × 80 grid inside radius 15, the parent scored 7.58325e-7 and the new field scored 7.44752e-7, a 1.790% improvement on 1,805,920 points. This is one deterministic continuation from the original seed-503 prefix.
+
+The accepted update used the joint signed direction at one-quarter amplitude. The full and half steps failed the nonlinear training merit check. The signed target's relative physical-volume mismatch went from 1 to 0.98108 over 14,228 pilot rings. Weighted physics merit improved from 2.62343e-4 to 2.62225e-4, the shifted-grid merit from 2.64879e-4 to 2.64761e-4, and the combined norm from 3.71008e-4 to 3.67431e-4. On the independent physics audit, RMS JR_H went from 1.30073e-4 to 1.30018e-4 and outer Robin RMS rose from 4.44292e-7 to 4.45101e-7. The normalized source integral and outward-flux magnitude were 0.03979927906 and 0.03979758437, respectively. Their difference improved from +1.69690e-6 to +1.69468e-6.
+
+Independent review reproduced the historical inner score, verified the ten frozen prefix arrays and five descriptors, and confirmed all 288 sixth-stage trunk values and the residual scaling are identical to GWJ-027C. A fresh public reload agreed with the ring evaluator within 4.17e-17 on 208 inputs. The signed cosine between the actual stage increment and the missing field rose from 0.084 for GWJ-027C to 0.379 for GWJ-028. The accepted increment has only 4.92% of the norm of the missing field. The stage retained useful directional information, while the physics guard limited its amplitude. A future comparison could retain the signed objective and give the stage features with local support in radius and polar angle to improve the joint field/physics fit. No inference-time correction or pilot solve is required by the saved model.
+
+All 33 focused tests passed, including signed-row agreement with the forward field, normalization and fallback direction tests, configuration and resume validation, existing C06 multistage tests and the 3D float64 Adam-to-SSBroyden smoke. A separate small 15 × 16 × 10 integration check exercised the blended fallback under both physics guards. Changed Python modules compiled and the Git whitespace check passed. Historical evaluation with flux took 16.17 s; the separate inner-grid check took 6.52 s. The public-forward, alignment and independent flux audits are in `runs/gwj/GWJ-028-checks`.
