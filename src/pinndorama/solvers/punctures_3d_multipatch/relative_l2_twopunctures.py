@@ -138,23 +138,25 @@ def evaluate_tpspec01_cancellation_free(
         A = 1.0 + a_minus_1
         B = np.tan(0.5 * R - 0.25 * math.pi)
 
-        # Build Chebyshev polynomials T_0..T_{n-1} with 0.5 weight on j=0 matching NR chebev!
+        # Build Chebyshev polynomials T_0..T_{n-1} using T_0 = 1 during recurrence, then apply 0.5 weight on j=0 matching NR chebev.
         n_b = s1 - s0
         ta = np.empty((n_b, n1), dtype=np.float64)
-        ta[:, 0] = 0.5
+        ta[:, 0] = 1.0
         if n1 > 1:
             ta[:, 1] = A
             two_a = 2.0 * A
             for j in range(2, n1):
                 ta[:, j] = two_a * ta[:, j - 1] - ta[:, j - 2]
+        ta[:, 0] = 0.5
 
         tb = np.empty((n_b, n2), dtype=np.float64)
-        tb[:, 0] = 0.5
+        tb[:, 0] = 1.0
         if n2 > 1:
             tb[:, 1] = B
             two_b = 2.0 * B
             for j in range(2, n2):
                 tb[:, j] = two_b * tb[:, j - 1] - tb[:, j - 2]
+        tb[:, 0] = 0.5
 
         # Build Fourier basis matching TP_utilities.c::fourev!
         tf = np.empty((n_b, n3), dtype=np.float64)

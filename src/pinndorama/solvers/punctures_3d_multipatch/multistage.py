@@ -421,8 +421,10 @@ def streamed_qr_svd_factor(
 
     c_norms = np.sqrt(col_sq)
     max_col = float(np.max(c_norms)) if c_norms.size else 1.0
-    col_scale = np.maximum(c_norms, max(1.0e-12 * max_col, 1.0e-15))
-    inv_scale = 1.0 / col_scale
+    floor = max(1.0e-30 * max_col, 1.0e-300)
+    zero_mask = c_norms <= floor
+    col_scale = np.where(zero_mask, 1.0, c_norms)
+    inv_scale = np.where(zero_mask, 0.0, 1.0 / col_scale)
 
     if total_rows == 0:
         empty = np.zeros((0, 0), dtype=np.float64)
@@ -430,7 +432,7 @@ def streamed_qr_svd_factor(
         return empty, empty1, empty, empty1, col_scale
 
     # Pass 2: pre-allocated in-place incremental Householder QR (`mode="r"`).
-    chunk_cap = min(max(int(qr_chunk_rows), 64), 1024)
+    chunk_cap = max(int(qr_chunk_rows), 64)
     work_rows = n_cols + 1 + chunk_cap
     work = np.empty((work_rows, n_cols + 1), dtype=np.float64)
     n_cur = 0
@@ -938,8 +940,10 @@ def fit_single_stage(
 
         n_c = model.mode_channel_param_size(stage_spec, m_val)
         n_coupled = n_c if m_val == 0 else 2 * n_c
-        chunk_eff = min(max(qr_chunk_rows, 64), 1024)
+        chunk_eff = max(qr_chunk_rows, 64)
 
+        state_tr["res_list"].clear()
+        state_tr["dn_list"].clear()
         try:
             u_r, s_vals, vt_mat, qtr, col_scale = streamed_qr_svd_factor(
                 lambda: iter_coupled_mode_chunks_patch_streamed(
@@ -957,6 +961,7 @@ def fit_single_stage(
                 qr_chunk_rows=chunk_eff,
             )
         except np.linalg.LinAlgError:
+            state_tr = evaluate_residual_state(u_cur, lap_cur, bc_cur, train_grid, need_derivs=True)
             return False
 
         az_c_tr = model.azimuthal_trig_value(m_val, "cos", phi_tr)
@@ -1089,6 +1094,7 @@ def fit_single_stage(
 
         del u_r, s_vals, vt_mat, qtr, col_scale
         if best_choice is None:
+            state_tr = evaluate_residual_state(u_cur, lap_cur, bc_cur, train_grid, need_derivs=True)
             return False
 
         alpha = float(best_choice["alpha"])

@@ -9,6 +9,11 @@ import numpy as np
 import pytest
 
 from pinndorama.reproducibility.reference import load_solver_physics
+from pinndorama.reproducibility.twopunctures import (
+    TP_BINARY_HEADER,
+    TP_BINARY_MAGIC,
+    TP_BINARY_VERSION,
+)
 from pinndorama.solvers.punctures_3d_multipatch import (
     checkpoint,
     config,
@@ -17,6 +22,7 @@ from pinndorama.solvers.punctures_3d_multipatch import (
     model,
     multistage,
     operator,
+    relative_l2_twopunctures,
     ssbroyden_trainer,
 )
 
@@ -817,11 +823,11 @@ def test_streamed_qr_svd_matches_dense_on_rank_deficient_fixture() -> None:
 
     rng = np.random.default_rng(314)
     n_rows, n_cols = 430, 36
-    # Rank-28 matrix with widely varying column scales (1e-4 to 1e+5) + exact collinear columns.
+    # Rank-28 matrix with widely varying column scales (1e-9 to 1e+5) + exact collinear and zero columns.
     u_base = rng.normal(size=(n_rows, 28))
     v_base = rng.normal(size=(28, n_cols))
     a_dense = u_base @ v_base
-    col_scales_true = 10.0 ** np.linspace(-4.0, 5.0, n_cols)
+    col_scales_true = 10.0 ** np.linspace(-9.0, 5.0, n_cols)
     a_dense = a_dense * col_scales_true[None, :]
     a_dense[:, -1] = 3.0 * a_dense[:, 0] - 2.0 * a_dense[:, 5]
     a_dense[:, -2] = 0.0  # Exact zero column
@@ -831,18 +837,13 @@ def test_streamed_qr_svd_matches_dense_on_rank_deficient_fixture() -> None:
         for s0 in range(0, n_rows, 64):
             yield a_dense[s0 : s0 + 64], b_dense[s0 : s0 + 64]
 
-    u_r, s_vals, vt_mat, qtr, col_scale = multistage.streamed_qr_svd_factor(chunks, n_cols)
-    x_stream = multistage.solve_from_svd(
-        u_r, s_vals, vt_mat, qtr, col_scale, rel_ridge=1.0e-10, svd_rel_cutoff=1.0e-12
-    )
-    x_stream_pinv = multistage.solve_from_svd(
-        u_r, s_vals, vt_mat, qtr, col_scale, rel_ridge=0.0, svd_rel_cutoff=1.0e-12
-    )
-
-    # Dense equilibrated reference with identical nullspace truncation
+    # Dense equilibrated reference with unit-norm equilibration and identical nullspace truncation.
     cn = np.linalg.norm(a_dense, axis=0)
-    c_ref = np.maximum(cn, max(1.0e-12 * float(np.max(cn)), 1.0e-15))
-    u_d, s_d, vt_d = np.linalg.svd(a_dense / c_ref[None, :], full_matrices=False)
+    floor = max(1.0e-30 * float(np.max(cn)), 1.0e-300)
+    zero_mask = cn <= floor
+    c_ref = np.where(zero_mask, 1.0, cn)
+    a_eq_ref = np.where(zero_mask[None, :], 0.0, a_dense / c_ref[None, :])
+    u_d, s_d, vt_d = np.linalg.svd(a_eq_ref, full_matrices=False)
     smax = float(s_d[0])
     mask = s_d > 1.0e-12 * smax
     lam = 1.0e-10 * smax
@@ -853,9 +854,19 @@ def test_streamed_qr_svd_matches_dense_on_rank_deficient_fixture() -> None:
         vt_d.T @ (np.where(mask, 1.0 / np.where(mask, s_d, 1.0), 0.0) * (u_d.T @ b_dense))
     ) / c_ref
 
-    assert np.allclose(s_vals, s_d, rtol=1.0e-12, atol=1.0e-12)
-    assert np.allclose(x_stream, x_dense, rtol=1.0e-11, atol=1.0e-11)
-    assert np.allclose(x_stream_pinv, x_dense_pinv, rtol=1.0e-10, atol=1.0e-10)
+    for qr_chunk in (128, 4096):
+        u_r, s_vals, vt_mat, qtr, col_scale = multistage.streamed_qr_svd_factor(
+            chunks, n_cols, qr_chunk_rows=qr_chunk
+        )
+        x_stream = multistage.solve_from_svd(
+            u_r, s_vals, vt_mat, qtr, col_scale, rel_ridge=1.0e-10, svd_rel_cutoff=1.0e-12
+        )
+        x_stream_pinv = multistage.solve_from_svd(
+            u_r, s_vals, vt_mat, qtr, col_scale, rel_ridge=0.0, svd_rel_cutoff=1.0e-12
+        )
+        assert np.allclose(s_vals, s_d, rtol=1.0e-12, atol=1.0e-12)
+        assert np.allclose(x_stream, x_dense, rtol=1.0e-11, atol=1.0e-11)
+        assert np.allclose(x_stream_pinv, x_dense_pinv, rtol=1.0e-10, atol=1.0e-10)
 
 
 def test_coupled_2x2_mode_jvp_matches_full_3d_directional_derivative() -> None:
@@ -1244,3 +1255,93 @@ v_cycles = 2
     )
     assert sb["best_params"].dtype == np.float64
     assert math.isfinite(sb["best_loss"]) and sb["best_loss"] <= sb["initial_loss"] + 1.0e-12
+
+
+def test_evaluate_tpspec01_cancellation_free_matches_clenshaw_chebyshev(tmp_path: Path) -> None:
+    """Verify optional Python TPSPEC01 evaluator matches canonical Clenshaw chebev + fourev."""
+
+    n1, n2, n3 = 6, 6, 6
+    b = 5.0
+    rng = np.random.default_rng(202612)
+    coeffs = rng.normal(0.0, 0.35, size=(n3, n2, n1)).astype("<f8")
+
+    # Pack a valid version-1 TPSPEC01 binary with nonzero j >= 2 Chebyshev and Fourier modes.
+    physics_15 = (
+        0.5, 0.4, b,
+        0.09, 0.0, -0.001, -0.09, 0.0, 0.001,
+        0.0, 0.09, 0.0, 0.0, -0.09, 0.0,
+    )
+    spectral_6 = (1.0e-12, 1.0e-14, 1.0e-15, 0.52, 0.41, 0.99)
+    header_bytes = TP_BINARY_HEADER.pack(
+        TP_BINARY_MAGIC,
+        TP_BINARY_VERSION,
+        n1,
+        n2,
+        n3,
+        n1 * n2 * n3,
+        *physics_15,
+        *spectral_6,
+    )
+    tp_path = tmp_path / "synthetic.bin"
+    tp_path.write_bytes(header_bytes + coeffs.tobytes())
+
+    def _clenshaw_chebev(c_vec: np.ndarray, y: float) -> float:
+        dj = 0.0
+        djp1 = 0.0
+        for j in range(c_vec.size - 1, 0, -1):
+            djp2 = djp1
+            djp1 = dj
+            dj = 2.0 * y * djp1 - djp2 + float(c_vec[j])
+        return y * dj - djp1 + 0.5 * float(c_vec[0])
+
+    def _fourev(u_vec: np.ndarray, phi: float) -> float:
+        m_half = u_vec.size // 2
+        res = 0.5 * (float(u_vec[0]) + float(u_vec[m_half]) * math.cos(float(m_half) * phi))
+        for l_idx in range(1, m_half):
+            ang = float(l_idx) * phi
+            res += float(u_vec[l_idx]) * math.cos(ang) + float(u_vec[m_half + l_idx]) * math.sin(ang)
+        return res
+
+    pts = np.asarray(
+        [
+            [0.3, -0.4, 5.2],
+            [-1.7, 2.1, -3.4],
+            [6.4, 3.2, 1.5],
+            [0.0, 0.0, 7.25],
+            [4.0e4, -3.0e4, 8.66e4],
+        ],
+        dtype=np.float64,
+    )
+    pred = relative_l2_twopunctures.evaluate_tpspec01_cancellation_free(tp_path, pts)
+
+    expected = np.empty(pts.shape[0], dtype=np.float64)
+    for idx, (px, py, pz) in enumerate(pts):
+        xs, ys, zs = pz / b, px / b, py / b
+        rs = math.hypot(ys, zs)
+        rs2 = ys * ys + zs * zs
+        phi = math.atan2(zs, ys)
+        if phi < 0.0:
+            phi += 2.0 * math.pi
+        aux1 = 0.5 * (xs * xs + rs2 - 1.0)
+        aux2 = math.hypot(aux1, rs)
+        if aux1 >= 0.0:
+            plus_t = aux1 + aux2
+            minus_t = rs2 / plus_t if plus_t > 0.0 else 0.0
+        else:
+            diff_n = -aux1 + aux2
+            plus_t = rs2 / diff_n if diff_n > 0.0 else 0.0
+            minus_t = diff_n
+        X = math.asinh(math.sqrt(max(plus_t, 0.0)))
+        R = math.asin(min(1.0, math.sqrt(max(minus_t, 0.0))))
+        if xs < 0.0:
+            R = math.pi - R
+        a_minus_1 = (-4.0 * math.exp(-X)) / (1.0 + math.exp(-X))
+        A = 1.0 + a_minus_1
+        B = math.tan(0.5 * R - 0.25 * math.pi)
+        v_k = np.empty(n3, dtype=np.float64)
+        for k in range(n3):
+            v_j = np.array([_clenshaw_chebev(coeffs[k, j, :], A) for j in range(n2)], dtype=np.float64)
+            v_k[k] = _clenshaw_chebev(v_j, B)
+        expected[idx] = a_minus_1 * _fourev(v_k, phi)
+
+    assert np.allclose(pred, expected, rtol=1.0e-14, atol=1.0e-15)

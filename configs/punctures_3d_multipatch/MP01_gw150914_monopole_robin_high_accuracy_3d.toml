@@ -175,4 +175,4 @@ audit_Nxx2 = 36
 seed = 507
 anti_alias_guard = true
 save_stage_checkpoints = true
-qr_chunk_rows = 1024
+qr_chunk_rows = 4096
