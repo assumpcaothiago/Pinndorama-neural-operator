@@ -431,7 +431,8 @@ def streamed_qr_svd_factor(
 
     # Pass 2: pre-allocated in-place incremental Householder QR (`mode="r"`).
     chunk_cap = min(max(int(qr_chunk_rows), 64), 1024)
-    work = np.empty((n_cols + 1 + chunk_cap, n_cols + 1), dtype=np.float64)
+    work_rows = n_cols + 1 + chunk_cap
+    work = np.empty((work_rows, n_cols + 1), dtype=np.float64)
     n_cur = 0
     for j_chunk, b_chunk in chunk_factory():
         n_r = int(j_chunk.shape[0])
@@ -439,7 +440,7 @@ def streamed_qr_svd_factor(
             continue
         pos = 0
         while pos < n_r:
-            take = min(chunk_cap, n_r - pos)
+            take = min(work_rows - n_cur, n_r - pos)
             np.multiply(
                 j_chunk[pos : pos + take],
                 inv_scale[None, :],
@@ -448,8 +449,8 @@ def streamed_qr_svd_factor(
             work[n_cur : n_cur + take, n_cols] = b_chunk[pos : pos + take]
             n_cur += take
             pos += take
-            if n_cur >= n_cols + 1 + chunk_cap // 2 or pos == n_r:
-                r_out = np.linalg.qr(work[:n_cur, :], mode="r")
+            if n_cur == work_rows:
+                r_out = np.linalg.qr(work, mode="r")
                 n_cur = int(r_out.shape[0])
                 work[:n_cur, :] = r_out
                 del r_out
@@ -639,6 +640,12 @@ def iter_coupled_mode_chunks(
     yield j_rob, rhs_rob
 
 
+def _slice_pu(pu: Mapping[str, np.ndarray], s0: int, s1: int) -> dict[str, np.ndarray]:
+    """Return a zero-copy meridian sub-slice view of a partition-of-unity dict."""
+
+    return {k: v[s0:s1] for k, v in pu.items()}
+
+
 def iter_coupled_mode_chunks_patch_streamed(
     m: int,
     stage_spec: Mapping[str, Any],
@@ -651,41 +658,36 @@ def iter_coupled_mode_chunks_patch_streamed(
     *,
     qr_chunk_rows: int,
 ) -> Iterable[tuple[np.ndarray, np.ndarray]]:
-    """Build and stream ``(J_chunk, rhs_chunk)`` one patch at a time with zero basis retention."""
+    """Build and stream ``(J_chunk, rhs_chunk)`` in bounded meridian subchunks with zero basis retention."""
 
     n_c = model.mode_channel_param_size(stage_spec, m)
     if m == 0:
-        step = max(1, int(qr_chunk_rows))
+        step = min(max(1, int(qr_chunk_rows)), 512)
         for pg, proj in zip(grid["patches"], patch_projs):
-            u_b, l_b = operator.build_mode_blended_basis_on_meridian(
-                m, stage_spec, pg["pu"], geometry, z_punc
-            )
-            n_pts = int(u_b.shape[1])
+            n_pts = int(pg["r_local"].size)
             w_t = proj["w_tilde"]
             d_cc = proj["d_cc"]
             rhs_all = -proj["r_cos"]
             for s0 in range(0, n_pts, step):
                 s1 = min(s0 + step, n_pts)
-                j_blk = w_t[s0:s1, None] * (
-                    l_b[:, s0:s1].T + d_cc[s0:s1, None] * u_b[:, s0:s1].T
+                u_b, l_b = operator.build_mode_blended_basis_on_meridian(
+                    m, stage_spec, _slice_pu(pg["pu"], s0, s1), geometry, z_punc
                 )
+                j_blk = w_t[s0:s1, None] * (l_b.T + d_cc[s0:s1, None] * u_b.T)
+                del u_b, l_b
                 yield j_blk, rhs_all[s0:s1]
-            del u_b, l_b
         bc_rob = operator.build_mode_outer_robin_basis(
             m, stage_spec, grid["rob"], geometry, loss_cfg, z_punc=z_punc
         )
-        wb_t = rob_proj["wb_tilde"]
-        yield wb_t[:, None] * bc_rob.T, -rob_proj["rb_cos"]
+        j_rob = rob_proj["wb_tilde"][:, None] * bc_rob.T
         del bc_rob
+        yield j_rob, -rob_proj["rb_cos"]
         return
 
     # Coupled 2x2 (cos m phi, sin m phi) block of width 2 * n_c.
-    step = max(1, int(qr_chunk_rows) // 2)
+    step = min(max(1, int(qr_chunk_rows) // 2), 256)
     for pg, proj in zip(grid["patches"], patch_projs):
-        u_b, l_b = operator.build_mode_blended_basis_on_meridian(
-            m, stage_spec, pg["pu"], geometry, z_punc
-        )
-        n_pts = int(u_b.shape[1])
+        n_pts = int(pg["r_local"].size)
         w_t = proj["w_tilde"]
         d_cc = proj["d_cc"]
         d_ss = proj["d_ss"]
@@ -695,8 +697,11 @@ def iter_coupled_mode_chunks_patch_streamed(
         for s0 in range(0, n_pts, step):
             s1 = min(s0 + step, n_pts)
             k = s1 - s0
-            u_sub = u_b[:, s0:s1].T
-            l_sub = l_b[:, s0:s1].T
+            u_b, l_b = operator.build_mode_blended_basis_on_meridian(
+                m, stage_spec, _slice_pu(pg["pu"], s0, s1), geometry, z_punc
+            )
+            u_sub = u_b.T
+            l_sub = l_b.T
             wt_sub = w_t[s0:s1, None]
             j_blk = np.empty((2 * k, 2 * n_c), dtype=np.float64)
             rhs_blk = np.empty(2 * k, dtype=np.float64)
@@ -708,8 +713,8 @@ def iter_coupled_mode_chunks_patch_streamed(
             j_blk[k:, :n_c] = wt_sub * (d_cs[s0:s1, None] * u_sub)
             j_blk[k:, n_c:] = wt_sub * (l_sub + d_ss[s0:s1, None] * u_sub)
             rhs_blk[k:] = rs_all[s0:s1]
+            del u_b, l_b, u_sub, l_sub
             yield j_blk, rhs_blk
-        del u_b, l_b
 
     bc_rob = operator.build_mode_outer_robin_basis(
         m, stage_spec, grid["rob"], geometry, loss_cfg, z_punc=z_punc

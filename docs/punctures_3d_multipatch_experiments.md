@@ -35,6 +35,7 @@ MiB), and quantitative diagnostics.
 | E04 | `6140d96` | Blind Phase 2 ablations (cusp, `ext_mp`, `AMAX`, initial RSS profile) | 148.98 s | 2974.5 | `cusp_spec+ext_mp` cuts `r1<0.02` 9,100x; flagged QR/cache RSS >1 GB |
 | E05 | `5b29cee` | Post-optimization 25/25 suite + fresh-subprocess RSS profile | 5.46 s (tests) | 321.8–838.9 | 25/25 passed; `fast_s1` 322 MiB, `fast_s2` (`2*n_c=2040`) 839 MiB (<1 GB) |
 | E06 | `362cd60` | Initial blind fast prefixes (`MP01` multipole/monopole, `MP02` q=6) | 186–198 s | 1137–1308 *(gate)* | Blind `r<15` wRMS `1.03e-8`/`1.49e-8`; Stage 2 RSS > 950 MiB triggered patch-streamed QR re-plan |
+| E07 | `98a1297` | Patch-streamed QR `MP01` fast prefix + meridian-subchunk RSS/axisym probes | 141.3 s | 962.7 *(gate)* | `r<15` wRMS `6.23e-9`; flagged full-patch basis RSS (`~475 MiB`) & `m=2` over-tapering; subchunked `N=2300` QR+SVD = `481.4 MiB` |
 
 ---
 
@@ -122,3 +123,13 @@ MiB), and quantitative diagnostics.
 - **Diagnosis & Re-Plan Trigger:**
   1. **RSS Gate (`1137–1308 MiB > 950 MiB`):** `_solve_mode` kept the full 3-patch dense `basis_blocks` (`~270 MiB`) resident across `streamed_qr_svd_factor` and `np.linalg.svd`, plus retained Stage 1 meridian grids across Stage 2. Switching to patch-by-patch streaming (`iter_coupled_mode_chunks_patch_streamed`), memory-free training-delta contractions, inter-stage `clear_caches()`, and capping `n_coupled <= 1,850` eliminates basis retention during SVD.
   2. **Annulus Residual Bottleneck (`ann0/1 = 2.2–3.7e-8` vs `core0/1 = 1.2–1.6e-9`):** Per-harmonic audit of the blind `E06` checkpoint showed `m=0` held `99.7%` of the residual (`3.62e-6`) peaked at `r_1 = 2.87..3.00`, matching companion multipole truncation `(r_1 / (2 zPunc))^{l+1} = 0.287^9 = 1.3e-5` from `ext_mp_l_max = 8, ball_l_max = 12`. Raising `m=0` angular ceilings to `(ball_l=16, ext_l=20, ext_mp_l=12)` in Stage 2 and `(ball_l=20, ext_l=24, ext_mp_l=16)` in Stages 3–4 while tapering `m >= 1` radially and angularly both cuts peak RSS below `800 MiB` and suppresses the annulus truncation floor by `150x–20,000x`.
+
+### E07 — Patch-Streamed `MP01` Fast Prefix & Meridian-Subchunked RSS / Axisymmetric Probes (`98a1297`)
+
+- **Commit:** `98a1297` (`iter_coupled_mode_chunks_patch_streamed`, inter-stage `clear_caches()`, aggressive `m`-tapering `2/3` rad / `3/4` `l_max` for `m=1,2`).
+- **Blind Fast Prefix (`MP01_gw150914_3d.toml`):**
+  - Cold wall time `141.30 s` (`S1: 30.07 s / 374.8 MiB`, `S2: 110.52 s / 962.7 MiB` — exceeded `950 MiB` re-plan gate by `12.7 MiB`).
+  - Disjoint audit grid: `audit_L2 = 3.195e-6`, `robin_L2 = 2.639e-7`, `min_psi = 1.000001`, regional wRMS: `core_0 = 1.10e-9`, `annulus_0 = 1.03e-8`, `core_1 = 2.75e-9`, `annulus_1 = 1.60e-8`, `r<15 = 6.23e-9`, `full = 5.43e-9`, self-convergence `r<15 = 3.02e-5`.
+- **Diagnostic Findings (Read-Only on `98a1297`):**
+  1. **RSS root cause & subchunk fix:** Building `(u_b, l_b)` over all `9,700` exterior meridian points at once allocated `~475 MiB` transiently (`338 -> 710 -> 861 -> 963 MiB`). Slicing `pg["pu"]` into `<= 512`-point meridian subchunks cut standalone QR+SVD RSS at `N = 2,300` to **`481.4 MiB`** (`gesdd`, `2.83 s` SVD vs `26.38 s` `gesvd`) and full 2-stage RSS at `max_coupled = 2,304` to **`835.3 MiB`** (`core_0/1 wRMS = 1.95e-10 / 3.19e-10`, `robin_L2 = 1.38e-9`). Also identified a `2x` QR flush overhead in `streamed_qr_svd_factor` (`or pos == n_r` flushed Householder QR every `512` rows instead of waiting for the full `1024`-row buffer).
+  2. **`m = 2` tapering regression & Stage 1–4 axisymmetric progression:** Per-harmonic breakdown of `98a1297` showed `m = 0` improved `2x` (`3.62e-6 -> 1.78e-6`, `rob 2.23e-10`), while aggressive `m = 1, 2` tapering caused `m = 2` to regress `8x` (`3.1e-7 -> 2.56e-6`, `rob 2.64e-7`). Axisymmetric 4-stage probe confirmed the current `sinhw_0/1 = (0.22, 0.20), sinhw_ext = 0.065` geometry outperforms wider ball / narrower exterior stretches by `15–40x` and drives blind residuals down to `aud_L2 = 2.72e-7`, `core_0/1 wRMS = 3.5e-11`, `r<15 wRMS = 1.34e-9` across Stages 1–4.

@@ -232,10 +232,10 @@ def _taper_radial_for_m(n_val: int, m: int, *, min_val: int = 4) -> int:
     if m == 0:
         return int(n_val)
     if m <= 2:
-        return min(int(n_val), max(min_val, (2 * int(n_val) + 1) // 3))
+        return min(int(n_val), max(min_val, (7 * int(n_val) + 5) // 10))
     if m <= 4:
-        return min(int(n_val), max(min_val, (int(n_val) + 1) // 2))
-    return min(int(n_val), max(min_val, (2 * int(n_val) + 2) // 5))
+        return min(int(n_val), max(min_val, (3 * int(n_val) + 2) // 5))
+    return min(int(n_val), max(min_val, (int(n_val) + 1) // 2))
 
 
 def _taper_lmax_for_m(l_max: int, m: int) -> int:
@@ -246,6 +246,8 @@ def _taper_lmax_for_m(l_max: int, m: int) -> int:
     if l_max < m or m == 0:
         return l_max
     if m <= 2:
+        return max(m, min(l_max, (4 * l_max + 3) // 5))
+    if m <= 4:
         return max(m, min(l_max, (3 * l_max + 2) // 4))
     return max(m, min(l_max, (2 * l_max + 1) // 3))
 
