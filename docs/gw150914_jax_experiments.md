@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** Prioritizing sampling geometry and fewer collocation points. GWJ-021A repeats the profiled stage with 16 azimuths. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-021A retained the field at two-thirds of the point count. Running radial reallocation and sampling-only sinh controls. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -264,3 +264,11 @@ GWJ-019C accepted a +.005 log dilation, changing every radial slope by +.50125% 
 ## GWJ-021 — Three-patch sampling before further objective or optimizer changes
 
 Per research direction, defer the queued GWJ-020 corrections and any change in objective until grid selection. Start with the same GWJ-019C trained-stage recipe, including seed, features, hidden dilation search, physical weights and guard. Record counts of active points after chart coverage, radial spacing near each puncture, through each overlap and in the r=8–14 exterior shell. Score fields on the existing independent grids. A pure sampling change must leave the pointwise network, PDE, physical weight q, Robin condition and reference grids invariant. GWJ-021A pin `67d58bbe66f779999f3c2d65dcc5cbe33a0cfa52` starts from zero with `GWJ14_c06_profile.toml --Nxx2 16`, reducing only azimuth resolution from 24. This isolates point-budget savings while retaining the m≤4 bandwidth. Compare against GWJ-019C. Follow with collocation-only sinh reallocation on the same point budget; test a leaner grid if supported. The original C06 first stage used 221,184 primary interior points. Train and separate guard costs will be reported.
+
+GWJ-021A completed. Reducing azimuth from 24 to 16 cut the primary interior from 288,960 to 192,640 active points. The relative field error differed by 1.7e-9 on development. Fit time was 61.46 s versus 63.29 s for GWJ-019C. The meridian factorizations still have the same number of rows and columns. SHA-256 `5e83e0e5f42cc0d04d58a19657c93be4cb4f09be2caddbd7204694649e7dd432`.
+
+| Arm | Inner | Core 0 | Overlap 0 | Core 1 | Overlap 1 | Near exterior | Inner 128 | Full 128 | Flux/source 144 | Cold s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GWJ-021A | 0.0294624 | 0.0161748 | 0.0288112 | 0.00434846 | 0.0117701 | 0.0318208 | 0.0294638 | 0.0317655 | 0.0410583/0.0397766 | 65.334 |
+
+GWJ-021B/C pin `e1f370d0b1ea58c91e29bf503f5e41e4fbaeb928`. Run GWJ-003 from zero serially using `GWJ17_grid_reallocated.toml` then `GWJ17_grid_sinh.toml`. Both have 64 × 36 in each ball, 170 × 44 exterior and 16 azimuths, versus A's 80 × 36 and 144 × 44. The 192,320 points in B reallocate chart coverage at nearly constant cost. C changes only the ball sampling widths from .22/.20 to .20/.18 (exterior .065). All three use the original physical maps for the trunk, coverage, PDE and Robin weights, held-out TP grids and flux checks. Independent radial-slice analysis predicted largest shifted/train norm ratios of 1.27 (A), 2.18 (B), 1.01 (C), with the coarse failed GWJ-017 above 4e7. Check this prediction against the full coupled field. The optional C06-weight and finite-Robin shell-moment implementations at this pin remain off in GWJ-021. They passed native C06 parity, manufactured moment and held-out-grid tests in development. Compile the changed modules and run focused sampling/weight/shell tests at the pin.
