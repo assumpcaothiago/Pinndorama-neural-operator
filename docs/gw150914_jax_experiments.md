@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-010 global moment test running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-010 completed. Preparing cold conservation and width controls. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -99,3 +99,5 @@ GWJ-009 completed 15:19 UTC. Compilation and five configuration/training/reload 
 ## GWJ-010 — One physical integral constraint on the same readout
 
 Opened 15:20 UTC. Pin `15c8639b1b6145f2b9fb27a98b493ec9c84bf6e6`. Start from the stationary GWJ-007B third-stage readout. Preserve all hidden parameters, branch and prior stages. Add one residual row, 100 times [integrated nonlinear source plus outward flux] divided by 4π, to the same pointwise/Robin objective during the readout fit only. Use physical volume once across the charts and directly differentiate the finite-radius outer flux. No field labels enter. Run the GWJ-003 procedures with `GWJ06_moment.toml`, output `GWJ-010`, and `--resume-checkpoint "$RUN/GWJ-007B/checkpoint_final.npz"`. Compile jax_config.py, jax_readout.py, jax_moment.py, tests/test_gwj_moment.py and run `"$PY" -m pytest -q tests/test_gwj_{moment,readout,flux}.py`. Repeat 128-grid and refined flux checks from GWJ-007B. Require ≥90% independent defect reduction on both refinements and a field improvement on both grids, then inspect regional tradeoffs.
+
+GWJ-010 completed 15:21 UTC. Compilation and six focused tests passed in 5.91 s. The integral defect on the training grid fell from 0.018486 to 1.06e-6. Independently it fell from about 0.01828 to −0.000181 and −0.000170 on the two refinements, a 99% reduction. Inner field error fell from 0.39789 to 0.13061 (0.13057 at 128). Full-domain error fell from 0.45785 to 0.007864. Core 0 and 1 errors rose to 0.2234 and 0.1170, while near-exterior error fell to 0.1227. PDE norm 0.18597, Robin 3.31e-8, minimum ψ 1.00000066. The exterior improvement is real but it does not resolve the inner field. Incremental cold 9.18 s, peak RSS 534 MiB, final `47860e7e3ae4cddc6a693213afce8bcb5fd652cc362c2ae45e7b495fe555517d`. Next apply the same moment in the from-zero fit. Compare width 24 and 64 at fixed schedule to test whether limited trained spatial features explain the remaining regional error.

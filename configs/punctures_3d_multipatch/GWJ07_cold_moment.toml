@@ -1,0 +1,49 @@
+schema_version = 1
+name = "GW150914 three-patch JAX operator, cold flux-balanced two-stage neural fit"
+dtype = "float64"
+# Import only geometry, physics, ansatz and loss. The neural grid and optimizer
+# below apply independently of the spectral control's training settings.
+science_config = "MP01_gw150914_monopole_robin_3d.toml"
+
+[architecture]
+kind = "multipatch_branch_trunk"
+activation = "tanh"
+
+[[architecture.stages]]
+width = 24
+depth = 2
+rank = 12
+scale = 1.0
+steps = 2000
+learning_rate = 0.001
+readout_steps = 5
+readout_cutoff = 1e-10
+gauss_moment_weight = 10000.0
+feature_map = "two_center"
+
+[[architecture.stages]]
+width = 24
+depth = 2
+rank = 12
+scale = 0.1
+steps = 2000
+learning_rate = 0.0005
+readout_steps = 5
+readout_cutoff = 1e-10
+gauss_moment_weight = 10000.0
+feature_map = "two_center"
+
+[collocation]
+sampling = "cell_centered"
+ball_n0 = 20
+ball_n1 = 12
+ext_n0 = 36
+ext_n1 = 16
+n_phi = 12
+
+[training]
+optimizer = "adam_readout"
+seed = 507
+batch_size = 256
+resume_mode = "append"
+zero_initial_field = true
