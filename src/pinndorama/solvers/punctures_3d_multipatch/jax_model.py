@@ -19,14 +19,21 @@ def init_stage(
     *,
     depth: int = 2,
     zero_readout: bool = False,
+    feature_map: str = "local",
 ) -> dict:
     """Initialize tanh trunks and a branch that emits one readout per chart."""
     config.enable_jax_x64()
     if min(width, depth, rank) < 1:
         raise ValueError("width, depth and rank must be positive")
+    feature_widths = {"local": 4, "two_center": 6}
+    if feature_map not in feature_widths:
+        raise ValueError(f"unknown neural trunk feature_map {feature_map!r}")
     rng = np.random.default_rng(seed)
     params = {}
-    for name, inputs, outputs in (("branch", 15, 3 * rank), ("trunk", 4, rank)):
+    for name, inputs, outputs in (
+        ("branch", 15, 3 * rank),
+        ("trunk", feature_widths[feature_map], rank),
+    ):
         chart_shape = (3,) if name == "trunk" else ()
         dimensions = [inputs] + [width] * depth + [outputs]
         for layer, (n_in, n_out) in enumerate(zip(dimensions, dimensions[1:])):
@@ -80,6 +87,14 @@ def make_stage_functions(geometry, physics, scale: float = 1.0):
         directions = (lengths * inv)[:, None] * local
         reciprocal_radius = lengths * jnp.sqrt(inv)
         hidden = jnp.column_stack((directions, reciprocal_radius))
+        # The input width is a static part of the stage architecture. Deriving
+        # the dispatch here also covers frozen prefixes and mixed-stage audits.
+        input_width = params["trunk_0_w"].shape[1]
+        if input_width == 6:
+            lifts = reciprocal_radius[:2] * jnp.sqrt((1.0 + xyz @ xyz) / (1.0 + b * b))
+            hidden = jnp.concatenate((hidden, jnp.broadcast_to(lifts, (3, 2))), axis=1)
+        elif input_width != 4:
+            raise ValueError(f"unsupported neural trunk input width {input_width}")
         depth = len(params) // 4 - 1
         for layer in range(depth + 1):
             hidden = (
@@ -89,6 +104,10 @@ def make_stage_functions(geometry, physics, scale: float = 1.0):
             if layer < depth:
                 hidden = jnp.tanh(hidden)
         patch_raw = jnp.sum(coefficients * hidden, axis=1) / math.sqrt(hidden.shape[1])
+        if input_width == 6:
+            # A constant trainable patch readout can now represent the softened
+            # two-puncture monopole after division by the global envelope.
+            patch_raw = jnp.mean(lifts) * patch_raw
         weights = jax_operator.partition_weights(xyz, geometry, b)
         return scale * jnp.dot(weights, patch_raw)
 

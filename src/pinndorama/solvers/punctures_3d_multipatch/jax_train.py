@@ -31,6 +31,7 @@ def train(run, output_dir, resume_checkpoint=None):
                 spec.width,
                 spec.rank,
                 depth=spec.depth,
+                feature_map=spec.feature_map,
                 zero_readout=i > 0,
             )
         active, fit = jax_fit.fit_stage(run, i, active, previous, train_rows)
@@ -59,10 +60,13 @@ def train(run, output_dir, resume_checkpoint=None):
     digest = jax_checkpoint.save(
         run, stages, output / "checkpoint_final.npz", parent, history
     )
+    from .multistage import peak_rss_mib
+
     atomic_json(
         output / "audit_report.json",
         {
             "checkpoint_sha256": digest,
+            "peak_rss_mib": peak_rss_mib(),
             "history": history,
             "elapsed_seconds": time.perf_counter() - start,
         },

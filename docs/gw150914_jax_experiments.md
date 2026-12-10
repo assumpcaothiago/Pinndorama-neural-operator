@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-006 running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-006 completed. The learned exterior amplitude is too small. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -73,3 +73,5 @@ Opened 15:09 UTC. Tested revision `bf09dceab4a661d2ad60ff8e1664fabde207bccc`. Co
 ```bash
 "$PY" -m pinndorama.solvers.punctures_3d_multipatch.jax_flux --config "$CFG" --checkpoint "$RUN/$id/checkpoint_final.npz" --Nxx0 "$n" --Nxx1 "$((n*4/9))" --Nxx2 24 --output "$RUN/$id/flux_$n.json"
 ```
+
+GWJ-006 completed at 15:10 UTC. Compilation and seven operator/neural/readout/flux tests passed in 4.71 s. All 75 effective columns were retained; three updates were accepted. The actual full-grid training loss fell from 0.04485 to 0.04243 and the independent PDE norm to 0.20708, Robin 3.84e-8, minimum ψ 1.00000063. The inner field error improved substantially to 0.54127 (0.54129 on the 128 grid), full-domain error 0.55480. Incremental cold wall plus scoring 7.07 s; the original prefix cost remains additional. Checkpoint `d0de59ac44f9dd57916d4490a0a6a4deed71b17079ed29e7a4cd46dc4cce350e`. GWJ-003 source integral / outward-flux amplitude on the two refined grids was 0.040556 / 0.006773 and 0.040559 / 0.006772. For GWJ-006 it was 0.040380 / 0.017722 and 0.040383 / 0.017718. The flux deficit greatly exceeds its quadrature drift even with a small outer Robin residual. This supports adding two softened puncture-centered monopole features to the learned trunk; test that change against an otherwise identical new stage. The JAX operator, residual, sampling and boundary term carry forward unchanged.

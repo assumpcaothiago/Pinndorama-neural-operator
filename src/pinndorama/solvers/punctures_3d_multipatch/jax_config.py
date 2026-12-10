@@ -27,6 +27,7 @@ class NeuralStage:
     lbfgs_line_search: int = 12
     readout_steps: int = 0
     readout_cutoff: float = 1e-10
+    feature_map: str = "local"
 
 
 @dataclass(frozen=True)
@@ -104,7 +105,7 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         "lbfgs_line_search",
     }
     config._check_keys(table, section, {"width", "depth", "rank", "scale", "steps", "learning_rate"},
-                       lbfgs_fields | {"max_seconds", "readout_steps", "readout_cutoff"})
+                       lbfgs_fields | {"max_seconds", "readout_steps", "readout_cutoff", "feature_map"})
     scale = config._require_float(table, "scale", section)
     learning_rate = config._require_float(table, "learning_rate", section)
     if min(scale, learning_rate) <= 0:
@@ -138,7 +139,11 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         max_seconds = config._require_float(table, "max_seconds", section)
         if max_seconds <= 0:
             raise ValueError(f"{section}.max_seconds must be positive")
+    feature_map = table.get("feature_map", "local")
+    if feature_map not in ("local", "two_center"):
+        raise ValueError(f"{section}.feature_map must be local or two_center")
     return NeuralStage(
+        feature_map=feature_map,
         width=_positive_int(table, "width", section),
         depth=_positive_int(table, "depth", section),
         rank=_positive_int(table, "rank", section),

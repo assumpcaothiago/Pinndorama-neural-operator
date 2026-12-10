@@ -12,7 +12,7 @@ from . import checkpoint, jax_model
 FORMAT = "multipatch_jax_branch_trunk_v1"
 
 
-def _contract(run):
+def _contract(run, stage_count):
     return {
         "format": FORMAT,
         "dtype": "float64",
@@ -20,19 +20,26 @@ def _contract(run):
         "geometry": run.geometry.to_dict(),
         "ansatz": run.ansatz.to_dict(),
         "outer_robin_mode": run.loss.outer_robin_mode,
-        "features": "regular_cartesian_reciprocal_v1",
+        "features": (
+            "regular_cartesian_reciprocal_v1"
+            if all(s.feature_map == "local" for s in run.stages[:stage_count])
+            else "per_stage_feature_map_v1"
+        ),
     }
 
 
 def _shape_contract(spec):
-    return {name: getattr(spec, name) for name in ("width", "depth", "rank", "scale")}
+    return {
+        name: getattr(spec, name)
+        for name in ("width", "depth", "rank", "scale", "feature_map")
+    }
 
 
 def save(run, stages, path, parent, history):
     path = Path(path)
     meta = {
         "schema_version": 1,
-        "contract": _contract(run),
+        "contract": _contract(run, len(stages)),
         "stage_specs": [_shape_contract(s) for s in run.stages[: len(stages)]],
         "config": run.to_dict(),
         "source_config_sha256": checkpoint.sha256(run.source_path),
@@ -61,17 +68,22 @@ def load(run, path):
         if raw.dtype != np.uint8 or raw.ndim != 1:
             raise ValueError("invalid metadata encoding")
         meta = json.loads(raw.tobytes().decode())
-        if meta.get("schema_version") != 1 or meta.get("contract") != _contract(run):
-            raise ValueError("incompatible JAX model or physical configuration")
         specs = meta.get("stage_specs", [])
+        if meta.get("schema_version") != 1 or meta.get("contract") != _contract(
+            run, len(specs)
+        ):
+            raise ValueError("incompatible JAX model or physical configuration")
         if not specs or len(specs) > len(run.stages):
             raise ValueError("incompatible stage count")
         keys = {"metadata_json"}
         for index, (spec, stored) in enumerate(zip(run.stages, specs)):
-            if _shape_contract(spec) != stored:
+            # Checkpoints predating per-stage features always used four local inputs.
+            if _shape_contract(spec) != {"feature_map": "local", **stored}:
                 raise ValueError(f"incompatible architecture at stage {index + 1}")
             params = {}
-            template = jax_model.init_stage(0, spec.width, spec.rank, depth=spec.depth)
+            template = jax_model.init_stage(
+                0, spec.width, spec.rank, depth=spec.depth, feature_map=spec.feature_map
+            )
             for key, expected in template.items():
                 disk_key = f"stage_{index}_{key}"
                 keys.add(disk_key)
