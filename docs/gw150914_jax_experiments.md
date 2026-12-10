@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-021A retained the field at two-thirds of the point count. Running radial reallocation and sampling-only sinh controls. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-021B completed and the same-budget ball-width test is running. Exterior-width control specified. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -272,3 +272,7 @@ GWJ-021A completed. Reducing azimuth from 24 to 16 cut the primary interior from
 | GWJ-021A | 0.0294624 | 0.0161748 | 0.0288112 | 0.00434846 | 0.0117701 | 0.0318208 | 0.0294638 | 0.0317655 | 0.0410583/0.0397766 | 65.334 |
 
 GWJ-021B/C pin `e1f370d0b1ea58c91e29bf503f5e41e4fbaeb928`. Run GWJ-003 from zero serially using `GWJ17_grid_reallocated.toml` then `GWJ17_grid_sinh.toml`. Both have 64 × 36 in each ball, 170 × 44 exterior and 16 azimuths, versus A's 80 × 36 and 144 × 44. The 192,320 points in B reallocate chart coverage at nearly constant cost. C changes only the ball sampling widths from .22/.20 to .20/.18 (exterior .065). All three use the original physical maps for the trunk, coverage, PDE and Robin weights, held-out TP grids and flux checks. Independent radial-slice analysis predicted largest shifted/train norm ratios of 1.27 (A), 2.18 (B), 1.01 (C), with the coarse failed GWJ-017 above 4e7. Check this prediction against the full coupled field. The optional C06-weight and finite-Robin shell-moment implementations at this pin remain off in GWJ-021. They passed native C06 parity, manufactured moment and held-out-grid tests in development. Compile the changed modules and run focused sampling/weight/shell tests at the pin.
+
+GWJ-021B's cold error was .0292276 in 64.48 s. Its unchanged split (training/third-cell audit) gave strong residual norms consistent to about one percent. The development gain over A is small. Complete the regional and refined scoring before selecting a grid. Thirteen tests passed at the sampling implementation pin. The independent coverage diagnostic and its two specific tests are pinned at `65aa7d3cd148817cae7c5b2258d6d0c82690bdcd`. It reports stored/active PDE and Robin points for primary, guard and audit separately, distinct radial positions, physical gaps and exactly integrable compact probes around both punctures. The inherited staggered guard repeats its final radial shell; the third-offset audit is disjoint. Compact-probe agreement tests the rule's physical volume and does not measure PDE solution accuracy.
+
+GWJ-021D is a one-factor exterior map check following C. Use `GWJ17_grid_exterior.toml` and the same from-zero trained-stage recipe. The exterior sample-only sinh width .073 increases physical radial sampling density around the binary and the 8–14 shell relative to .065. Check the resulting shell locations and field error. Training physics, pointwise mapping of the branch–trunk field, objective and readout settings stay shared across these comparisons.
