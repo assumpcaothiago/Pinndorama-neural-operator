@@ -578,3 +578,33 @@ python -m pinndorama.solvers.punctures_3d.train --config "$TEN" \
     --output "$RUN/GWJ-026B/reserved.json"
 )
 ```
+
+### Azimuth-averaged field error after each C06 stage
+
+Evaluated the five archived C06 seed-503 cumulative checkpoints against the authenticated TwoPunctures 72 × 72 × 32 reference above. Each pixel gives the mean of `abs(u_stage - u_TP)` at 128 equispaced, cell-centered azimuths on one physical ring. The inner grid has 160 cylindrical-radius cells and 320 axial cells, with ring centers inside the sphere of radius 15. The exterior has 240 logarithmic radius bins from 15 to 10⁶ and 144 uniform polar-angle cells. Both fields are evaluated directly at each ring. Each figure shares one logarithmic error color scale across its five stages. The plotted quantity has the units of the regular field correction and uses no volume weighting.
+
+| Largest sampled ring-mean absolute error | Stage 1 | Stage 2 | Stage 3 | Stage 4 | Stage 5 |
+|---|---:|---:|---:|---:|---:|
+| Inner | 9.50e-4 | 9.87e-5 | 3.11e-6 | 2.45e-7 | 2.07e-7 |
+| Exterior | 6.37e-6 | 2.66e-7 | 5.05e-8 | 6.12e-8 | 4.69e-8 |
+
+An independent stage-five probe reproduced 9.16048e-10 at cylindrical radius 2 and z = 0 with 128 azimuths. Doubling the azimuth count gives 9.15774e-10 at that ring. A synthetic sign-changing field test checks the order of the absolute value and the average and the physical-to-native coordinate mapping.
+
+From the repository root, using the repository Python environment:
+
+```bash
+H=runs/punctures_3d_benchmarks/C06_seed503
+RUN=runs/gwj
+TP="$RUN/references/mp01_72x72x32"
+(
+  set --
+  for stage in 00 01 02 03 04; do
+    set -- "$@" --checkpoint "$H/checkpoint_stage_$stage.npz"
+  done
+  PYTHONPATH=src python -m pinndorama.solvers.punctures_3d.plot_azimuthal_error \
+    --config configs/punctures_3d/C06_multistage_3d.toml "$@" \
+    --tp-binary "$TP.bin" --tp-reference-config "$TP.tp_reference.toml" \
+    --inner-output "$RUN/C06-stage-error-maps/inner.png" \
+    --outer-output "$RUN/C06-stage-error-maps/outer.png"
+)
+```
