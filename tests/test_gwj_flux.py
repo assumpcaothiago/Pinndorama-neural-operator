@@ -1,11 +1,54 @@
 """Integral signs, finite-radius Robin discrepancy, and overlapping-chart coverage."""
 
+import json
 import math
+from dataclasses import asdict, replace
 
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
-from pinndorama.solvers.punctures_3d_multipatch import config, jax_flux, jax_grid
+from pinndorama._paths import solver_config_dir
+from pinndorama.solvers.punctures_3d_multipatch import (
+    checkpoint, config, jax_checkpoint, jax_config, jax_flux, jax_grid, jax_train,
+)
+
+
+def test_diagnostic_grid_config_changes_only_quadrature_counts(tmp_path):
+    folder = solver_config_dir("punctures_3d_multipatch")
+    model_path = folder / "GWJ01.toml"
+    grid_path = folder / "GWJ17_grid_sinh.toml"
+    model = jax_config.load(model_path)
+    donor = jax_config.load(grid_path)
+    grid = jax_flux.evaluation_grid_run(model, grid_path)
+    assert grid == replace(model, collocation=donor.collocation)
+    assert model.stages != donor.stages and model.sampling_widths != donor.sampling_widths
+    assert jax_flux.evaluation_grid_run(model, None) is model
+    for other in (
+        replace(model, geometry=replace(model.geometry, AMAX=model.geometry.AMAX / 2)),
+        replace(model, physics=replace(model.physics, P0_y=0.01)),
+    ):
+        with pytest.raises(ValueError, match="geometry and physics"):
+            jax_flux.evaluation_grid_run(other, grid_path)
+
+    config.enable_jax_x64()
+    params = [jax_train._initial_stage(model, 0)]
+    saved, out = tmp_path / "checkpoint.npz", tmp_path / "flux.json"
+    jax_checkpoint.save(model, params, saved, None, [])
+    jax_flux.main([
+        "--config", str(model_path), "--grid-config", str(grid_path),
+        "--checkpoint", str(saved), "--output", str(out),
+        "--Nxx0", "16", "--Nxx1", "11", "--Nxx2", "12",
+    ])
+    result = json.loads(out.read_text())
+    expected = jax_config.with_overrides(grid, Nxx0=16, Nxx1=11, Nxx2=12)
+    assert result["grid_config_sha256"] == checkpoint.sha256(grid_path)
+    assert result["config_sha256"] == checkpoint.sha256(model_path)
+    assert result["collocation"] == asdict(expected.collocation)
+    assert expected.collocation.ball_n0 == 6 and expected.collocation.ball_n1 == 9
+    metrics = jax_flux.measure(expected, params)
+    assert result["source_integral_over_4pi"] == metrics["source_integral_over_4pi"]
+    assert result["minus_outward_flux_over_4pi"] == metrics["minus_outward_flux_over_4pi"]
 
 
 def test_manufactured_poisson_monopole_with_nonzero_robin_defect():

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import math
 from pathlib import Path
 
@@ -13,6 +13,20 @@ import numpy as np
 
 from ...reproducibility.compare import atomic_json
 from . import checkpoint, jax_checkpoint, jax_config, jax_grid, jax_model, jax_tensor_evaluate, multistage, operator
+
+
+def evaluation_grid_run(run, grid_config):
+    """Copy diagnostic counts from a compatible case, keeping the checkpoint's field model.
+
+    Flux and shell integrals use the science geometry's original radial maps.
+    Training-only sampling widths never enter these integrations.
+    """
+    if grid_config is None:
+        return run
+    grid = jax_config.load(grid_config)
+    if run.geometry != grid.geometry or run.physics != grid.physics:
+        raise ValueError("diagnostic grid config must use the checkpoint geometry and physics")
+    return replace(run, collocation=grid.collocation)
 
 
 def source_monopole(patches, density):
@@ -102,19 +116,22 @@ def measure(run, stages):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--grid-config", type=Path, help="Use this config's collocation counts before resolution overrides.")
     parser.add_argument("--checkpoint", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     for key in ("Nxx0", "Nxx1", "Nxx2"):
         parser.add_argument(f"--{key}", type=int)
     args = parser.parse_args(argv)
-    run = jax_config.with_overrides(
-        jax_config.load(args.config), Nxx0=args.Nxx0, Nxx1=args.Nxx1, Nxx2=args.Nxx2,
+    run = jax_config.load(args.config)
+    grid_run = jax_config.with_overrides(
+        evaluation_grid_run(run, args.grid_config), Nxx0=args.Nxx0, Nxx1=args.Nxx1, Nxx2=args.Nxx2,
     )
     stages, _, digest = jax_checkpoint.load(run, args.checkpoint)
-    metrics = measure(run, stages)
+    metrics = measure(grid_run, stages)
     atomic_json(args.output, {
         "checkpoint_sha256": digest,
         "config_sha256": checkpoint.sha256(args.config),
+        "grid_config_sha256": checkpoint.sha256(args.grid_config or args.config),
         "physics": run.physics.to_dict(),
         **metrics,
     })

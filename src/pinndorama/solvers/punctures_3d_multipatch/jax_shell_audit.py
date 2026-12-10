@@ -12,7 +12,7 @@ from numpy.polynomial.legendre import leggauss, legvander
 
 from ...reproducibility.compare import atomic_json
 from ...reproducibility.twopunctures import assert_same_tp_physics, load_tp_reference_metadata
-from . import checkpoint, config, jax_checkpoint, jax_config, jax_grid, jax_tensor_evaluate, multistage, operator
+from . import checkpoint, config, jax_checkpoint, jax_config, jax_flux, jax_grid, jax_tensor_evaluate, multistage, operator
 from .relative_l2_twopunctures import evaluate_tpspec01_cancellation_free
 
 RADII = np.array([8.0, 10.0, 12.0, 14.0])
@@ -102,11 +102,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("config", "checkpoint", "tp-binary", "tp-reference-config", "output"):
         parser.add_argument(f"--{key}", required=True, type=Path)
+    parser.add_argument("--grid-config", type=Path, help="Use this config's collocation counts before resolution overrides.")
     parser.add_argument("--Nxx0", type=int, default=72, help="coarse exterior radial count")
     parser.add_argument("--Nxx1", type=int, default=32, help="coarse exterior polar count")
     parser.add_argument("--Nxx2", type=int, default=24, help="source azimuth count on both grids")
     args = parser.parse_args(argv)
     run = jax_config.load(args.config)
+    source_grid = jax_flux.evaluation_grid_run(run, args.grid_config)
     if RADII[-1] >= run.geometry.AMAX:
         parser.error("shells must lie inside the outer Robin sphere")
     ref = load_tp_reference_metadata(args.tp_reference_config, args.tp_binary)
@@ -115,7 +117,7 @@ def main(argv=None):
     levels = []
     for factor, ntheta, nphi in ((1, 32, 32), (2, 64, 48)):
         grid_run = jax_config.with_overrides(
-            run, Nxx0=factor * args.Nxx0, Nxx1=factor * args.Nxx1, Nxx2=args.Nxx2,
+            source_grid, Nxx0=factor * args.Nxx0, Nxx1=factor * args.Nxx1, Nxx2=args.Nxx2,
         )
         green = green_coefficients(grid_run, stages)
         dirs, mu, weights = shell_samples(ntheta, nphi)
@@ -142,6 +144,7 @@ def main(argv=None):
             candidates.append(l)
     atomic_json(args.output, {
         "config_sha256": checkpoint.sha256(args.config), "checkpoint_sha256": digest,
+        "grid_config_sha256": checkpoint.sha256(args.grid_config or args.config),
         "tp_binary_sha256": checkpoint.sha256(args.tp_binary),
         "tp_reference_sha256": checkpoint.sha256(args.tp_reference_config),
         "radii": RADII.tolist(), "radial_measure": RADIAL_WEIGHTS.tolist(),
