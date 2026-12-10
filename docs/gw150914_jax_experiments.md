@@ -823,3 +823,83 @@ cold_deeponet "$cfg" runs/gwj/GWJ-030D 503 3
 cold_deeponet "$cfg" runs/gwj/GWJ-030E 504 3
 cold_deeponet configs/punctures_3d/G09_deeponet_hidden_single.toml runs/gwj/GWJ-030F 503 1
 ```
+
+D–F use numerical revision `7a19ab3936016828292984458482598f17705bb8`. This changes the branch initialization and retains the full nonlinear Hamiltonian, shifted sample guard, outer Robin condition, stage rescaling, global field ansatz and readout optimizer from A–C. At each stage the branch can first adjust the amplitudes of three independent radial monopole features. Each accepted Gauss–Newton update must reduce both the training and shifted-grid physics norm. Then the branch is fixed and all angular channels in the rank-by-feature spatial readout can train. The tanh slopes and centers of the spatial trunk remain those drawn at initialization. Inference evaluates the saved branch, contracts it with the learned readout, and sums the scaled stage fields.
+
+The following example reproduces the reserved-grid comparison and public forward evaluation for D. Repeat with the matching config and checkpoint paths for the other arms. The independent refined inner check uses `320 320 80` at radius 15, and the lower-resolution reference check uses `128 128 32`, radius 1000000 and the authenticated TP60 binary and sidecar.
+
+```bash
+out=runs/gwj/GWJ-030D
+cfg=configs/punctures_3d/G08_deeponet_hidden.toml
+H=runs/punctures_3d_benchmarks/C06_seed503
+python -m pinndorama.solvers.punctures_3d.global_score \
+  --config "$cfg" --region-config "$REG" \
+  --tp-binary "$TP.bin" --tp-reference-config "$TP.tp_reference.toml" \
+  --checkpoint "$out/checkpoint_stage_01.npz" --checkpoint "$out/checkpoint_stage_02.npz" \
+  --checkpoint "$out/checkpoint_stage_03.npz" --c06-config configs/punctures_3d/C06_multistage_3d.toml \
+  --c06-checkpoint "$H/checkpoint_stage_00.npz" --c06-checkpoint "$H/checkpoint_stage_01.npz" \
+  --c06-checkpoint "$H/checkpoint_stage_02.npz" --Nxx0 256 --Nxx1 256 --Nxx2 64 --radius 1000000 \
+  --output "$out/reserved.tsv" --flux-output "$out/flux.json"
+python -m pinndorama.reproducibility.evaluate punctures-3d --config "$cfg" \
+  --checkpoint "$out/checkpoint_final.npz" --coords runs/gwj/GWJ-025-checks/probe.txt \
+  --output "$out/public_probe.txt"
+```
+
+**Measurement conventions.** Inner and full errors use the regular field `u`, with physical-volume-weighted relative L2 against the authenticated TP72 solution. The historical grid has 925,440 points inside radius 15 and 4,194,304 over the full aperture to radius 1,000,000. Core, overlap and near-exterior masks use the common GWJ14 regional TOML. The independent nonlinear and boundary diagnostics use 65 × 65 × 33 native samples. Source and outward flux magnitudes use the fine three-chart quadrature, divided by 4π. Cold time includes a fresh trainer through checkpoint writes and a fresh development scorer. Reserved-grid verification and forward inference are timed separately. All runs used local arm64 Python 3.12.15, JAX 0.6.2 with x64 enabled, and NumPy 2.5.5. The weighted QR and reduced SVD run in host LAPACK.
+
+The three-stage model uses azimuthal bandwidths 4, 6 and 8, with 32, 40 and 48 collocation azimuths. The single-stage controls measure additional training of the original network against the combined effects of residual rescaling, new spatial features and increased resolution in the multistage schedule.
+
+| Run | Stage training and audit times (s) | Accepted readout sweeps | Final development inner | Train (s) | Dev (s) | Cold (s) |
+|---|---|---|---:|---:|---:|---:|
+| A · seed 503 | 4.87 / 8.07 / 29.23 | 4 / 2 / 2 | 3.285782e-6 | 42.86 | 3.11 | 45.97 |
+| B · seed 504 | 4.88 / 8.55 / 29.04 | 4 / 2 / 2 | 3.617663e-6 | 43.11 | 2.75 | 45.86 |
+| C · single-stage A control | 46.55 | 93 | 1.917091e-3 | 46.98 | 0.92 | 47.90 |
+| D · paired, seed 503 | 4.45 / 8.05 / 27.23 | 4 / 2 / 2 | 3.285782e-6 | 40.31 | 2.83 | 43.14 |
+| E · paired, seed 504 | 4.34 / 7.93 / 27.28 | 4 / 2 / 2 | 3.617663e-6 | 40.14 | 2.75 | 42.89 |
+| F · single-stage D control | 46.57 | 92 | 1.917091e-3 | 46.99 | 0.86 | 47.85 |
+
+**Which network parameters learned?** Independent reconstruction from the two seeds shows that D changed the branch’s hidden weights and biases in all three stages. The L2 changes were 8.98e-4, 4.56e-5 and 1.28e-6. E changed them by 6.13e-4 and 3.41e-5 in its first two stages. Its third-stage branch proposal failed the guard, and its spatial readout alone trained that correction. Actual hidden activations, branch output parameters and readout weights changed in each of the five accepted prefits. The branch-only fits accounted for at most 0.213% of the reduction of the weighted nonlinear training norm in any D/E stage. Their contribution was largest in stage one. At one binary, different branch parameters and spatial readouts can yield effectively the same field. This explains why enabling hidden updates can change the trained parameters while preserving the fixed-case accuracy observed in A/B.
+
+**Reproduction inputs and output identities.** G08 SHA-256 is `43bcf316d8136b96aabf8150f33c1ee308494a2d37f4d4623411ba41a850ae41`. G09 is `6c7ab59ede001907cda21064d0ca8ff97d64015b4694eac2f9c375d91b8b8661`. The science config `configs/punctures_3d/C06_multistage_3d.toml` is `8b30645560577d427f6728553d09ab30fe9add0f9b398ac4e18417bbaf1a4734`. The authenticated `runs/gwj/references/mp01_72x72x32.bin` and its `.tp_reference.toml` sidecar have hashes `62e2f391126c81b759d0b4a65df48d0137f18f800abe69113836a1b1a4ff3060` and `8fb1a993c7a02f1585d5b849f77e56cde0c2beef45e7765055f5b401ed0935a9`. The independent `mp01_60x60x28.bin` and its sidecar in the same directory are `441204821d4957ed86f2747f2c69c5787f641d07650594835811b5980c7f18aa` and `ed50db887610ad23764f603c6dfe2f5da0c5e7fdec47b2c284d2624e19c60072`.
+
+Final network files are at `runs/gwj/GWJ-030{A,B,C,D,E,F}/checkpoint_final.npz`. The saved stage files, timing and scoring tables are alongside each network. The SHA-256 identifiers are:
+
+| Run | Final file SHA-256 |
+|---|---|
+| A | `65010f9b233e977d03db87e4f44aa097faca6a54172a57661725be3f410b0634` |
+| B | `2224ccc8dc47ccd53ffe759c493378430d07e027de53c3e1c0d9568d421dd783` |
+| C | `89112c0154ce368a7e7df8cb0bafb0b3aa1bd3390dc092be417f383e7e0012a7` |
+| D | `860ed49e299a0e8ea31d1f961d48115783ee625e8de4575b2a85558663d1d5d8` |
+| E | `f220deb3c58cb7b4c276fcf86dfa0add0a38bacf45ab88573b758b269c56495f` |
+| F | `3ba17180ed090d9723ebff2b5009f6a18c3a873d85cdc76f4557a97f016586b6` |
+
+**Historical grid and physics checks after each stage.** Each row scores the sum of the frozen prefix and the current stage from the saved network. The corresponding `reserved.tsv` contains the unrounded values, per-region maximum absolute errors, counts and artifact hashes.
+
+| Run.stage | Inner | Full | Core 0 | Overlap 0 | Core 1 | Overlap 1 | Near exterior | RMS JR_H | Robin RMS | Source − flux |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A.1 | 0.00191804 | 0.00200869 | 0.00125196 | 0.00164899 | 0.00214063 | 0.00200215 | 0.00192236 | 0.0309674 | 1.29258e-06 | -8.20218e-05 |
+| A.2 | 5.44368e-05 | 5.70975e-05 | 5.05892e-05 | 5.31667e-05 | 0.000117482 | 7.17948e-05 | 4.61276e-05 | 0.00408407 | 1.29974e-06 | -8.30347e-07 |
+| A.3 | 3.26187e-06 | 8.23054e-06 | 2.51948e-06 | 3.54206e-06 | 5.10408e-06 | 4.50794e-06 | 2.96331e-06 | 0.000355128 | 1.2993e-06 | 1.43388e-06 |
+| B.1 | 0.00190255 | 0.00198439 | 0.00124497 | 0.0016335 | 0.0021359 | 0.00198804 | 0.00190585 | 0.0309666 | 9.78426e-07 | -8.14194e-05 |
+| B.2 | 5.47886e-05 | 4.23049e-05 | 5.06018e-05 | 5.33091e-05 | 0.000117956 | 7.27796e-05 | 4.64095e-05 | 0.00409021 | 9.91192e-07 | -5.81892e-07 |
+| B.3 | 3.6738e-06 | 1.20437e-05 | 2.30739e-06 | 3.56031e-06 | 5.30974e-06 | 5.16518e-06 | 3.40267e-06 | 0.000401189 | 9.9163e-07 | 1.55273e-06 |
+| C.1 | 0.00191804 | 0.0020087 | 0.00125196 | 0.00164898 | 0.00214063 | 0.00200215 | 0.00192235 | 0.0309674 | 1.29815e-06 | -8.20215e-05 |
+| D.1 | 0.00191804 | 0.00200869 | 0.00125196 | 0.00164899 | 0.00214063 | 0.00200215 | 0.00192236 | 0.0309674 | 1.29258e-06 | -8.20218e-05 |
+| D.2 | 5.44368e-05 | 5.70975e-05 | 5.05892e-05 | 5.31667e-05 | 0.000117482 | 7.17948e-05 | 4.61276e-05 | 0.00408407 | 1.29974e-06 | -8.30347e-07 |
+| D.3 | 3.26187e-06 | 8.23054e-06 | 2.51948e-06 | 3.54206e-06 | 5.10408e-06 | 4.50794e-06 | 2.96331e-06 | 0.000355128 | 1.2993e-06 | 1.43388e-06 |
+| E.1 | 0.00190255 | 0.00198439 | 0.00124497 | 0.0016335 | 0.0021359 | 0.00198804 | 0.00190585 | 0.0309666 | 9.78426e-07 | -8.14194e-05 |
+| E.2 | 5.47886e-05 | 4.23049e-05 | 5.06018e-05 | 5.33091e-05 | 0.000117956 | 7.27796e-05 | 4.64095e-05 | 0.00409021 | 9.91192e-07 | -5.81892e-07 |
+| E.3 | 3.6738e-06 | 1.20437e-05 | 2.30739e-06 | 3.56031e-06 | 5.30974e-06 | 5.16518e-06 | 3.40267e-06 | 0.000401189 | 9.9163e-07 | 1.55273e-06 |
+| F.1 | 0.00191804 | 0.0020087 | 0.00125196 | 0.00164898 | 0.00214063 | 0.00200215 | 0.00192235 | 0.0309674 | 1.29809e-06 | -8.20215e-05 |
+
+On this grid the original C06 stages 1, 2 and 3 scored 1.97362e-3, 6.74730e-5 and 1.74793e-6 inside radius 15. D’s first two fields had lower inner errors than C06 at the corresponding stages. Its third-stage error was 1.87× the original third-stage error and 4.32× the original five-stage error. With the same reduced three-patch sampling, the older fixed-branch GWJ-025C/D reached 3.25533e-6 and 3.67387e-6. Hence the branch training has no observed fixed-case advantage over those controls. G08’s staged training did have a large advantage over continuing its own first stage for almost five seconds longer. That control finished at 1.91804e-3, 588× the three-stage inner error at seed 503.
+
+For D/E, the final source integral divided by 4π was 0.0397992772 / 0.0397992779 and the outward flux magnitude divided by 4π was 0.0397978433 / 0.0397977252. This recovers 99.9964% / 99.9961% of the source on the fine quadrature. The full-domain seed-504 error is above 1e-5. The repeatability gate applies to the inner aperture.
+
+**Independent verification and decision.** On the refined 320 × 320 × 80 TP72 grid, D/E scored 3.26003e-6 / 3.65925e-6 inside radius 15. On the separate 128 × 128 × 32 TP60 check, inner errors were 3.28191e-6 / 3.63270e-6 and full errors 8.21801e-6 / 1.20198e-5. The historical full-grid verification, including flux, took 17.2 / 16.8 / 12.5 s for D/E/F; the refined and alternate-reference evaluations took 8.77 s and 2.46 s for both networks combined. A/B/C historical verification took 18.1 / 17.2 / 12.2 s separately. The pre-existing TP binaries were reused for all scores.
+
+The public evaluator loaded the D/E final weights in fresh processes. On 208 held-out points, the largest absolute discrepancies from an independently reconstructed NumPy physical-input vector, branch, readout and stage sum were 4.40e-14 / 1.72e-12. Parent hashes, float64 leaves and byte-for-byte frozen stage arrays and histories matched at every checkpoint. Independent review also checked the paired initializer’s zero field, traced each trained layer, and confirmed all A–F decisions from the raw files. The new smoke tests reconstruct branch-only and final nonlinear and Robin merits through a second field evaluation and exercise rejection, reload and config validation. The existing global fitter, gridding, scoring and native float64 Adam-to-SSBroyden checks passed. Test outputs, exact verification commands and timings are in `runs/gwj/GWJ-030-checks` and `runs/gwj/GWJ-030-DEF-checks`.
+
+The retained D checkpoint loaded in 0.005 s. Its first batch of 32,768 values took 0.665 s including JAX compilation. Three subsequent complete evaluations of 4,194,304 field values, with results returned to the host in 512-meridian batches, took 0.919, 0.505 and 0.395 s. These measurements use only the network. They exclude reference interpolation and evaluation metrics.
+
+**Closed, 2026-12-10 at 19:38 UTC.** Retain GWJ-030D and G08 for fixed-case forward inference. Both independent cold seeds cleared the inner 1e-5 target within 44 s of training plus development scoring. C06 remains the fixed-case accuracy benchmark. The later one-parameter campaign can vary raw Bowen–York `S0_y` while keeping the other binary inputs fixed, with shared branch and head weights trained across the selected binaries and a held-out spin. This campaign used only GW150914.
