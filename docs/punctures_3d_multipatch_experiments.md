@@ -38,6 +38,9 @@ MiB), and quantitative diagnostics.
 | E07 | `98a1297` | Patch-streamed QR `MP01` fast prefix + meridian-subchunk RSS/axisym probes | 141.3 s | 962.7 *(gate)* | `r<15` wRMS `6.23e-9`; flagged full-patch basis RSS (`~475 MiB`) & `m=2` over-tapering; subchunked `N=2300` QR+SVD = `481.4 MiB` |
 | E08 | `ce01f2c` | Subchunked cold blind fast prefixes (`MP01` multipole/monopole, `MP02` q=6) | 172–196 s | 606.0–669.7 | All 3 passed `<= 300 s` & `< 950 MiB`; `r<15` wRMS `9.40e-9` / `9.91e-9` |
 | E09 | `ce01f2c` | Resumed `MP01` Stage 3–4 continuation + `m=6` cusp diagnosis | 699.5 s (S3+S4) | 824.6 (S3) / 1039.1 (S4 *(gate)*) | S4 `m=0/2` reached `1.7e-7/2.8e-7`; flagged `cusp_l_max=4..5` leaving `m=6` at `1.20e-6` (`87%` of S4 error) & S4 `max_coupled=2230` RSS > 950 MiB |
+| E10 | `aff6d17` | Blind cold fast prefixes (`MP01` multipole/monopole, `MP02` q=6) | 173–203 s | 612.1–746.0 | All 3 `< 204 s` & `< 750 MiB`; `MP01` `core_1` dropped `17x` (`5.97e-10`), `r<15` wRMS `7.28e-9` / `6.77e-9` |
+| E11 | `aff6d17` | Blind resumed high-accuracy continuations (`MP01` both Robins, `MP02`) | 577–626 s (S3+S4) | 831.4–883.5 | All 3 `< 885 MiB` RSS; `MP01` `r<15` wRMS `1.00e-9`, `full` `8.60e-10`; `MP02` `core_0` `8.71e-11`, `r<15` `1.52e-9` |
+| E12 | `aff6d17` | Blind $SO(2)$ rotation covariance ($\phi_0=0.73$) & 4-case transfer panel | 149–178 s each | 618.5–702.9 | $SO(2)$ `rel_L2(r<15) = 1.61e-8`, `max_abs = 6.73e-10`; all 4 transfer cases `< 178 s`, `< 705 MiB`, `r<15` wRMS `1.68e-9..1.58e-8` |
 
 ---
 
@@ -155,3 +158,47 @@ MiB), and quantitative diagnostics.
 - **Diagnosis:**
   1. Per-harmonic blind audit of Stage 4 showed `m=0 (1.73e-7)`, `m=1 (3.37e-9)`, `m=2 (2.82e-7)`, `m=3 (4.40e-11)` were already converged, while **`m=6` held `1.204e-6` (`87%` of total Stage 4 error, localized at `r_1 = 0.082` in `ball_1`)** and `m=4` held `3.95e-7` because `cusp_l_max = 5` (S2–S3) and `4` (S4) omitted the `l >= 6` odd-parity spectral cusp basis.
   2. Read-only fresh-subprocess Stage 4 check with `cusp_l_max = 6/7/8` across Stages 2–4 and trimmed Stage 4 width (`max_coupled <= 2,156`) measured `836.3 MiB` RSS; capping Stage 4 at `max_coupled <= 2,100` (`ball 98x46, ext 152x82`) keeps every stage well below `950 MiB` while restoring full spectral cusp coverage through `l = 8`.
+
+### E10 — Frozen Blind Cold Standalone Fast Prefixes (`aff6d17`)
+
+- **Commit:** `aff6d17` (all 6 TOMLs with `cusp_l_max = 6/7/8` across Stages 2–4 and `max_coupled <= 2,100`; 100% blind — zero `TwoPunctures` access).
+- **Commands:** Sequential fresh cold subprocesses of `python -m pinndorama.solvers.punctures_3d_multipatch.train --config <TOML> --output-dir <DIR>` on `MP01_gw150914_3d.toml`, `MP01_gw150914_monopole_robin_3d.toml`, and `MP02_q6_precessing_3d.toml`.
+- **Blind Results (Disjoint 1/3-Cell Third Audit Grid, `audit_Nxx2 = 28`):**
+  | Run | Cold Wall Time | S1 / S2 RSS (MiB) | Audit `L2` | Robin `L2` | `core_0` wRMS | `ann_0` wRMS | `core_1` wRMS | `ann_1` wRMS | `r<15` wRMS | `full` wRMS | `self_conv(r<15)` | `min_psi` |
+  | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | `MP01` (`multipole_consistent`) | **`203.29 s`** | `250.4 / 612.1` | `3.308e-06` | `3.29e-08` | `6.28e-10` | `7.98e-09` | `5.97e-10` | `2.54e-08` | `7.28e-09` | `5.64e-09` | `3.34e-05` | `1.000001` |
+  | `MP01` (`monopole_first_order`) | **`196.69 s`** | `250.1 / 674.8` | `3.307e-06` | `5.22e-08` | `6.28e-10` | `7.98e-09` | `5.96e-10` | `2.54e-08` | `7.28e-09` | `5.64e-09` | `3.34e-05` | `1.000001` |
+  | `MP02` (`q=6` precessing) | **`173.13 s`** | `247.2 / 746.0` | `3.023e-06` | `1.35e-08` | `2.26e-10` | `5.23e-09` | `5.65e-09` | `1.98e-08` | `6.77e-09` | `5.15e-09` | `3.90e-05` | `1.000001` |
+- **Checkpoint SHA-256 (Frozen Before `TwoPunctures` Access):**
+  - `mp01_fast_multipole`: `54a61ee68e39d90c8929e6d2bf4e79062474499e89968e21040ceac02228d9b8`
+  - `mp01_fast_monopole`: `5365c28a13180d666c857c99603cd2104788267c0ea230371cfa445219e06504`
+  - `mp02_fast_q6`: `f5425ed6403d273178fa0edb5ba1b328643e2f24cb4d3925816d5d92549b3722`
+
+### E11 — Frozen Blind Resumed High-Accuracy Continuations (`aff6d17`)
+
+- **Commit:** `aff6d17` (resumed via `--resume-checkpoint` from `E10` checkpoints; `parent_checkpoint_sha256` verified on all three outputs; 100% blind — zero `TwoPunctures` access).
+- **Blind Results (Disjoint 1/3-Cell Third Audit Grid, `audit_Nxx2 = 36`):**
+  | Run | Resume Wall (S3+S4) | Cum. Time (S1–S4) | S3 / S4 RSS (MiB) | Audit `L2` | Robin `L2` | `core_0` wRMS | `ann_0` wRMS | `core_1` wRMS | `ann_1` wRMS | `r<15` wRMS | `full` wRMS | `self_conv(r<15)` |
+  | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | `MP01` (`multipole_consistent`) | `626.22 s` | `829.51 s` | `831.4 / 831.4` | **`5.719e-07`** | `1.46e-08` | `2.90e-10` | `1.61e-09` | `3.25e-10` | `2.27e-09` | **`1.00e-09`** | **`8.60e-10`** | `4.22e-07` |
+  | `MP01` (`monopole_first_order`) | `626.14 s` | `822.83 s` | `805.2 / 853.5` | **`5.717e-07`** | `2.04e-08` | `2.89e-10` | `1.61e-09` | `3.25e-10` | `2.27e-09` | **`9.99e-10`** | **`8.59e-10`** | `4.22e-07` |
+  | `MP02` (`q=6` precessing) | `576.86 s` | `749.99 s` | `883.5 / 883.5` | **`7.695e-07`** | `3.00e-09` | **`8.71e-11`** | `8.38e-10` | `2.33e-09` | `2.42e-09` | **`1.52e-09`** | **`1.16e-09`** | `2.45e-07` |
+- **Checkpoint SHA-256 (Frozen Before `TwoPunctures` Access):**
+  - `mp01_cont_multipole`: `0d252513ae519568e2bc6528d467c40730526e57ce81187dfafce90439bd2ada`
+  - `mp01_cont_monopole`: `92b7cad487344a7b277697a6343d581e77534d6a5eecaa15078784dd1045cbf8`
+  - `mp02_cont_q6`: `a5de8df2f8fcb237e09362f6d8158b505ba90e634662a715e5a24289ec09202b`
+
+### E12 — Blind $SO(2)$ Rotation Covariance & 4-Case Blind Transfer Panel (`aff6d17`)
+
+- **Commit:** `aff6d17` (all 5 runs executed cold on the 2-stage fast architecture with zero tuning, 100% blind — zero `TwoPunctures` access).
+- **Blind Results (`audit_Nxx2 = 28`):**
+  | Case | Cold Wall Time | Peak RSS (MiB) | Audit `L2` | Robin `L2` | `core_0` wRMS | `core_1` wRMS | `r<15` wRMS | `full` wRMS | `min_psi` |
+  | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | `MP02` rotated ($\phi_0 = 0.73\text{ rad}$) | `172.07 s` | `672.5` | `3.023e-06` | `1.35e-08` | `2.26e-10` | `5.65e-09` | `6.77e-09` | `5.15e-09` | `1.000001` |
+  | Transfer 1: aligned spin | `149.47 s` | `627.7` | `3.506e-06` | `2.38e-08` | `8.99e-10` | `6.34e-10` | `7.80e-09` | `5.98e-09` | `1.000001` |
+  | Transfer 2: misaligned spin | `167.74 s` | `624.8` | `7.043e-06` | `2.73e-08` | `1.36e-09` | `3.50e-09` | `1.58e-08` | `1.20e-08` | `1.000001` |
+  | Transfer 3: unequal mass ($q=3$) | `170.18 s` | `618.5` | **`8.133e-07`** | `1.67e-08` | `3.00e-10` | `1.03e-09` | **`1.68e-09`** | `1.39e-09` | `1.000001` |
+  | Transfer 4: nonzero net boost | `177.58 s` | `702.9` | `2.385e-06` | `5.94e-08` | `7.73e-10` | `4.23e-10` | `4.91e-09` | `4.07e-09` | `1.000001` |
+- **Field-Level $SO(2)$ Rotation Covariance (`mp02_rot` vs `mp02_fast_q6`, 50,000 3D points in $r < 15$):**
+  - `rel_L2(r < 15) = 1.607e-08`, `max_abs_diff = 6.728e-10` (audit metrics match unrotated `mp02_fast_q6` to 4 significant digits).
+- **Blind Firewall Sealed:** All frozen `E10`–`E12` checkpoints and metrics were logged, committed, and pushed prior to building or running `TwoPunctures`.
