@@ -27,6 +27,8 @@ def build_parser() -> argparse.ArgumentParser:
         subparser.add_argument("--checkpoint", type=Path, required=True)
         subparser.add_argument("--coords", type=Path, required=True)
         subparser.add_argument("--output", type=Path, required=True)
+        if name == "punctures-3d":
+            subparser.add_argument("--mass-ratio", type=float, help="Bare mass ratio m0/m1 for a schema-5 checkpoint")
         if name == "punctures-2d-parametric":
             subparser.add_argument(
                 "--equal-spin-sz",
@@ -54,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
     ]
     if args.solver == "punctures-2d-parametric":
         command.extend(("--equal-spin-sz", repr(args.equal_spin_sz)))
+    if args.solver == "punctures-3d" and args.mass_ratio is not None:
+        command.extend(("--mass-ratio", repr(args.mass_ratio)))
     subprocess.run(command, cwd=REPO_ROOT, check=True)
     return 0
 

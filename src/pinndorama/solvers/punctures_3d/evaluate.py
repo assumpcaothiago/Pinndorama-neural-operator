@@ -62,6 +62,7 @@ def evaluate_checkpoint(
     output_path: str | Path,
     *,
     batch_size: int = 65536,
+    mass_ratio: float | None = None,
 ) -> Path:
     """Write ``xx0 xx1 xx2 x y z u_nn`` for explicit native points."""
 
@@ -69,14 +70,28 @@ def evaluate_checkpoint(
         raise ValueError("--batch-size must be positive")
     from . import coordinates, model
 
-    if run.global_operator is not None:
-        from . import global_model
+    parametric = not isinstance(run, config.RunConfig)
+    if parametric != (mass_ratio is not None):
+        raise ValueError("--mass-ratio is required for a mass-ratio operator and only applies to that family")
+    if parametric or run.global_operator is not None:
+        from functools import partial
+        import jax
 
-        stages, _, checkpoint_hash = global_model.load(run, checkpoint_path)
+        if parametric:
+            from . import mass_ratio_model
+
+            stages, _, checkpoint_hash = mass_ratio_model.load(run, checkpoint_path)
+            predict = partial(mass_ratio_model.predict, run, stages, mass_ratio)
+            run = run.run
+        else:
+            from . import global_model
+
+            stages, _, checkpoint_hash = global_model.load(run, checkpoint_path)
+            predict = partial(global_model.predict, run, stages)
         xx0, xx1, xx2 = load_coordinates(coordinates_path)
         _validate_domain(xx0, xx1, xx2, run.collocation)
         points = np.column_stack((xx0, xx1, xx2))
-        solution = np.concatenate([np.asarray(global_model.predict(run, stages, points[i:i + batch_size]))
+        solution = np.concatenate([jax.device_get(predict(points[i:i + batch_size]))
                                    for i in range(0, len(points), batch_size)])
     elif run.is_multistage:
         params, _metadata, checkpoint_hash = checkpoint.load_for_run(
@@ -147,6 +162,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--output", required=True, help="Output text table")
     parser.add_argument("--batch-size", type=int, default=65536)
+    parser.add_argument("--mass-ratio", type=float, help="Bare mass ratio m0/m1 for a parametric 3D checkpoint")
     return parser
 
 
@@ -161,6 +177,7 @@ def main(argv: list[str] | None = None) -> int:
             args.coords,
             args.output,
             batch_size=args.batch_size,
+            mass_ratio=args.mass_ratio,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))

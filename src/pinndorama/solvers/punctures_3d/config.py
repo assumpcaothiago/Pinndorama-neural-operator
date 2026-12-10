@@ -7,12 +7,17 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 import math
 import tomllib
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
+
+if TYPE_CHECKING:
+    from .mass_ratio_model import MassRatioConfig
 
 SCHEMA_VERSION = 2
 MULTISTAGE_SCHEMA_VERSION = 3
 GLOBAL_OPERATOR_SCHEMA_VERSION = 4
-SUPPORTED_SCHEMA_VERSIONS = {SCHEMA_VERSION, MULTISTAGE_SCHEMA_VERSION, GLOBAL_OPERATOR_SCHEMA_VERSION}
+MASS_RATIO_SCHEMA_VERSION = 5
+SUPPORTED_SCHEMA_VERSIONS = {SCHEMA_VERSION, MULTISTAGE_SCHEMA_VERSION, GLOBAL_OPERATOR_SCHEMA_VERSION,
+                             MASS_RATIO_SCHEMA_VERSION}
 DTYPE = "float64"
 ACTIVATION = "tanh"
 INITIALIZATION = "he"
@@ -792,7 +797,7 @@ def _load_global_operator(raw, path):
                    architecture=replace(base.architecture, stages=stages), global_operator=settings)
 
 
-def load(path: str | Path) -> RunConfig:
+def load(path: str | Path) -> RunConfig | MassRatioConfig:
     """Load and strictly validate a publication run configuration."""
 
     source_path = Path(path).expanduser().resolve()
@@ -804,6 +809,9 @@ def load(path: str | Path) -> RunConfig:
         raise ValueError(
             f"schema_version must be one of {sorted(SUPPORTED_SCHEMA_VERSIONS)}"
         )
+    if int(raw_version) == MASS_RATIO_SCHEMA_VERSION:
+        from .mass_ratio_model import load_config
+        return load_config(source_path)
     if int(raw_version) == GLOBAL_OPERATOR_SCHEMA_VERSION:
         return _load_global_operator(raw, source_path)
     if int(raw_version) == MULTISTAGE_SCHEMA_VERSION:

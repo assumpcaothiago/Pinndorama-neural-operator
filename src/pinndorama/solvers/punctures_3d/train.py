@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 from pathlib import Path
 import time
 from typing import Any
@@ -29,7 +30,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _load_run(args: argparse.Namespace) -> config.RunConfig:
-    run = config.load(args.config)
+    problem = config.load(args.config)
+    run = problem if isinstance(problem, config.RunConfig) else problem.run
     run = config.with_overrides(
         run,
         Nxx0=args.Nxx0,
@@ -41,7 +43,7 @@ def _load_run(args: argparse.Namespace) -> config.RunConfig:
     )
     if run.continuation.require_resume and args.resume_checkpoint is None:
         raise ValueError(f"configuration {run.name!r} requires --resume-checkpoint")
-    return run
+    return run if isinstance(problem, config.RunConfig) else replace(problem, run=run)
 
 
 def _build_training_points(run: config.RunConfig):
@@ -184,6 +186,10 @@ def run_training(
     output_dir: str | Path,
     resume_checkpoint: str | Path | None,
 ) -> Path:
+    if not isinstance(run, config.RunConfig):
+        from . import mass_ratio_train
+
+        return mass_ratio_train.train(run, output_dir=output_dir, resume_checkpoint=resume_checkpoint)
     if run.global_operator is not None:
         from . import global_train
 

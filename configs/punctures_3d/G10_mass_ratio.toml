@@ -1,0 +1,8 @@
+schema_version = 5
+name = "Fixed-total-bare-mass GW150914 family, joint three-stage operator"
+base_config = "G08_deeponet_hidden.toml"
+q_min = 1.0
+q_max = 2.0
+train_ratios = [1.0, 1.125, 1.25, 1.375, 1.5, 1.625, 1.75, 1.875, 2.0]
+rank = 6
+branch_slope = 0.5
