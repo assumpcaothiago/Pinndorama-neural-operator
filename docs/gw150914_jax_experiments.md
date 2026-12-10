@@ -1080,3 +1080,14 @@ python runs/gwj/GWJ-034/field_control/diagnose.py \
   --reference-config configs/punctures_3d/C06_multistage_3d.toml \
   --checkpoint runs/gwj/GWJ-033/job-49977418/primary/output/checkpoint_final.npz
 ```
+
+## GWJ-035 — reconstructing the GW150914 momenta with NRPyPN
+
+Local comparison with NRPyPN `b65359b` and the [C06 binary inputs](../configs/punctures_3d/C06_multistage_3d.toml). The authenticated TP72 reference `runs/gwj/references/mp01_72x72x32.bin` has SHA-256 `62e2f391126c81b759d0b4a65df48d0137f18f800abe69113836a1b1a4ff3060`. Its individual puncture ADM masses are 0.4461538461499086 and 0.5538461538467656. Their sum defines the PN mass unit. The full separation is twice `zPunc`. The PN orbital-frame axes correspond to the directions (−z, −x, +y) in the solver frame, with the lighter hole as PN object 1. Dividing each signed raw spin by its object's squared ADM mass yields longitudinal spins −0.46 and +0.31. The [pinned GW150914ET entry](../vendor/nrpy/nrpy/infrastructures/BHaH/general_relativity/TwoPunctures/bbh_parfile_library.py) independently gives the nominal values $q=36/29$ and $D/M=10$.
+
+| Momentum in units of the summed individual masses | C06 | NRPyPN from TP72 inputs | Relative difference from C06 |
+|---|---:|---:|---:|
+| Tangential | 0.0953015229701 | 0.0953259307525 | +0.02561% |
+| Inward radial | 0.000845415265174 | 0.000993936679206 | +17.56787% |
+
+Reproduce to the displayed relative precision from an NRPyPN environment with `python -m nrpypn.quasicirc 1.2413793103448276 10 0 0 -0.46 0 0 0.31`. This uses the nominal inputs. Both choices agree to within 4e-13 in either predicted momentum. The current PN prescription reproduces the direction of each momentum component and gives a larger inward component. Retain the historical C06 tuple as a distinct control when constructing a family using NRPyPN. This test compares input momenta only.
