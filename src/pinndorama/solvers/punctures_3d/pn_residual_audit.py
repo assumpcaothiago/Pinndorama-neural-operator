@@ -119,9 +119,8 @@ def _measure(cfg, stages, case, axes):
                 independent_mass_difference=mass_diff)
 
 
-def audit(config_path, checkpoint_path, table_path, indices):
-    cfg = pn_model.load_config(config_path)
-    stages, meta, sha = pn_model.load(cfg, checkpoint_path)
+def verified_config_hashes(cfg, meta):
+    """Require the complete numerical configuration that produced a measured prefix."""
     base = cfg.run.source_path
     opts = cfg.run.global_operator
     hashes = {key: checkpoint.sha256(path) for key, path in (
@@ -129,7 +128,14 @@ def audit(config_path, checkpoint_path, table_path, indices):
         ("science_config_sha256", base.parent / opts.science_config),
         ("patch_config_sha256", base.parent / opts.patch_config))}
     if any(value != meta[key] for key, value in hashes.items()):
-        raise ValueError("residual audit requires the four recorded checkpoint configuration files")
+        raise ValueError("audit requires the four recorded checkpoint configuration files")
+    return hashes
+
+
+def audit(config_path, checkpoint_path, table_path, indices):
+    cfg = pn_model.load_config(config_path)
+    stages, meta, sha = pn_model.load(cfg, checkpoint_path)
+    hashes = verified_config_hashes(cfg, meta)
     if not indices or len(set(indices)) != len(indices):
         raise ValueError("supply one or more distinct case indices")
     cases = {}
