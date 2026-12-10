@@ -1,17 +1,20 @@
 # Design Specification: 3-Patch All-Spherical 3D Puncture Solver (`punctures_3d_multipatch`)
 
-This specification documents the agreed mathematical, algorithmic, and
+This specification documents the revised mathematical, algorithmic, and
 repository-interface design for a fifth Pinndorama solver package,
 `src/pinndorama/solvers/punctures_3d_multipatch/`, which solves the
 three-dimensional conformally flat binary-puncture Hamiltonian constraint on
 three overlapping `SinhSpherical` charts combined through a closed-form $C^6$
-Partition of Unity.
+Partition of Unity. It incorporates the conditioning, boundary-reflection,
+cusp-resonance, memory-streaming, and reference-precision refinements identified
+in `docs/punctures_3d_multipatch_feasibility.md`.
 
 The solver is designed both to push single-configuration 3D accuracy past the
-native `SinhSymTP` puncture-cone floor (targeting `< 1.0e-10` volume-weighted
-relative $L_2$ error inside `r < 15M` in `<= 5 min` on CPU) and to provide a
-clean, unified all-spherical spatial trunk for the Horizon I and Horizon II 3D
-neural operators described in `docs/neural_operators_3d_roadmap.md`.
+native `SinhSymTP` puncture-cone floor and to serve as the unified all-spherical
+spatial-trunk foundation for the Horizon I and Horizon II 3D neural operators
+described in `docs/neural_operators_3d_roadmap.md`. All accuracy, peak-RSS, and
+wall-clock targets in Section 5 are **empirical acceptance gates** to be
+measured and substantiated before promotion, not assumptions.
 
 ---
 
@@ -20,24 +23,30 @@ neural operators described in `docs/neural_operators_3d_roadmap.md`.
 - **Dedicated solver package:** `src/pinndorama/solvers/punctures_3d_multipatch/`,
   preserving `src/pinndorama/solvers/punctures_3d/` and its native `SinhSymTP`
   publication contract untouched. Planned package modules:
-  - `config.py` (strict TOML schema, validation, and proportional CLI resolution
-    scaling)
+  - `config.py` (strict TOML schema, invariant validation, single source of
+    truth for `zPunc`, and proportional CLI resolution rounding)
   - `coordinates.py` (three `SinhSpherical` charts, shared azimuthal grid, and
     cell-centered patch sampling)
   - `operator.py` (algebraically singularity-free spherical Laplacian, $C^6$
-    Partition-of-Unity product-rule operators, outer Robin operator, and exact
-    5-angle azimuthal Fourier Bowen--York source decomposition)
+    Partition-of-Unity product-rule operators, outer Robin operator, locally
+    factored near-puncture source evaluation, and exact 5-angle azimuthal
+    Fourier Bowen--York source decomposition)
   - `model.py` (orthonormal real spherical harmonics $Y_{\ell m,\sigma}$,
-    solid-harmonic spectral radial trunk $\sigma_\alpha^\ell \cos(n\pi s_\alpha/2)$,
-    and TOML-configurable Bowen--York cusp enrichment)
-  - `multistage.py` (joint 3-patch row-blocked Householder QR+SVD Variable
-    Projection with symmetric azimuthal Gauss--Seidel V-cycles and blind
-    self-convergence auditing)
-  - `ssbroyden_trainer.py` (shared loader via `pinndorama._ssbroyden.load_ssbroyden_api`
-    for optional trainable-trunk polish stages)
+    solid-harmonic even-Legendre radial trunk $\sigma_\alpha^\ell \sqrt{4n+1}\,P_{2n}(s_\alpha)$,
+    and TOML-configurable Bowen--York polynomial cusp enrichment)
+  - `multistage.py` (joint 3-patch two-pass/block-streamed incremental
+    Householder QR+SVD Variable Projection, exact $2\times 2$ `(cos, sin)`
+    azimuthal Newton projection, symmetric azimuthal Gauss--Seidel V-cycles, and
+    three-grid blind self-certification)
+  - `ssbroyden_trainer.py` (shared loader via
+    `pinndorama._ssbroyden.load_ssbroyden_api`, scoped strictly to small
+    trainable-trunk parameter subsets when optional nonlinear trunk polish is
+    enabled)
   - `checkpoint.py` (atomic float64 `.npz` checkpoints with `allow_pickle=False`,
-    UTF-8 JSON stored as `uint8` `metadata_json`, immutable physics/geometry/ansatz
-    validation, and parent SHA-256 lineage)
+    UTF-8 JSON stored as `uint8` `metadata_json`, recording effective geometry,
+    harmonic phase/ordering, radial scales $R_{0,\alpha}$, cusp selections,
+    coefficient layout, completed-stage descriptors, immutable validation, and
+    parent SHA-256 lineage)
   - `train.py`, `evaluate.py`, and `relative_l2_twopunctures.py`
 - **Repository registration:**
   - Register `"punctures-3d-multipatch"` in
@@ -45,8 +54,9 @@ neural operators described in `docs/neural_operators_3d_roadmap.md`.
   - Register the new solver root, public module imports, and evaluator name in
     `tests/test_publication_surface.py`.
   - Add unit and integration tests in `tests/test_punctures_3d_multipatch.py`,
-    solver documentation in `docs/solvers/punctures_3d_multipatch.md`, and an
-    explicit scientific contract entry in `AGENTS.md`.
+    solver documentation in `docs/solvers/punctures_3d_multipatch.md`, and a
+    scoped scientific contract entry in `AGENTS.md` covering the spherical
+    charts, optimizer, and checkpoint rules of the fifth package.
 - **CLI contracts:**
   - Training follows the repository convention:
     ```bash
@@ -56,26 +66,30 @@ neural operators described in `docs/neural_operators_3d_roadmap.md`.
     ```
     with only `--Nxx0`, `--Nxx1`, `--Nxx2`, `--seed`, `--adam-steps`, and
     `--ssbroyden-steps` permitted as CLI overrides (`--Nxx0` and `--Nxx1` scale
-    ball and exterior radial/polar grids proportionally; `--Nxx2` scales the
-    shared azimuthal sample count).
+    ball and exterior radial/polar grids proportionally with explicit rounding
+    preserving minimum angular/radial Nyquist margins; `--Nxx2` scales the
+    shared azimuthal sample count and must exceed $2 m_{\max}$).
   - Evaluation (`pinndorama.solvers.punctures_3d_multipatch.evaluate` and
     `pinndorama.reproducibility.evaluate punctures-3d-multipatch`) accepts
     Cartesian `(x, y, z)` 3-column text files, `.npz` archives containing
-    `x`, `y`, `z`, or 6-column `xx0 xx1 xx2 x y z` files for direct cross-solver
-    comparisons.
-- **Physics scope for v1 and Horizon II hooks:**
+    `x`, `y`, `z`, or 6-column `xx0 xx1 xx2 x y z` tables (explicitly selecting
+    Cartesian columns and preserving row order).
+  - `TwoPunctures` comparison uses a physics-only reference-metadata adapter for
+    `punctures_3d_multipatch` TOMLs while keeping existing `SinhSymTP` geometry
+    checks untouched for native `punctures_3d` comparisons and keeping the
+    canonical 9-point reader for NRPy comparisons.
+- **Physics scope for v1 and Horizon II separation:**
   - v1 solves the conformally flat ($\tilde{\gamma}_{ij} = \delta_{ij}$,
     $K = 0$) 3D Bowen--York two-puncture Hamiltonian constraint with punctures
     on the $z$-axis at $(0, 0, \pm z_{\mathrm{Punc}})$ and arbitrary 3D raw
     Bowen--York linear momenta $\mathbf{P}_0, \mathbf{P}_1$ and spins
-    $\mathbf{S}_0, \mathbf{S}_1$ (distinguishing raw Bowen--York spin $S^i$
-    explicitly from dimensionless spin $\chi^i$).
-  - Each inner spherical chart carries an explicit inner radius
-    $r_{\mathrm{in},\alpha} \ge 0$ (`0.0` for v1 punctures) and uses orthonormal
-    real spherical harmonics $Y_{\ell m,\sigma}$ across all three patches so
-    apparent-horizon excision shells ($r_{\mathrm{in},\alpha} = r_{\mathrm{AH},\alpha} > 0$)
-    and vector spherical harmonics ($\mathbf{Y}_{\ell m}, \mathbf{\Psi}_{\ell m}, \mathbf{\Phi}_{\ell m}$)
-    plug in directly for Horizon II coupled CTT/XCTS operators.
+    $\mathbf{S}_0, \mathbf{S}_1$ (never conflating raw Bowen--York spin $S^i$
+    with dimensionless spin $\chi^i$).
+  - Inner ball radii are fixed at $r_{\mathrm{in},\alpha} = 0.0$ for v1
+    punctures. Apparent-horizon excision shells ($r_{\mathrm{in},\alpha} > 0$)
+    and coupled CTT/XCTS vector equations require dedicated inner boundary
+    conditions, field representations, and validation and are separate
+    feasibility milestones beyond v1.
 
 ---
 
@@ -83,36 +97,40 @@ neural operators described in `docs/neural_operators_3d_roadmap.md`.
 
 ### 2.1 Three `SinhSpherical` charts sharing $\phi$
 
-Because both punctures lie on the $z$-axis at $\mathbf{x}_0 = (0, 0, +z_{\mathrm{Punc}})$
-and $\mathbf{x}_1 = (0, 0, -z_{\mathrm{Punc}})$ ($z_{\mathrm{Punc}} = b > 0$),
-all three spherical coordinate systems share the **exact same azimuthal angle**
-$\phi = \operatorname{atan2}(y, x) \in (-\pi, \pi)$:
+With both punctures on the $z$-axis at $\mathbf{x}_0 = (0, 0, +z_{\mathrm{Punc}})$
+and $\mathbf{x}_1 = (0, 0, -z_{\mathrm{Punc}})$ (`zPunc = b > 0`, defined once
+in `[physics].zPunc` as the single source of truth), all three spherical charts
+share the **exact same azimuthal angle** $\phi = \operatorname{atan2}(y, x) \in (-\pi, \pi)$:
 
 - **Ball $0$ ($\alpha = 0$, centered at $(0, 0, +b)$) and Ball $1$ ($\alpha = 1$, centered at $(0, 0, -b)$):**
   $$\mathbf{x} - \mathbf{x}_\alpha = (r_\alpha \sin\theta_\alpha \cos\phi,\; r_\alpha \sin\theta_\alpha \sin\phi,\; r_\alpha \cos\theta_\alpha),$$
-  $$r_\alpha(s_\alpha) = r_{\mathrm{in},\alpha} + (R_{2,\alpha} - r_{\mathrm{in},\alpha}) \frac{\sinh(s_\alpha / \texttt{sinhw}_\alpha)}{\sinh(1 / \texttt{sinhw}_\alpha)}, \qquad s_\alpha \in [0, 1], \;\; \alpha \in \{0, 1\},$$
-  satisfying $0 \le r_{\mathrm{in},\alpha} < R_{1,\alpha} < R_{2,\alpha}$ and
-  the strict disjointness condition $R_{2,0} + R_{2,1} < 2 z_{\mathrm{Punc}}$.
+  $$r_\alpha(s_\alpha) = R_{2,\alpha} \frac{\sinh(s_\alpha / \texttt{sinhw}_\alpha)}{\sinh(1 / \texttt{sinhw}_\alpha)}, \qquad s_\alpha \in [0, 1], \;\; \alpha \in \{0, 1\}.$$
 - **Global Exterior ($\alpha = \mathrm{ext}$, centered at $(0, 0, 0)$):**
   $$\mathbf{x} = (r \sin\theta \cos\phi,\; r \sin\theta \sin\phi,\; r \cos\theta),$$
   $$r(s_{\mathrm{ext}}) = A_{\max} \frac{\sinh(s_{\mathrm{ext}} / \texttt{sinhw}_{\mathrm{ext}})}{\sinh(1 / \texttt{sinhw}_{\mathrm{ext}})}, \qquad s_{\mathrm{ext}} \in [0, 1].$$
 
-### 2.2 Explicit TOML `[geometry]` sizing for equal and unequal masses
+### 2.2 Explicit TOML `[geometry]` invariants
 
 Every geometric scale lives explicitly in `[geometry]`:
 
-- `zPunc`, `AMAX`, `sinhw_ext`,
-- `r_in_0`, `R1_0`, `R2_0`, `sinhw_0`,
-- `r_in_1`, `R1_1`, `R2_1`, `sinhw_1`.
+- `AMAX`, `sinhw_ext`, `R0_ext`,
+- `R1_0`, `R2_0`, `sinhw_0`, `R0_0`,
+- `R1_1`, `R2_1`, `sinhw_1`, `R0_1`,
+
+validated strictly before training:
+
+- `sinhw_0 > 0`, `sinhw_1 > 0`, `sinhw_ext > 0`, `R0_0 > 0`, `R0_1 > 0`, `R0_ext > 0`,
+- `0 < R1_0 < R2_0` and `0 < R1_1 < R2_1` (with `r_in_0 = r_in_1 = 0.0` fixed in v1),
+- disjoint ball supports: $R_{2,0} + R_{2,1} < 2 z_{\mathrm{Punc}}$,
+- exterior-only outer boundary: $z_{\mathrm{Punc}} + \max(R_{2,0}, R_{2,1}) < A_{\max}$
+  so outer Robin rows lie strictly where $\chi_{\mathrm{ext}} \equiv 1$.
 
 Even for asymmetric mass ratios ($q = m_0 / m_1 \gg 1$), the recommended
 configuration keeps large symmetric Partition-of-Unity transition radii
 $[R_{1,\alpha}, R_{2,\alpha}] \approx [0.36\,z_{\mathrm{Punc}}, 0.74\,z_{\mathrm{Punc}}]$
-(e.g., `[1.8, 3.7]` for `zPunc = 5.0`), while adapting `sinhw_0` and `sinhw_1`
-to `bare_mass_0` and `bare_mass_1`. Keeping $[R_1, R_2]$ large prevents the
-origin-centered exterior chart from approaching either puncture closely (keeping
-exterior angular bandwidth moderate) and keeps the Partition-of-Unity windows
-fixed in $b$-units for future parametric neural operators.
+(e.g. `[1.8, 3.7]` for `zPunc = 5.0`), while adapting `sinhw_0` and `sinhw_1`
+to `bare_mass_0` and `bare_mass_1` so `u_ext` stays smooth and Partition-of-Unity
+windows remain static across mass ratios.
 
 ### 2.3 Cell-centered collocation grids
 
@@ -123,145 +141,253 @@ $$s_{\alpha, i} = \frac{i + 0.5}{N_{s,\alpha}} \in (0, 1), \qquad \theta_{\alpha
 sharing a single uniform cell-centered azimuthal grid
 $\phi_q = -\pi + 2\pi (q + 0.5) / N_\phi$ across all three patches. On the
 Exterior 2D meridian grid $(r_i, \theta_j)$, points strictly inside the masked
-inner cores ($r_0 < R_{1,0}$ or $r_1 < R_{1,1}$, where $\chi_{\mathrm{ext}} \equiv 0$,
-$\nabla\chi_{\mathrm{ext}} \equiv \mathbf{0}$, and $\nabla^2\chi_{\mathrm{ext}} \equiv 0$)
-are excluded from Exterior residual rows; points in the transition annuli
-$R_{1,\alpha} \le r_\alpha \le R_{2,\alpha}$ are sampled by **both** Ball $\alpha$
-and Exterior grids.
+inner cores ($r_0 < R_{1,0}$ or $r_1 < R_{1,1}$, where $\chi_{\mathrm{ext}} \equiv 0$)
+are skipped before forming any local intermediates; points in the transition
+annuli $R_{1,\alpha} \le r_\alpha \le R_{2,\alpha}$ are sampled by both Ball
+$\alpha$ and Exterior grids with partition quadrature weights summing to one
+(Section 4.1).
 
 ---
 
 ## 3. Closed-Form $C^6$ Partition of Unity & Singularity-Free Spherical Basis
 
-### 3.1 Global ansatz and $C^6$ smoothstep
+### 3.1 Blended physical field and cancellation-free $C^6$ smoothstep
 
-The solver preserves the mandatory smooth inverse-radius output transform
+The solver preserves the smooth inverse-radius output transform
 (`output_transform = "smooth_inverse_radius"`):
 
-$$u(\mathbf{x}) = \frac{f(\mathbf{x})}{\sqrt{1 + r^2}}, \qquad f(\mathbf{x}) = \chi_0(r_0)\, f_0(r_0, \theta_0, \phi) + \chi_1(r_1)\, f_1(r_1, \theta_1, \phi) + \chi_{\mathrm{ext}}(\mathbf{x})\, f_{\mathrm{ext}}(r, \theta, \phi),$$
+$$u(\mathbf{x}) = w(r)\, F(\mathbf{x}), \qquad w(r) = (1 + r^2)^{-1/2}, \qquad F(\mathbf{x}) = \chi_0(r_0)\, f_0 + \chi_1(r_1)\, f_1 + \chi_{\mathrm{ext}}(\mathbf{x})\, f_{\mathrm{ext}},$$
 
-where $r = |\mathbf{x}|$ is the global spherical radius,
-$\chi_{\mathrm{ext}}(\mathbf{x}) \equiv 1 - \chi_0(r_0) - \chi_1(r_1)$, and
-each radial window uses the exact degree-13 $C^6$ polynomial smoothstep
-($I_{1 - t}(7, 7)$) on
-$t_\alpha = \operatorname{clip}\!\big((r_\alpha - R_{1,\alpha}) / (R_{2,\alpha} - R_{1,\alpha}),\, 0,\, 1\big)$:
+where $r = |\mathbf{x}|$ is the global spherical radius and
+$\chi_{\mathrm{ext}}(\mathbf{x}) \equiv 1 - \chi_0(r_0) - \chi_1(r_1)$. The
+Laplacian of the blended physical field is assembled explicitly as
 
-$$\chi_\alpha(r_\alpha) = 1 - t_\alpha^7 \big(1716 - 9009 t_\alpha + 20020 t_\alpha^2 - 24024 t_\alpha^3 + 16380 t_\alpha^4 - 6006 t_\alpha^5 + 924 t_\alpha^6\big).$$
+$$\Delta u = w\,\Delta F + 2\,\nabla w \cdot \nabla F + F\,\Delta w, \qquad \Delta w = -3(1 + r^2)^{-5/2},$$
 
-All derivatives $\chi_\alpha^{(k)}$ ($k = 1, \dots, 6$) vanish identically at
-$r_\alpha = R_{1,\alpha}$ and $r_\alpha = R_{2,\alpha}$, guaranteeing
-$u \in C^6(\mathbb{R}^3 \setminus \{\mathbf{x}_0, \mathbf{x}_1\})$ globally
-with zero interface penalty losses and zero second-derivative kinks on
-evolution grids. Factoring out the single global $(1 + r^2)^{-1/2}$ preserves
-the exact cancellation-free asymptotic identity
-$\nabla^2((1 + r^2)^{-1/2}) = -3 (1 + r^2)^{-5/2}$ out to $r = A_{\max}$.
+$$\Delta F = \sum_{\alpha \in \{0, 1, \mathrm{ext}\}} \Big(\chi_\alpha\,\Delta f_\alpha + 2\,\nabla \chi_\alpha \cdot \nabla f_\alpha + f_\alpha\,\Delta \chi_\alpha\Big),$$
 
-### 3.2 Cancellation-free solid-harmonic spectral radial trunk
+accounting explicitly for the translated radial directions between $\hat{\mathbf{r}}_\alpha$
+and $\hat{\mathbf{r}}$ inside Balls $0$ and $1$ and both transition annuli.
 
-On every patch $\alpha \in \{0, 1, \mathrm{ext}\}$, smooth fields are expanded
-in orthonormal real spherical harmonics
-$Y_{\ell m,\sigma}(\theta_\alpha, \phi) = \tilde{P}_\ell^m(\cos\theta_\alpha)\, h_{m\sigma}(\phi)$
-($0 \le m \le \ell \le L_\alpha$) multiplied by even solid-harmonic spectral
-radial functions:
+On $t_\alpha = (r_\alpha - R_{1,\alpha}) / (R_{2,\alpha} - R_{1,\alpha}) \in (0, 1)$,
+the degree-13 $C^6$ smoothstep $I_{1 - t}(7, 7)$ and its complement
+$1 - \chi_\alpha$ are evaluated **directly from the nearer endpoint** using the
+exact symmetry $\chi_\alpha(t) = S_6(1 - t)$, $1 - \chi_\alpha(t) = S_6(t)$
+with
 
-$$R_{n,\ell}^{(\alpha)}(r_\alpha) = \sigma_\alpha(r_\alpha)^\ell \, g_n(s_\alpha), \qquad \sigma_\alpha(r_\alpha) = \frac{r_\alpha}{\sqrt{r_\alpha^2 + R_{0,\alpha}^2}}, \qquad g_n(s_\alpha) = \cos\!\left(\frac{n \pi s_\alpha}{2}\right),$$
+$$S_6(t) = t^7 \big(1716 - 9009 t + 20020 t^2 - 24024 t^3 + 16380 t^4 - 6006 t^5 + 924 t^6\big),$$
 
-for $n = 0, \dots, N_{\mathrm{rad},\alpha}(\ell)$, plus an explicit subleading
-far-field feature $g_{\mathrm{tail}}(r) = (1 + r^2)^{-1/2}$ on the Exterior
-patch (spanning both $1/r$ and $1/r^2$ asymptotic falloff in $u_{\mathrm{ext}}$).
-The basis $g_n(s_\alpha) = \cos(n\pi s_\alpha / 2)$ is identically $s_\alpha$-even
-at $r_\alpha = 0$, imposes zero boundary-derivative constraints at $s_\alpha = 1$,
-has $\mathcal{O}(1)$ conditioning on uniform cell-centered grids, and converges
-exponentially without the pairwise collinearity saturation of shifted `tanh`
-dictionaries.
+and exact constant branches (`0.0` or `1.0` with zero derivatives) outside
+$t_\alpha \in (0, 1)$. Evaluating $1 - \chi_\alpha$ directly as $S_6(t_\alpha)$
+near $t_\alpha \to 0$ eliminates float64 cancellation in $\chi_{\mathrm{ext}}$
+at the inner annulus edge, while evaluating $\chi_\alpha = S_6(1 - t_\alpha)$
+directly near $t_\alpha \to 1$ eliminates cancellation at the outer annulus
+edge. Inactive charts are skipped before computing singular intermediates.
 
-Two algebraic identities eliminate every coordinate division by $r_\alpha$ or
-$\sin\theta_\alpha$ across all three patches:
+### 3.2 Well-conditioned even-Legendre solid-harmonic radial trunk
+
+Because restricting the half-frequency cosine family $\cos(n\pi s/2)$ to
+$s \in [0, 1]$ is a half-range Fourier extension whose float64 value-matrix
+condition number reaches $\kappa_2 = 8.31\times 10^{14}$ by $n_{\max} = 20$,
+each spherical patch uses the **even Legendre radial basis** orthonormal for
+uniform $ds$ on $[0, 1]$:
+
+$$R_{n,\ell}^{(\alpha)}(r_\alpha) = \sigma_\alpha(r_\alpha)^\ell \, g_n(s_\alpha), \qquad \sigma_\alpha(r_\alpha) = \frac{r_\alpha}{\sqrt{r_\alpha^2 + R_{0,\alpha}^2}}, \qquad g_n(s_\alpha) = \sqrt{4n + 1}\, P_{2n}(s_\alpha),$$
+
+for $n = 0, \dots, N_{\mathrm{rad},\alpha}(\ell)$, multiplying orthonormal real
+spherical harmonics $Y_{\ell m,\sigma}(\theta_\alpha, \phi) = \tilde{P}_\ell^m(\cos\theta_\alpha)\, h_{m\sigma}(\phi)$,
+plus an explicit subleading far-field decay feature $g_{\mathrm{tail}}(r) = (1 + r^2)^{-1/2}$
+on the Exterior patch. On 256 uniform cell centers, $g_n(s) = \sqrt{4n+1}\,P_{2n}(s)$
+is identically $s$-even at $r = 0$, unconstrained in value and slope at $s = 1$
+($P_{2n}'(1) = n(2n+1) \ne 0$), and achieves value-matrix condition number
+$\kappa_2 = 1.33$ at $n_{\max} = 20$ and $\kappa_2 = 2.99$ at $n_{\max} = 28$.
+Final radial degrees, cell counts, and SVD truncation cutoffs are selected from
+the equilibrated singular spectrum and out-of-sample value and Laplacian errors
+of the actual weighted PDE+Robin operator.
+
+Two algebraic identities eliminate coordinate divisions by $r_\alpha$ and
+$\sin\theta_\alpha$:
 
 1. **Singularity-free spherical Laplacian at $r_\alpha \to 0$:**
    $$\Delta_\alpha\!\left(\sigma_\alpha^\ell g_n \, Y_{\ell m,\sigma}\right) = \sigma_\alpha^\ell \left[ g_n''(r_\alpha) + \frac{2\big(r_\alpha^2 + (\ell + 1) R_{0,\alpha}^2\big)}{r_\alpha^2 + R_{0,\alpha}^2} \left(\frac{g_n'(r_\alpha)}{r_\alpha}\right) - \frac{\ell(2\ell + 3) R_{0,\alpha}^2 + \ell(\ell + 1) r_\alpha^2}{(r_\alpha^2 + R_{0,\alpha}^2)^2} g_n(r_\alpha) \right] Y_{\ell m,\sigma},$$
-   where $g_n'(r_\alpha) / r_\alpha = \big(g_n'(s_\alpha) / s_\alpha\big) \cdot \big(s_\alpha / (r_\alpha r_\alpha')\big)$
-   is evaluated via `sinc` with zero $0/0$ loss near $s_\alpha = 0$.
+   where $g_n'(s_\alpha) / s_\alpha$ is evaluated smoothly via the exact
+   polynomial quotient of $P_{2n}'(s_\alpha) / s_\alpha$ (finite at $s_\alpha = 0$)
+   multiplied by $s_\alpha / (r_\alpha r_\alpha')$, which has exact finite center
+   limit $\sinh(1/\texttt{sinhw}_\alpha) \cdot \texttt{sinhw}_\alpha / R_{2,\alpha}^2$.
 
 2. **Singularity-free Partition-of-Unity annulus cross term along $\theta \in \{0, \pi\}$:**
    Inside Annulus $\alpha$ ($R_{1,\alpha} < r_\alpha < R_{2,\alpha}$, where
-   $\mathbf{x}_\alpha = (0, 0, z_\alpha)$ with $z_0 = +b, z_1 = -b$ and
-   $\mathbf{r}_\alpha \cdot \hat{\boldsymbol{\theta}} = +z_\alpha \sin\theta$),
+   $z_0 = +b, z_1 = -b$ and $\mathbf{r}_\alpha \cdot \hat{\boldsymbol{\theta}} = +z_\alpha \sin\theta$),
    $$\nabla \chi_{\mathrm{ext}} \cdot \nabla f_{\mathrm{ext}} = -\chi_\alpha'(r_\alpha) \left[\frac{r - z_\alpha \cos\theta}{r_\alpha} \partial_r f_{\mathrm{ext}} + \frac{z_\alpha \sin\theta}{r_\alpha \, r} \partial_\theta f_{\mathrm{ext}}\right],$$
-   where the product $\sin\theta \, \partial_\theta \tilde{P}_\ell^m(\cos\theta)$
-   is evaluated directly by recurrence with zero $1 / \sin\theta$ division even
-   on the polar axis.
+   where $\sin\theta\,\partial_\theta \tilde{P}_\ell^m(\cos\theta)$ is evaluated
+   by recurrence with zero $1 / \sin\theta$ division along the $z$-axis.
 
-### 3.3 TOML-configurable Bowen--York puncture-cusp enrichment
+### 3.3 Source-consistent polynomial puncture-cusp enrichment and local source factoring
 
-Near each puncture $\mathbf{x}_\alpha$ ($\alpha \in \{0, 1\}$), the Bowen--York
-source $\frac{1}{8}\tilde{A}_{ij}\tilde{A}^{ij}\psi^{-7} = \mathcal{O}(r_\alpha^1)$
-induces non-analytic terms $r_\alpha^3, r_\alpha^4, r_\alpha^4 \ln r_\alpha, \dots$
-When `cusp_enrichment = true` (default enabled; configurable per stage in TOML
-to permit clean ablations), Balls $0$ and $1$ augment low multipoles
-($\ell \le \ell_{\mathrm{cusp}}$, e.g. $\ell_{\mathrm{cusp}} = 6$) with
-$\{r_\alpha^n, r_\alpha^n \ln r_\alpha\} Y_{\ell m,\sigma}(\theta_\alpha, \phi)$
-for $n \in \{3, 4, 5, 6, 7\}$, whose spherical Laplacians are exact and strictly
-$\mathcal{O}(r_\alpha^1)$ or smoother at $r_\alpha \to 0$:
+For positive bare mass $m_\alpha > 0$, the local Bowen--York source
+$\frac{1}{8}\tilde{A}_{ij}\tilde{A}^{ij}\psi^{-7}$ has leading spin-squared,
+spin--momentum, and momentum-squared terms scaling as $r_\alpha^1$, $r_\alpha^2$,
+and $r_\alpha^3$, respectively, and at every radial order $k \ge 1$ its angular
+content satisfies $\ell_{\max}(k) \le \max(2, k) < k + 2$ (because
+$(\mathbf{S}\times\hat{\mathbf{n}})\cdot\hat{\mathbf{n}} \equiv 0$ collapses the
+$k = 2$ spin--momentum cross term to $\ell = 1$). Consequently, the Laplacian
+resonance condition $k + 2 = \ell$ is **never hit** at the punctures:
 
-$$\Delta_\alpha\!\big(r_\alpha^n Y_{\ell m,\sigma}\big) = \big(n(n+1) - \ell(\ell+1)\big) r_\alpha^{n-2} Y_{\ell m,\sigma},$$
-
-$$\Delta_\alpha\!\big(r_\alpha^n \ln r_\alpha \, Y_{\ell m,\sigma}\big) = \Big[\big(n(n+1) - \ell(\ell+1)\big) \ln r_\alpha + (2n + 1)\Big] r_\alpha^{n-2} Y_{\ell m,\sigma}.$$
-
----
-
-## 4. Residual, Joint 3-Patch VarPro Solver, & Blind Self-Certification
-
-- **Regularized divergence-form residual and outer Robin condition:**
-  Each patch $\alpha \in \{0, 1, \mathrm{ext}\}$ minimizes the Jacobian-regularized
-  Hamiltonian residual $J_\alpha R_H$ with
-  $J_\alpha = r_\alpha^2 r_\alpha'(s_\alpha) \sin\theta_\alpha$ and
-  volume-balanced spherical row weights (matching physical $\|R_H\|_{L_2(dV)}$
-  inside the puncture balls and scale-invariant $\|J_{\mathrm{ext}} R_H / \sqrt{\sin\theta}\|_2$
-  in the asymptotic exterior), paired with the scaled outer Robin condition
-  $(1 + r)(r \partial_r u + u) = 0$ at $s_{\mathrm{ext}} = 1$.
-- **Exact 5-angle azimuthal source decomposition:**
-  Because all three patches share $\phi$, $\psi_{\mathrm{bg}}$ is
-  $\phi$-independent on every patch's 2D meridian grid and
-  $\tilde{A}_{ij}\tilde{A}^{ij}$ is an exact degree-2 trigonometric polynomial
-  in $\phi$, precomputed to machine precision from 5 uniform azimuthal samples.
-- **Joint 3-patch QR+SVD and symmetric azimuthal V-cycles:**
-  For each azimuthal wavenumber $m \in \{0, \dots, M_\phi\}$, the solver stacks
-  meridian rows `[Ball_0; Ball_1; Exterior; Outer_Robin]` and columns
-  `[Basis_0^(m), Basis_1^(m), Basis_ext^(m)]` (~1,500--2,200 total columns per
-  mode $m$) into a single column-equilibrated, row-blocked Householder QR+SVD
-  (`mode="r"`), eliminating Schwarz interface iteration lag across $[R_1, R_2]$
-  while keeping peak memory `< 1 GB`. Stages sweep azimuthal wavenumbers in
-  symmetric Gauss--Seidel V-cycles (`0 -> 2 -> 4 ... -> 4 -> 2 -> 0`, plus the
-  odd V-cycle `1 -> 3 ... -> 1`, and targeted low-$m$ `{0, 2, 4}` Newton polish
-  sweeps) so nonlinear $(\psi_{\mathrm{bg}} + u)^{-7}$ and $m = 0 \leftrightarrow m = 2$
-  feedback converges fully, accepted against both the training grid and a
-  disjoint 3D midpoint holdout (`anti_alias_guard = true`).
-- **Blind equation-only self-certification:**
-  Every stage records off-grid 3D $J_\alpha R_H$ per patch and inside
-  `r < 15M`, outer Robin residual, polar-axis and $C^1$ azimuthal regularity
-  checks, and consecutive-stage volume-weighted self-convergence
-  $\|u^{(s)} - u^{(s-1)}\|_{L_2,\mathrm{rel}}$ on `r < 15M`, `r < 50M`, and the
-  full domain. No reference solver is ever accessed during training.
+- **No $\ln r_\alpha$ cusp functions are included** (in particular, $\Delta(r_\alpha^3 \ln r_\alpha\, Y_{\ell m})$
+  would spuriously inject $r_\alpha \ln r_\alpha$ residuals for $\ell \ne 3$).
+- When `cusp_enrichment = true` (configurable per stage in TOML to enable clean
+  cusp-on vs. cusp-off ablations on pure-spin, pure-momentum, and mixed data),
+  Balls $0$ and $1$ augment low multipoles ($\ell \le \ell_{\mathrm{cusp}}$)
+  strictly with the dimensionless opposite-parity polynomial cusp powers
+  $$\left(\frac{r_\alpha}{R_{0,\alpha}}\right)^n Y_{\ell m,\sigma}(\theta_\alpha, \phi), \qquad n = \ell + 1 + 2j \ge 3, \quad n \le n_{\mathrm{cusp,max}},$$
+  whose exact closed-form Laplacian is
+  $$\Delta_\alpha\!\left[\left(\frac{r_\alpha}{R_{0,\alpha}}\right)^n Y_{\ell m,\sigma}\right] = \frac{n(n+1) - \ell(\ell+1)}{R_{0,\alpha}^2} \left(\frac{r_\alpha}{R_{0,\alpha}}\right)^{n-2} Y_{\ell m,\sigma}.$$
+- **Locally factored source near punctures:** Near puncture $\alpha$, the
+  nonlinear source is evaluated by factoring singular radial powers as
+  $$\frac{1}{8}\tilde{A}_{ij}\tilde{A}^{ij} \psi^{-7} = \frac{1}{8}\big(r_\alpha^6 \tilde{A}_{ij}\tilde{A}^{ij}\big) \frac{r_\alpha}{(r_\alpha \psi)^7},$$
+  avoiding float64 products of divergent ($r_\alpha^{-6}$) and vanishing
+  ($r_\alpha^7$) intermediates as $r_\alpha \to 0$.
 
 ---
 
-## 5. Checked-In Benchmark Configurations & Post-Hoc Acceptance Criteria
+## 4. Residual Measure, Streaming Joint VarPro Solver, & Three-Grid Certification
 
-Two checked-in TOML configurations under `configs/punctures_3d_multipatch/`
-validate v1, with all reference comparisons performed strictly post-hoc after
-blind training completes:
+### 4.1 Overlap-partitioned physical residual measure and outer Robin options
 
-1. **`configs/punctures_3d_multipatch/MP01_gw150914_3d.toml` (GW150914 head-to-head):**
-   - Identical physical parameters to `C04.toml` and `C06_multistage_3d.toml`.
-   - Runtime target: **`<= 5 min`** on Apple M2 CPU.
-   - Post-hoc accuracy target against **`TwoPunctures 72×72×32`** (reporting
-     `48×48×24` and `60×60×28` alongside it to verify spectral reference
-     convergence below `10^-12`):
-     - **`rel_L2(r < 15M) < 1.0e-10`**
-     - **Full-domain `rel_L2(r < 1.1e6M) < 1.0e-8`**
-2. **`configs/punctures_3d_multipatch/MP02_q6_precessing_3d.toml` (Asymmetric $q = 6$ precessing BBH):**
-   - Unequal bare masses ($m_0 / m_1 = 6$) with 3D orbital momenta and misaligned
-     spins, using symmetric `[R1, R2]` and mass-adapted `sinhw_0` vs `sinhw_1`.
-   - Blind-trained and benchmarked post-hoc against converged 3D `TwoPunctures`
-     to verify asymmetric mass-ratio performance.
+Each patch $\alpha \in \{0, 1, \mathrm{ext}\}$ evaluates the divergence-form
+Jacobian-regularized residual $J_\alpha R_H$ with
+$J_\alpha = r_\alpha^2 r_\alpha'(s_\alpha) \sin\theta_\alpha$. To preserve the
+continuous physical objective under independent refinement of any patch grid,
+the **squared** interior row weight for cell $(i, j, q)$ on patch $\alpha$ is
+
+$$W_{\alpha, ijq}^2 = p_\alpha(\mathbf{x}_{ijq})\,\Delta s_\alpha\,\Delta\theta_\alpha\,\Delta\phi\,\frac{\mu(\mathbf{x}_{ijq})}{J_{\alpha, ij}^2},$$
+
+where:
+
+- $p_\alpha(\mathbf{x}) \ge 0$ are smooth spatial coverage weights summing to
+  $\sum_\alpha p_\alpha(\mathbf{x}) \equiv 1$ at every point in the overlap
+  annuli (for example, $p_\alpha = \chi_\alpha$ so core points have weight $1$
+  on their ball, exterior-only points have weight $1$ on Exterior, and overlap
+  annuli are never double-counted);
+- $\mu(\mathbf{x})$ transitions smoothly from physical volume measure
+  $J_\alpha$ inside the inner balls (approximating $\int |R_H|^2 dV$) to the
+  scale-invariant exterior weighting $J_{\mathrm{ext}}^2 / \sin\theta$ in the
+  far field, with an explicit relative outer Robin weight defined in TOML.
+
+**Outer boundary condition and dipole-reflection control:**
+On a finite sphere $r = A_{\max}$, first-order monopole Robin
+$(r\partial_r + 1) u = 0$ is exact for $C/r$ but leaves a dipole defect
+$-D\cos\theta / A_{\max}^2$, generating a regular interior harmonic reflection
+$\delta u = D r \cos\theta / (2 A_{\max}^3)$ whose whole-ball relative $L_2$
+norm scales as
+$$\|\delta u\|_{L_2(B_{A_{\max}})} / \|u\|_{L_2(B_{A_{\max}})} = \frac{1}{2\sqrt{15}}\,\frac{|D/C|}{A_{\max}}.$$
+At `AMAX = 1.0e6`, that finite-sphere reflection alone can reach `~1e-7`.
+`punctures_3d_multipatch` therefore supports a TOML-configured
+`outer_robin_mode`:
+
+- `"multipole_consistent"` (recommended default on the spherical exterior):
+  imposes $(1 + r)(r\partial_r + \ell + 1) u_{\ell m}(A_{\max}) = 0$ on each
+  exterior spherical harmonic $\ell$, which is exact for every $r^{-(\ell+1)} Y_{\ell m}$
+  multipole simultaneously;
+- `"monopole_first_order"`: imposes $(1 + r)(r\partial_r + 1) u(A_{\max}) = 0$
+  for direct boundary-condition ablations against `C04`/`C06`, paired with
+  `AMAX` sensitivity checks before attributing full-domain error to
+  optimization.
+
+### 4.2 Streaming joint 3-patch QR+SVD and exact $2\times 2$ `(cos, sin)` Newton block
+
+- **Exact 5-angle source check & azimuthal anti-aliasing:**
+  The 5-angle Fourier decomposition of $\tilde{A}_{ij}\tilde{A}^{ij}$ is
+  verified pointwise against the pinned NRPy Bowen--York source at common
+  Cartesian points for arbitrary misaligned spins and momenta. Because
+  $(\psi_{\mathrm{bg}} + u)^{-7}$ generates higher harmonics, `Nxx2` must
+  exceed $2 m_{\max}$ with sufficient margin, verified by refining and
+  phase-shifting the $\phi$ grid.
+- **Two-pass / block-streamed incremental QR (avoiding multi-GB dense allocation):**
+  Rather than materializing a full dense `N_rows x N_cols` Jacobian plus a
+  second augmented copy (`> 2.1 GB` at `60,000 x 2,200`), each mode solve:
+  1. Accumulates exact column $\ell_2$ norms across patch row chunks in a first
+     pass (or compact precomputed meridian blocks), then
+  2. Streams weighted, column-equilibrated row chunks `[J_block, rhs_block]` into
+     incremental upper-triangular Householder QR (`mode="r"`) reductions so only
+     `O(chunk_rows * n_cols)` and `(n_cols x n_cols)` triangular buffers exist
+     in memory at once, verified to match dense QR+SVD on small fixtures.
+- **Exact $2\times 2$ `(cos m phi, sin m phi)` projected Newton coupling:**
+  For $m > 0$, the projected Newton derivative $\partial N / \partial u = -7 \tilde{A}^2 (\psi_{\mathrm{bg}} + u)^{-8} / 8$
+  has distinct `cos(m phi)` and `sin(m phi)` diagonals (`mean + 0.5 c_{2m}` vs.
+  `mean - 0.5 c_{2m}`) and an off-diagonal coupling proportional to `0.5 s_{2m}`
+  for misaligned spins/momenta (e.g. `MP02`). Each $m > 0$ update uses the exact
+  projected $2\times 2$ block (checked against a full directional derivative)
+  and accepts damped steps only when the full 3D residual improves and
+  $\psi_{\mathrm{bg}} + u > 0$ everywhere.
+- **Symmetric azimuthal Gauss--Seidel V-cycles:**
+  Sweeps run in symmetric V-cycle order (`0 -> 2 -> 4 ... -> 4 -> 2 -> 0` and
+  odd `1 -> 3 ... -> 1`), verifying odd-mode convergence before restricting any
+  late-stage polish passes to even modes. Optional `SSBroyden` polish is scoped
+  explicitly to small trainable-trunk parameter sets (budgeting the dense
+  inverse-Hessian state explicitly).
+
+### 4.3 Three-grid blind self-certification discipline
+
+Because a shifted midpoint grid that accepts or rejects steps participates in
+fitting, blind certification uses **three distinct grids**:
+
+1. **Training grid** (cell centers on all three patches),
+2. **Step-acceptance holdout grid** (half-cell shifted 3D midpoint grid used by
+   `anti_alias_guard = true`), and
+3. **Independent final blind audit grid** (disjoint off-grid resolution never
+   seen during line search or ridge selection), reporting per-patch and
+   per-region (`core_0`, `core_1`, `annulus_0`, `annulus_1`, `r < 15M`,
+   `r < 50M`, full domain) $J_\alpha R_H$, outer Robin residual, axis/$C^1$
+   regularity, and consecutive-stage self-convergence (paired with residual
+   decay so stagnation is never misread as convergence).
+
+---
+
+## 5. Staged Experimental Order & Empirical Acceptance Gates
+
+Development proceeds in four gated phases before promoting production configs:
+
+1. **Phase 1 — Independent operator verification:**
+   - Axisymmetric and non-axisymmetric manufactured Poisson tests across all
+     three charts using **distinct** smooth fields on Ball $0$, Ball $1$, and
+     Exterior, compared against independent Cartesian derivatives in both
+     transition annuli, at the origin, punctures, poles, azimuth seam, and
+     approaching $R_{1,\alpha}, R_{2,\alpha}$ from both sides.
+   - Exact $u \equiv 0$ absolute-error smoke test at zero momenta and spins.
+   - Standalone radial-basis conditioning and operator-rank study confirming
+     even-Legendre $g_n(s) = \sqrt{4n+1}\,P_{2n}(s)$ singular spectra and
+     out-of-sample value/Laplacian accuracy against $\cos(n\pi s/2)$.
+2. **Phase 2 — Fixed-basis `MP01` prototype & resource profiling:**
+   - Profile exact row/column counts per patch, stage, and mode $m$; verify
+     streaming QR matches dense QR on a small case; measure cold wall-clock
+     elapsed time (with chip and BLAS thread count, excluding post-hoc
+     reference generation) and peak process RSS on Apple M2 CPU.
+   - Run cusp-on vs. cusp-off ablations on pure-spin, pure-momentum, and mixed
+     Bowen--York data, and verify `outer_robin_mode` and `AMAX` sensitivity.
+3. **Phase 3 — Reproducibility & comparison infrastructure:**
+   - Implement atomic float64 checkpoint round-trip, resumed vs. uninterrupted
+     training equivalence, parent SHA-256 lineage, and incompatible-basis
+     rejection tests.
+   - Implement Cartesian `evaluate.py`, `reproducibility.evaluate`
+     registration, and `relative_l2_twopunctures.py` with a physics-only
+     reference-metadata adapter and axis-rotation test on asymmetric spins.
+4. **Phase 4 — Reference substantiation & promotion of `MP01` and `MP02`:**
+   - Substantiate `TwoPunctures` reference convergence empirically by measuring
+     `48×48×24` vs. `60×60×28` vs. `72×72×32` (and `84×84×36` plus independent
+     Newton-tolerance and integration-grid checks if needed) on identical
+     physical Cartesian points with explicit mass unit $M$ and physical cell
+     volumes for both `MP01` and `MP02`.
+   - Promote the two checked-in TOML configurations under
+     `configs/punctures_3d_multipatch/` once empirical measurements meet their
+     gates:
+     - **`MP01_gw150914_3d.toml`** (exact GW150914 physics of `C04.toml` /
+       `C06_multistage_3d.toml`): blind training in `<= 5 min` CPU and `< 1 GB`
+       peak RSS, with post-hoc `rel_L2(r < 15M) < 1.0e-10` and full-domain
+       `rel_L2 < 1.0e-8` (reporting core, annulus, and exterior local `max_abs`
+       and volume $L_2$ errors on a common physical grid).
+     - **`MP02_q6_precessing_3d.toml`** (frozen $q = 6$ asymmetric bare masses
+       with misaligned 3D spins and orbital momenta, symmetric `[R1, R2]` and
+       mass-adapted `sinhw_0` vs. `sinhw_1`): blind-trained and benchmarked
+       post-hoc against converged 3D `TwoPunctures` with pre-frozen success
+       criteria including local core/annulus errors around the lighter hole.
