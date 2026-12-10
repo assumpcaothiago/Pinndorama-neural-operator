@@ -32,6 +32,8 @@ MiB), and quantitative diagnostics.
 | E01 | `280790a` | Phase 1 initial operator & quadrature tests + diagnostic | 1.33 s | — | 7/7 passed; identified exterior `r=zPunc` & ball odd-cusp bottlenecks |
 | E02 | `149f587` | Phase 1 enhanced suite (spectral cusp + `ext_mp` + Poisson/rank) | 1.92 s | 291.4 | 10/10 passed; `2.2e-15` exact Poisson; `~10,000x` nonlinear `m=0` gain |
 | E03 | `3bd7dd7` | Phase 2/3 solver, checkpoints, evaluator, TP tool, & surface tests | 5.42 s | 563.0 | 25/25 passed (incl. streamed QR, coupled 2x2 JVP, resume, SO(2), SSBroyden) |
+| E04 | `6140d96` | Blind Phase 2 ablations (cusp, `ext_mp`, `AMAX`, initial RSS profile) | 148.98 s | 2974.5 | `cusp_spec+ext_mp` cuts `r1<0.02` 9,100x; flagged QR/cache RSS >1 GB |
+| E05 | `5b29cee` | Post-optimization 25/25 suite + fresh-subprocess RSS profile | 5.46 s (tests) | 321.8–838.9 | 25/25 passed; `fast_s1` 322 MiB, `fast_s2` (`2*n_c=2040`) 839 MiB (<1 GB) |
 
 ---
 
@@ -72,3 +74,36 @@ MiB), and quantitative diagnostics.
   - Atomic float64 checkpoint round-trip, un-equilibrated physical coefficient export/reconstruction (`atol = 1e-15`), resumed vs. uninterrupted continuation equivalence (`rtol = 1e-13`), parent SHA-256 lineage, and incompatible `outer_robin_mode` / basis spec rejection.
   - `evaluate.py` 3-col, `.npz`, and 6-col (deliberately distinct native `0:3` vs Cartesian `3:6`) evaluation.
   - `load_solver_physics`, blind $z$-axis $SO(2)$ rotation covariance (`phi_0 = 0.73 rad`, `rel_diff < 1e-5`), and float64 SSBroyden smoke via shared `vendor/ssbroyden/`.
+
+### E04 — Blind Phase 2 Shrinking-Shell Cusp/`ext_mp` Ablations, `AMAX` Study, & Initial RSS Profile (`6140d96`)
+
+- **Commit:** `6140d96` (pre-optimization streamed QR + 200 MiB basis cache).
+- **Wall-clock / Peak RSS:** `148.98 s` / `2974.5 MiB` (triggered `< 950 MiB` RSS re-plan gate on wide `m=1` stages).
+- **Shrinking-Shell Cusp & `ext_mp` Ablations (Blind Third Audit Grid, `ball 56x24, ext 64x36, Nxx2=16`, `m_phi_max=4`):**
+  | Case | Variant | Audit `L2` | `r1 < 0.02` | `[0.02, 0.05]` | `[0.05, 0.20]` | `[0.20, 1.80]` | Time |
+  | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Pure spin | `cusp=off, ext_mp=0` | `4.24e-02` | `8.46e+00` | `2.94e+00` | `4.67e-01` | `2.55e-02` | `4.9 s` |
+  | Pure spin | `cusp=poly, ext_mp=0` | `3.24e-02` | `1.08e+00` | `8.32e-02` | `6.70e-02` | `9.80e-03` | `5.0 s` |
+  | Pure spin | `cusp=spec, ext_mp=0` | `3.91e-02` | `9.94e-01` | `9.78e-02` | `4.32e-02` | `8.87e-03` | `5.4 s` |
+  | Pure spin | `cusp=spec + ext_mp(8,6)` | **`9.50e-05`** | **`9.26e-04`** | **`7.37e-05`** | **`1.38e-04`** | **`5.15e-05`** | `7.1 s` |
+  | Pure momentum | `cusp=off, ext_mp=0` | `7.54e-03` | `1.63e-02` | `1.50e-02` | `7.03e-03` | `1.70e-03` | `6.0 s` |
+  | Pure momentum | `cusp=spec + ext_mp(8,6)` | **`2.87e-05`** | **`2.93e-04`** | **`2.11e-05`** | **`1.32e-05`** | **`4.02e-06`** | `9.5 s` |
+  | Mixed GW150914 | `cusp=off, ext_mp=0` | `4.74e-02` | `8.47e+00` | `2.94e+00` | `4.68e-01` | `2.61e-02` | `6.0 s` |
+  | Mixed GW150914 | `cusp=poly, ext_mp=0` | `3.92e-02` | `1.14e+00` | `1.05e-01` | `7.08e-02` | `1.12e-02` | `6.3 s` |
+  | Mixed GW150914 | `cusp=spec + ext_mp(8,6)` | **`1.16e-04`** | **`1.33e-03`** | **`9.67e-05`** | **`1.45e-04`** | **`5.52e-05`** | `8.8 s` |
+- **Read-Only `AMAX` & Azimuthal Residual Follow-Up (still on `6140d96`):**
+  - Scaling `ext_n_rad` from `12 -> 18 -> 24` (`ext_Nxx0 = 64 -> 96 -> 112`) at preserved inner spacing (`r'_ext(0) ~ 6.3`) reduced `rel_L2(r<15)` sensitivity `(AMAX=1e5 vs 1e6)` monotonically from `5.95e-4 -> 2.05e-4 -> 1.11e-4 -> 3.45e-5`, confirming exterior radial resolution (not boundary operator) governed the coarse-stage drift.
+  - Per-harmonic 3D GW150914 guard breakdown revealed `m=0` (`5.27e-5`) and `m=2` (`1.66e-6`) held 99.9% of the error while `m=1` (`6.5e-8`) and `m>=3` (`<=4.2e-8`) were already subdominant, with the guard peak at `(r_ext=8.3, r_0=3.58, theta_ext=0.21)` caused by coarse exterior polar sampling (`ext_Nxx1=44`).
+
+### E05 — Post-Optimization RSS & Speed Verification (`5b29cee`)
+
+- **Commit:** `5b29cee` (pre-allocated in-place streamed QR buffer `chunk<=1024`, `64 MiB` basis cache cap, smooth radial `m`-tapering in `model.py`, fast-exit ridge line search and dynamic V-cycle mode filtering in `multistage.py`).
+- **Verification Suite:** `25/25 PASSED` in `5.46 s`.
+- **Fresh-Subprocess Peak RSS Profile (Apple M2 CPU):**
+  | Stage / Mode | `n_coupled` | `n_rows` | Basis Time | QR+SVD Time | Rank | Peak RSS (MiB) |
+  | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | `fast_s1` (`m=1`) | 1104 | 17928 | `0.04 s` | `1.42 s` | `1068/1104` | **321.8** |
+  | `fast_s2` (`m=0`) | 1371 | 16686 | `0.15 s` | `2.13 s` | `1259/1371` | **711.3** |
+  | `fast_s2` (`m=1`) | 2040 | 33372 | `0.12 s` | `11.59 s` | `1912/2040` | **838.9** |
+  | `cont_s3` (`m=0`, oversized `25k` rows) | 2093 | 25292 | `0.30 s` | `8.16 s` | `1860/2093` | 1600.6 *(exceeds budget)* |
+- **Config Sizing Takeaway:** Keeping every stage within `n_c <= 1,450`, `n_coupled <= 2,000`, and `n_mer <= 17,000` (`ball <= 96x36`, `ext <= 144x72`) holds peak RSS strictly below `850 MiB` (`< 1 GB` hard limit) across both fast prefixes and multi-stage continuations.

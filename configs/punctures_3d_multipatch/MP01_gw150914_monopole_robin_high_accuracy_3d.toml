@@ -1,0 +1,178 @@
+schema_version = 1
+name = "MP01 GW150914 3-patch multipatch high-accuracy continuation (monopole_first_order)"
+dtype = "float64"
+
+[geometry]
+coordinate_system = "MultiPatchSinhSpherical"
+AMAX = 1.0e6
+sinhw_ext = 0.065
+R0_ext = 5.0
+R1_0 = 1.8
+R2_0 = 3.7
+sinhw_0 = 0.22
+R0_0 = 0.45
+R1_1 = 1.8
+R2_1 = 3.7
+sinhw_1 = 0.20
+R0_1 = 0.35
+
+[physics]
+model = "bowen_york_two_punctures_z_axis"
+residual = "divergence_form_regularized_j_times_r_h"
+bare_mass_0 = 0.5184199353358704
+bare_mass_1 = 0.39193567996522616
+zPunc = 5.0
+P0_x = 0.09530152296974252
+P0_y = 0.0
+P0_z = -0.00084541526517121
+P1_x = -0.09530152296974252
+P1_y = 0.0
+P1_z = 0.00084541526517121
+S0_x = 0.0
+S0_y = 0.09509112426035504
+S0_z = 0.0
+S1_x = 0.0
+S1_y = -0.09156449704142013
+S1_z = 0.0
+
+[ansatz]
+output_transform = "smooth_inverse_radius"
+
+[loss]
+interior_residual = "divergence_form_regularized_j_times_r_h"
+outer_robin_mode = "monopole_first_order"
+outer_robin_weight = 1.0
+q_transition_r_start = 15.0
+q_transition_r_end = 40.0
+
+[architecture]
+kind = "multistage"
+
+[[architecture.stages]]
+arch = "multipatch_legendre_ylm"
+optimizer = "varpro"
+ball_n_rad = 14
+ball_l_max = 10
+ext_n_rad_inner = 16
+ext_n_rad_outer = 10
+ext_l_full = 8
+ext_l_max = 12
+m_phi_max = 4
+cusp_enrichment = true
+cusp_kind = "spectral"
+cusp_l_max = 4
+cusp_n_max = 5
+cusp_n_rad = 10
+ext_tail_feature = true
+ext_mp_n_rad = 10
+ext_mp_l_max = 6
+ball_Nxx0 = 64
+ball_Nxx1 = 28
+ext_Nxx0 = 96
+ext_Nxx1 = 56
+Nxx2 = 20
+v_cycles = 4
+even_polish_sweeps = 1
+max_stage_amplitude = 10.0
+svd_rel_cutoff = 1.0e-14
+
+[[architecture.stages]]
+arch = "multipatch_legendre_ylm"
+optimizer = "varpro"
+ball_n_rad = 20
+ball_l_max = 12
+ext_n_rad_inner = 22
+ext_n_rad_outer = 14
+ext_l_full = 10
+ext_l_max = 16
+m_phi_max = 6
+cusp_enrichment = true
+cusp_kind = "spectral"
+cusp_l_max = 6
+cusp_n_max = 5
+cusp_n_rad = 14
+ext_tail_feature = true
+ext_mp_n_rad = 12
+ext_mp_l_max = 8
+ball_Nxx0 = 88
+ball_Nxx1 = 36
+ext_Nxx0 = 144
+ext_Nxx1 = 72
+Nxx2 = 28
+v_cycles = 3
+even_polish_sweeps = 1
+max_stage_amplitude = 10.0
+svd_rel_cutoff = 1.0e-14
+
+[[architecture.stages]]
+arch = "multipatch_legendre_ylm"
+optimizer = "varpro"
+ball_n_rad = 22
+ball_l_max = 12
+ext_n_rad_inner = 26
+ext_n_rad_outer = 14
+ext_l_full = 10
+ext_l_max = 16
+m_phi_max = 8
+cusp_enrichment = true
+cusp_kind = "spectral"
+cusp_l_max = 6
+cusp_n_max = 5
+cusp_n_rad = 14
+ext_tail_feature = true
+ext_mp_n_rad = 14
+ext_mp_l_max = 8
+ball_Nxx0 = 96
+ball_Nxx1 = 36
+ext_Nxx0 = 144
+ext_Nxx1 = 72
+Nxx2 = 36
+v_cycles = 3
+even_polish_sweeps = 1
+max_stage_amplitude = 10.0
+svd_rel_cutoff = 1.0e-14
+
+[[architecture.stages]]
+arch = "multipatch_legendre_ylm"
+optimizer = "varpro"
+ball_n_rad = 26
+ball_l_max = 12
+ext_n_rad_inner = 28
+ext_n_rad_outer = 12
+ext_l_full = 8
+ext_l_max = 16
+m_phi_max = 8
+cusp_enrichment = true
+cusp_kind = "spectral"
+cusp_l_max = 4
+cusp_n_max = 5
+cusp_n_rad = 18
+ext_tail_feature = true
+ext_mp_n_rad = 16
+ext_mp_l_max = 8
+ball_Nxx0 = 96
+ball_Nxx1 = 36
+ext_Nxx0 = 144
+ext_Nxx1 = 72
+Nxx2 = 36
+v_cycles = 3
+even_polish_sweeps = 1
+max_stage_amplitude = 10.0
+svd_rel_cutoff = 1.0e-14
+
+[collocation]
+sampling = "cell_centered"
+Nxx0 = 144
+Nxx1 = 72
+Nxx2 = 36
+audit_ball_Nxx0 = 72
+audit_ball_Nxx1 = 32
+audit_ext_Nxx0 = 112
+audit_ext_Nxx1 = 60
+audit_Nxx2 = 36
+
+[training]
+seed = 507
+anti_alias_guard = true
+save_stage_checkpoints = true
+qr_chunk_rows = 1024
