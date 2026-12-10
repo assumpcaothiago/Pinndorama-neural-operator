@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-012A/B completed. Testing capacity and elapsed-time sensitivity. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-012C/D controls running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -131,3 +131,5 @@ GWJ-012A/B completed at 15:29 UTC. All 34 operator, neural, optimizer and histor
 | GWJ-012B | 0.0402533 | 0.0143657 | 0.0499515 | 0.040197 | 0.037384 | 0.0403405 | 0.0402398 | 0.00140896 | 0.0398534/0.0396798 | 15.637 |
 
 Fourier reduced the parent's inner error by 20%, Cartesian worsened it by 61%. The C06-grid confirmation for Fourier was 0.039647 (parent 0.049504); both the historical and current TP60 files differed from TP72 by less than 6.31e-11 on that grid. The 128-grid full-domain metric favors Cartesian, which underlines the importance of choosing by the specified inner aperture. Both restored the monopole to within 0.5% on the independent fine grid. Checkpoint SHA-256 A `e6d945121ddb17a1a42fb11776493532fe0646c9edf1524bbf80ad94075ec197`; B `da95e71a27f90e59ec47e9f6763c9d83c960083441eebf5134083e3fe9c40eff`. Run a 75-column Fourier arm and a longer Cartesian control using the same parent to check the advantages in parameter count and runtime before comparing optimizers.
+
+C/D opened 15:30 UTC, pinned `0c39bc621fd86ed0122fcd2ab69d7a54bbdf03d3`. Both use the A/B commands and GWJ-011A stage-one parent. C uses `GWJ09_fourier_w20.toml` in `GWJ-012C`, reducing active width to 20 to match Cartesian's 75 readout columns. D uses `GWJ09_cartesian.toml` in `GWJ-012D` and adds `--adam-steps 3300`; its extra 1300 steps target the measured 2.92 s cold difference at the steady training rate. Record the achieved times. These are sensitivity controls for the comparison, and the original A/B keep the optimizer schedule identical. Use stage-two flux, regional/inner and full-domain scores for both.
