@@ -536,3 +536,45 @@ Full repository pytest returned 250 passed and three failed in 228.23 s. Both NR
 Opened 2026-12-10 at 17:45 UTC. Resume the original C06 four-stage checkpoint `runs/punctures_3d_benchmarks/C06_seed503/checkpoint_stage_03.npz`, SHA-256 `67f3b33044d668990355a1edac8750ebdc526078def8f30e54ac829576ade92a`. The reference fifth-stage weights are in `checkpoint_stage_04.npz` (`c16c41efaff129ab4b8e5d62f4d37737b98f4bb9b892adb53ac193e4a3278205`). A replays one sweep using the original native C06 solver, config and seed 503 at `f7098ca46feb95600bc5bc8c6ef3a4fb6c80ea76`. B allows ten sweeps from the same parent and zero fifth-stage head. Keep all trunk features, bandwidths, stage scaling, loss, guard and grid identical. Record actual accepted sweeps, checkpoints, training time and field error on both apertures. Reference fields are evaluation-only. Use the common historical inner grid as the primary comparison. An inner gain under 5% with no sustained downward trend would make additional sweeps a weak explanation for the slow convergence. In that case test an m=0-only radial–polar enrichment from the same parent. Use output directories `runs/gwj/GWJ-026{A,B}`.
 
 A completed in 140.39 s wall time, with 139.23 s inside the fifth-stage fit. Its ten float64 arrays and all five accepted-stage descriptors are exactly equal to the archived five-stage result. The stage-four prefix was preserved. B launched from the same parent on training pin `690d6a4fd580c80a73e51ca88d4fe5ae8790de29`. Its parsed TOML differs from C06 only in the final sweep cap and diagnostic snapshot flag. The callback writes a portable snapshot after each accepted sweep and leaves the numerical update unchanged. A focused test verified exact enabled/disabled agreement and evaluation-only snapshot handling. Common-grid scoring pin `8c3814de18efdde6e606abc6087c2b1ac45db75c` uses the physical volume weights and a finite-grid Parseval decomposition. Three odd/even/zero-error tests passed, as did a small two-checkpoint smoke. The macOS timing wrapper printed wall, user and system times; its extra hardware-statistics query was denied after successful checkpoint creation. Verify completion from end-of-training output and authenticated weights.
+
+B's first saved sweep is bit-identical to A in all ten numerical arrays. Sweep 2 slightly reduced both merits; on the development grid (96 × 96 × 24, r<15), its relative L2 was 7.79392e-7 against 7.74921e-7 after sweep 1. The training process continued independently. If the reserved comparison meets the weak-gain condition above, test a single specified enrichment against A. In C, stage five will make one sweep with all original radial features available in m=0 for polar orders k=19–26. The original stage assigned only the core radial features to these orders. This adds 128 axisymmetric readout coefficients while leaving the radial slopes and centers, all nonzero-m spaces, initial field and fit/guard points identical. Compare C against A at one sweep each. This tests the radial support of these eight polar orders.
+
+Stopped at the user's request after seven accepted sweeps on 2026-12-10 at 18:04 UTC. The trainer and watcher exited. The last observed output is a diagnostic snapshot, and the proposed enrichment was deferred. Every completed sweep, the stage-four parent and the one-sweep replay were scored in a fresh process. The reserved C06 evaluation grid has 925,440 points inside r<15 and 4,194,304 inside r<10⁶. The reference is the authenticated TP72 field and the field-error norm is the physical-volume-weighted relative L2.
+
+| Stage-five sweep | Inner r<15 | Full r<10⁶ | Training merit | Guard merit | m=0 share of squared inner error | Fit time to snapshot (s) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 7.54807143e-07 | 3.30310387e-06 | 0.000262342613 | 0.000264878931 | 91.547% | 134.34 |
+| 2 | 7.58822902e-07 | 3.26877205e-06 | 0.000262281296 | 0.000264864864 | 91.636% | 261.25 |
+| 3 | 7.58835602e-07 | 3.26874686e-06 | 0.000262281273 | 0.00026486483 | 91.637% | 393.97 |
+| 4 | 7.58840835e-07 | 3.26873923e-06 | 0.00026228125 | 0.000264864808 | 91.637% | 516.25 |
+| 5 | 7.588451e-07 | 3.26873737e-06 | 0.000262281227 | 0.000264864792 | 91.637% | 667.48 |
+| 6 | 7.58848677e-07 | 3.2687377e-06 | 0.000262281204 | 0.000264864779 | 91.637% | 822.85 |
+| 7 | 7.5885179e-07 | 3.26873856e-06 | 0.000262281181 | 0.000264864767 | 91.637% | 964.66 |
+
+The inner error rose 0.536% from sweep 1 to 7; the full-domain error fell 1.040%. Almost all the full-domain gain occurred at sweep 2. The four-stage parent had inner/full errors of 1.00558797e-6 / 3.47709513e-6. Retain the original one-sweep C06 fifth stage for the primary inner metric. Refitting this readout gave diminishing returns. The remaining axisymmetric error's origin is unresolved.
+
+Independent review verified all nine scored checkpoint hashes, both aperture counts, the eight frozen prefix arrays and identical fifth-stage radial features. B stopped at 971.98 s wall time. Sweep 7 was saved at 964.66 s. Reserved scoring took 19.50 s. All seven regional errors and their maxima, per-mode squared errors, fit metadata and reference hashes are in `runs/gwj/GWJ-026B/reserved.json`. A's replay is `runs/gwj/GWJ-026A/checkpoint_final.npz` (SHA-256 `26ed6869916311e24004ff4e77cc9923200e35cfe78660989b521b50c226eb12`). The last diagnostic is `runs/gwj/GWJ-026B/sweeps/stage_04_sweep_07.npz` (SHA-256 `841b944a9ae1308d3a9c58182f2b28d6dc8fd3583fbc62855732890795b91452`).
+
+For reproduction set `H` to the absolute archive directory `runs/punctures_3d_benchmarks/C06_seed503` and `RUN` to the absolute `runs/gwj` directory. Set `PYTHONPATH=src` in the pinned checkout and use the repository Python environment. The B command retains its original ten-sweep cap. The observed run was stopped after its seventh snapshot. The training processes have no TwoPunctures input. Physical reference: `$RUN/references/mp01_72x72x32.bin` (SHA-256 `62e2f391126c81b759d0b4a65df48d0137f18f800abe69113836a1b1a4ff3060`), with the matching `mp01_72x72x32.tp_reference.toml` (SHA-256 `8fb1a993c7a02f1585d5b849f77e56cde0c2beef45e7765055f5b401ed0935a9`).
+
+```bash
+C06=configs/punctures_3d/C06_multistage_3d.toml
+TEN=configs/punctures_3d/C06_stage5_ten_sweeps.toml
+TP="$RUN/references/mp01_72x72x32"
+parent="$H/checkpoint_stage_03.npz"
+python -m pinndorama.solvers.punctures_3d.train --config "$C06" \
+  --resume-checkpoint "$parent" --output-dir "$RUN/GWJ-026A"
+python -m pinndorama.solvers.punctures_3d.train --config "$TEN" \
+  --resume-checkpoint "$parent" --output-dir "$RUN/GWJ-026B"
+(
+  set -- --checkpoint "$parent" --checkpoint "$RUN/GWJ-026A/checkpoint_final.npz"
+  for sweep in "$RUN"/GWJ-026B/sweeps/stage_04_sweep_*.npz; do
+    set -- "$@" --checkpoint "$sweep"
+  done
+  python -m pinndorama.solvers.punctures_3d.c06_sweep_score --config "$TEN" \
+    --region-config configs/punctures_3d_multipatch/GWJ14_c06_profile.toml \
+    --tp-binary "$TP.bin" --tp-reference-config "$TP.tp_reference.toml" \
+    --Nxx0 256 --Nxx1 256 --Nxx2 64 --radius 1000000 "$@" \
+    --output "$RUN/GWJ-026B/reserved.json"
+)
+```
