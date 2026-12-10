@@ -9,6 +9,10 @@ from . import jax_checkpoint, jax_fit, jax_grid, jax_model
 
 def _initial_stage(run, index):
     spec = run.stages[index]
+    basis = {}
+    if spec.feature_map == "c06_tensor":
+        basis = {key: getattr(spec, key) for key in
+                 ("n_core", "n_outer", "k_full", "k_max", "core_max", "omega")}
     return jax_model.init_stage(
         run.seed + index,
         spec.width,
@@ -18,6 +22,7 @@ def _initial_stage(run, index):
         m_max=spec.m_max,
         zero_trunk_head=spec.zero_trunk_head,
         zero_readout=index > 0 or run.zero_initial_field,
+        **basis,
     )
 
 
@@ -42,7 +47,12 @@ def train(run, output_dir, resume_checkpoint=None):
         if active is None:
             active = _initial_stage(run, i)
         phase_start = time.monotonic()
-        active, fit = jax_fit.fit_stage(run, i, active, previous, train_rows)
+        if spec.feature_map == "c06_tensor":
+            from . import jax_c06_fit
+
+            active, fit = jax_c06_fit.refine(run, i, active, previous, train_rows)
+        else:
+            active, fit = jax_fit.fit_stage(run, i, active, previous, train_rows)
         if spec.lm_steps:
             from . import jax_varpro
 
@@ -50,7 +60,7 @@ def train(run, output_dir, resume_checkpoint=None):
             active, fit["varpro_lm"] = jax_varpro.refine(
                 run, i, active, previous, train_rows, deadline=deadline,
             )
-        elif spec.readout_steps:
+        elif spec.readout_steps and spec.feature_map != "c06_tensor":
             from . import jax_readout
 
             active, fit["readout"] = jax_readout.refine(
@@ -58,7 +68,11 @@ def train(run, output_dir, resume_checkpoint=None):
                 steps=spec.readout_steps, svd_rel_cutoff=spec.readout_cutoff,
             )
         stages.append(active)
-        audit = jax_fit.audit(run, previous + [(active, spec.scale)], audit_rows)
+        accumulated = previous + [(active, spec.scale)]
+        if spec.feature_map == "c06_tensor":
+            audit = jax_c06_fit.audit(run, accumulated, audit_rows)
+        else:
+            audit = jax_fit.audit(run, accumulated, audit_rows)
         history.append(
             {
                 "stage": i + 1,

@@ -28,11 +28,19 @@ def _contract(run, stage_count):
     }
 
 
+def _c06_dimensions(spec):
+    if spec.feature_map != "c06_tensor":
+        return {}
+    return {k: getattr(spec, k) for k in ("n_core", "n_outer", "k_full", "k_max")}
+
+
 def _shape_contract(spec):
-    return {
+    contract = {
         name: getattr(spec, name)
         for name in ("width", "depth", "rank", "scale", "feature_map", "m_max")
     }
+    contract.update(_c06_dimensions(spec))
+    return contract
 
 
 def save(run, stages, path, parent, history):
@@ -88,6 +96,7 @@ def load(run, path):
                 depth=spec.depth,
                 feature_map=spec.feature_map,
                 m_max=spec.m_max,
+                **_c06_dimensions(spec),
             )
             for key, expected in template.items():
                 disk_key = f"stage_{index}_{key}"

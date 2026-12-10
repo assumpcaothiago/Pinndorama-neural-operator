@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-016 scoring originating checkpoints. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-016 control verified. GWJ-017 from-zero C06 port prepared. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -198,3 +198,11 @@ H="$RUN/../punctures_3d_benchmarks/C06_seed503"
   --tp-reference-config "$RUN/references/mp01_72x72x32.tp_reference.toml" \
   --Nxx0 256 --Nxx1 256 --Nxx2 64 --radius 15 --output "$RUN/GWJ-016/archived_control.tsv"
 ```
+
+The pinned control and finite-Robin shell unit checks passed (three tests, 0.38 s). The common-grid C06 first/final scores against TP72 were 0.001973622190 and 7.548071430e-7. Both use 925,440 points. Their core-0/overlap-0/core-1/overlap-1/near-exterior errors were .00128910/.00163298/.00226447/.00204778/.00197814 and 2.58609e-7/3.06183e-7/1.00892e-6/1.20201e-6/7.03970e-7. Full original checkpoint hashes and comparison-grid provenance are recorded in `runs/gwj/GWJ-016/archived_control.tsv`. This confirms the benchmark independently of the new trainer.
+
+## GWJ-017 — From-zero three-patch C06 representation
+
+The two arms use C06 stage one's 14 core and 10 outer overlapping even tanh features, unit radial column, polar cos(kθ) support through 12/24, real azimuth m≤4, ω=36 and core_max=.14. Higher polar orders receive only the core radial subset, following C06's m-dependent layout (3825 coefficients per chart). The global SinhSymTP radial/polar pair is replaced by two puncture-centered and one exterior inverse-SinhSpherical coordinates. The original overlap initializer runs with deterministic chart sub-seeds from seed 503. Each polar order k becomes a regularized solid Chebyshev factor `[r_a/sqrt(L_a²+r_a²)]^k cos(kθ_a)`; powers of `(x+iy)/sqrt(L_a²+r_a²)` enforce common-azimuth phase and cylindrical-axis regularity. An extra reciprocal radius on nonconstant angular terms permits an isotropic leading tail. The fixed physical branch contracts learned rank-four chart readouts. The partition of unity, the global smooth inverse-radius output, the nonlinear source, the strong blended Hamiltonian residual and the first-order Robin operator use the established MP01 definitions. No reference is in the objective; the Gauss moment is diagnostic-only for this comparison.
+
+C06 used 96 × 72 × 32 on one global native chart. The new first-stage grid uses 40 × 36 in each ball, 72 × 44 in the exterior and 24 shared φ cell centers. The total before removal of inactive chart rows is 145,152 points. The objective uses the MP01 chart coverage/physical weights, which differ from the original C06 axis-balanced weighting. For each nonlinear iteration, solve one equilibrated meridian least-squares problem per m with common cosine/sine matrices and azimuth-averaged source derivative. Accept only decreases of the full nonlinear three-dimensional merit with positive ψ. The trainable arm takes one backtracked full radial-gradient update between readout solves; both arms allow four readout fits. Record actual fit/cold times and effective radial displacement. These choices change coordinates, approximation space and quadrature together; the frozen arm measures how much field accuracy this port retains.

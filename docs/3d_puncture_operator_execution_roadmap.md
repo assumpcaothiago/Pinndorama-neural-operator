@@ -27,6 +27,10 @@ When starting or resuming work, open the [GW150914 JAX experiment log](gw150914_
 
 ## 1. Make the smallest trainable operator
 
+### From-zero C06-derived baseline on three patches
+
+Use the original C06 seed-503 stage-one and complete checkpoints as independent fixed-case controls. Compare them and the new saved network on identical points against authenticated TwoPunctures. Start each matched three-patch arm at exactly zero. Fit the branch-conditioned linear readout on frozen radial tanh features first. Repeat with trainable radial features from identical weights, geometry, bandwidth and quadrature. Document the stage wall times, how many features moved and how far, and any time-matched follow-up. Choose by held-out field error and elapsed time. Freeze each promoted prefix and select a radial, polar or azimuthal refinement from its measured regional and modal errors. Repeat the selected recipe cold at two seeds and apply the stopping criteria below.
+
 Use the local JAX CPU backend in float64. The existing environment runs a compiled float64 operation with JAX 0.6.2. Compile and vectorize the training update, spatial derivatives and field evaluation over batches of points. Measure concurrency across spatial work on this one binary. [JAX environment](gpu-jax.md)
 
 For each stage `s`, build a small branch MLP that accepts the physical vector `μ` and emits a coefficient vector per patch. Build a trainable spatial trunk for each patch that returns features at the local coordinates. Use smooth inputs regular at chart centers and poles, with periodic azimuthal dependence. One starting size to time is 16 output features per patch and two hidden layers of width 32. Use fixed physical scales for the inputs. A single binary has zero sample variance along every physical input dimension.

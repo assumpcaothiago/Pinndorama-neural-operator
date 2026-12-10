@@ -9,7 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import config, jax_operator
+from . import config, jax_c06_basis, jax_operator
 
 
 def init_stage(
@@ -22,27 +22,34 @@ def init_stage(
     feature_map: str = "local",
     m_max: int = 0,
     zero_trunk_head: bool = False,
+    n_core: int = 0,
+    n_outer: int = 0,
+    k_full: int = 0,
+    k_max: int = 0,
+    core_max: float = 0.14,
+    omega: float = 36.0,
 ) -> dict:
     """Initialize tanh trunks and a branch that emits one readout per chart."""
     config.enable_jax_x64()
     if min(width, depth, rank) < 1:
         raise ValueError("width, depth and rank must be positive")
     feature_widths = {"local": 4, "two_center": 6, "fourier_output": 5}
-    if feature_map not in feature_widths:
+    c06 = feature_map == "c06_tensor"
+    if not c06 and feature_map not in feature_widths:
         raise ValueError(f"unknown neural trunk feature_map {feature_map!r}")
     fourier = feature_map == "fourier_output"
     slots = 2 * m_max + 1
     if fourier and (m_max < 1 or width < slots):
         raise ValueError("fourier_output requires 1 <= m_max and width >= 2*m_max+1")
-    if not fourier and m_max != 0:
-        raise ValueError("m_max is only supported for fourier_output")
-    zero_trunk_head = zero_trunk_head or (fourier and zero_readout)
+    if not (fourier or c06) and m_max != 0:
+        raise ValueError("m_max requires an explicit azimuthal trunk")
+    zero_trunk_head = zero_trunk_head or ((fourier or c06) and zero_readout)
     rng = np.random.default_rng(seed)
     params = {}
-    for name, inputs, outputs in (
-        ("branch", 15, 3 * rank),
-        ("trunk", feature_widths[feature_map], rank),
-    ):
+    networks = [("branch", 15, 3 * rank)]
+    if not c06:
+        networks.append(("trunk", feature_widths[feature_map], rank))
+    for name, inputs, outputs in networks:
         chart_shape = (3,) if name == "trunk" else ()
         dimensions = [inputs] + [width] * depth + [outputs]
         for layer, (n_in, n_out) in enumerate(zip(dimensions, dimensions[1:])):
@@ -61,6 +68,21 @@ def init_stage(
                 bias.fill(0.0)
             params[f"{name}_{layer}_w"] = jnp.asarray(weights)
             params[f"{name}_{layer}_b"] = jnp.asarray(bias)
+    if c06:
+        params.update(
+            jax_c06_basis.init_trunk(
+                seed,
+                rank,
+                n_core=n_core,
+                n_outer=n_outer,
+                m_max=m_max,
+                k_full=k_full,
+                k_max=k_max,
+                core_max=core_max,
+                omega=omega,
+                zero_head=zero_trunk_head,
+            )
+        )
     return params
 
 
@@ -77,7 +99,7 @@ def _physical_input(physics):
 
 def _branch(params, mu):
     hidden = mu
-    depth = len(params) // 4 - 1
+    depth = sum(k.startswith("branch_") and k.endswith("_w") for k in params) - 1
     for layer in range(depth + 1):
         hidden = hidden @ params[f"branch_{layer}_w"] + params[f"branch_{layer}_b"]
         if layer < depth:
@@ -113,7 +135,16 @@ def make_stage_functions(geometry, physics, scale: float = 1.0):
     lengths = jnp.array([geometry.R0_0, geometry.R0_1, geometry.R0_ext])
     lengths2 = lengths * lengths
 
+    def coefficients(params):
+        if "c06_w" in params:
+            return jax_c06_basis.effective_coefficients(params, physics)
+        return _branch(params, mu)
+
     def raw(params, coefficients, xyz):
+        if "c06_w" in params:
+            return jax_c06_basis.raw_field(
+                params, coefficients, xyz, geometry, physics, scale
+            )
         # The four smooth chart inputs resolve the center and approach a single
         # limit at infinity, allowing an isotropic leading u~1/r exterior tail.
         local = xyz - centers
@@ -167,17 +198,17 @@ def make_stage_functions(geometry, physics, scale: float = 1.0):
         return scale * jnp.dot(weights, patch_raw)
 
     def values(params, xyz):
-        c = _branch(params, mu)
+        c = coefficients(params)
         return jax.vmap(lambda x: raw(params, c, x) * jax.lax.rsqrt(1.0 + x @ x))(xyz)
 
     def jets(params, xyz):
-        c = _branch(params, mu)
+        c = coefficients(params)
         return jax.vmap(
             lambda x: jax_operator.field_jets(lambda y: raw(params, c, y), x)
         )(xyz)
 
     def boundary(params, xyz):
-        c = _branch(params, mu)
+        c = coefficients(params)
         return jax.vmap(lambda x: jax_operator.robin(lambda y: raw(params, c, y), x))(
             xyz
         )
