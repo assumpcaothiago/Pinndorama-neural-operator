@@ -41,6 +41,7 @@ class NeuralStage:
     k_max: int = 0
     core_max: float = 0.0
     omega: float = 0.0
+    c06_guard: bool = False
 
 
 @dataclass(frozen=True)
@@ -126,7 +127,7 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         "lbfgs_line_search",
     }
     lm_fields = {"lm_steps", "lm_directions", "lm_damping", "lm_max_trials"}
-    basis_fields = {"n_core", "n_outer", "k_full", "k_max", "core_max", "omega"}
+    basis_fields = {"n_core", "n_outer", "k_full", "k_max", "core_max", "omega", "c06_guard"}
     config._check_keys(table, section, {"width", "depth", "rank", "scale", "steps", "learning_rate"},
                        lbfgs_fields | lm_fields | basis_fields | {"max_seconds", "readout_steps", "readout_cutoff", "feature_map", "gauss_moment_weight", "m_max", "zero_trunk_head"})
     scale = config._require_float(table, "scale", section)
@@ -192,6 +193,8 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
             basis[key] = config._require_int(table, key, section)
         for key in ("omega", "core_max"):
             basis[key] = config._require_float(table, key, section)
+        if "c06_guard" in table:
+            basis["c06_guard"] = config._require_bool(table, "c06_guard", section)
         if not (basis["n_core"] >= 1 and basis["n_outer"] >= 0
                 and 0 <= basis["k_full"] <= basis["k_max"]
                 and basis["omega"] > 0 and 0 < basis["core_max"] < 1):

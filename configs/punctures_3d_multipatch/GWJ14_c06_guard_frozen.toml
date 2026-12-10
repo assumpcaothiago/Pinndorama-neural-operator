@@ -1,0 +1,45 @@
+schema_version = 1
+name = "GW150914 three-patch guarded C06 stage-one spatial basis, frozen radial features"
+dtype = "float64"
+science_config = "MP01_gw150914_monopole_robin_3d.toml"
+
+[architecture]
+kind = "multipatch_branch_trunk"
+activation = "tanh"
+
+[[architecture.stages]]
+feature_map = "c06_tensor"
+# Width/depth and rank describe the binary-parameter branch.
+width = 16
+depth = 1
+rank = 4
+scale = 1.0
+zero_trunk_head = true
+c06_guard = true
+n_core = 14
+n_outer = 10
+k_full = 12
+k_max = 24
+m_max = 4
+omega = 36.0
+core_max = 0.14
+steps = 0
+learning_rate = 0.005
+readout_steps = 4
+readout_cutoff = 1e-11
+gauss_moment_weight = 0.0
+
+[collocation]
+sampling = "cell_centered"
+ball_n0 = 80
+ball_n1 = 36
+ext_n0 = 144
+ext_n1 = 44
+n_phi = 24
+
+[training]
+optimizer = "c06_readout"
+seed = 503
+batch_size = 256
+resume_mode = "append"
+zero_initial_field = true

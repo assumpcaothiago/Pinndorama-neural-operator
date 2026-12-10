@@ -32,6 +32,7 @@ def train(run, output_dir, resume_checkpoint=None):
     output.mkdir(parents=True, exist_ok=True)
     train_rows = jax_grid.build_grid(run, "train")
     audit_rows = jax_grid.build_grid(run, "audit")
+    guard_rows = None
     stages, history, parent = [], [], None
     if resume_checkpoint is not None:
         stages, meta, parent = jax_checkpoint.load(run, resume_checkpoint)
@@ -50,7 +51,12 @@ def train(run, output_dir, resume_checkpoint=None):
         if spec.feature_map == "c06_tensor":
             from . import jax_c06_fit
 
-            active, fit = jax_c06_fit.refine(run, i, active, previous, train_rows)
+            if spec.c06_guard and guard_rows is None:
+                guard_rows = jax_grid.build_grid(run, "guard")
+            active, fit = jax_c06_fit.refine(
+                run, i, active, previous, train_rows,
+                guard_grid=guard_rows if spec.c06_guard else None,
+            )
         else:
             active, fit = jax_fit.fit_stage(run, i, active, previous, train_rows)
         if spec.lm_steps:

@@ -101,3 +101,76 @@ def test_frozen_and_trainable_trunks_include_correct_full_nonlinear_rows():
     assert record["accepted_full_loss"] == pytest.approx(
         direct["loss"] + run.stages[0].gauss_moment_weight * defect**2, rel=3e-7
     )
+
+
+def test_guard_rejects_an_interpolating_readout_and_selects_stable_ridge(monkeypatch):
+    from types import SimpleNamespace
+
+    def make_domain(matrix, target):
+        eq = object.__new__(fit.Equations)
+        eq.nphi = 5
+        eq.phi = np.arange(eq.nphi) * 2 * np.pi / eq.nphi
+        eq.xb = np.zeros((1, 3))
+        eq.w, eq.wb = np.ones((len(matrix), 1)), np.ones((1, 1))
+        eq.moment = 0.0
+        eq.bg = np.ones((len(matrix), eq.nphi))
+        eq.scale = np.ones_like(eq.bg)
+        eq.prefactor = np.broadcast_to(np.array(target)[:, None], eq.bg.shape)
+        cache = {
+            0: fit.Mode(np.zeros_like(matrix), matrix, np.zeros((1, 2)), np.zeros(2))
+        }
+        field = eq.zero()
+        return fit.Domain(eq, field, cache, field, eq.quantities(field))
+
+    nearly_parallel = np.array([[1.0, 1.0], [1.0, 1.0 + 1e-7]])
+    train = make_domain(nearly_parallel, [1.0, 1.0 + 1e-5])
+    guard = make_domain(np.eye(2), [0.5, 0.5])
+    initial_guard = guard.state[0]
+    # The exact train interpolant is grossly unstable on the guard points.
+    interpolant = {
+        (0, "cos"): np.linalg.solve(nearly_parallel, -train.eq.prefactor[:, 0])
+    }
+    interpolated_guard = fit._fields(guard.eq, guard.cache, interpolant)
+    assert guard.eq.quantities(interpolated_guard)[0] > initial_guard * 1e4
+    monkeypatch.setattr(fit.basis, "effective_coefficients", lambda p, physics: p)
+    monkeypatch.setattr(
+        fit.basis,
+        "add_readout",
+        lambda p, physics, delta: {k: v + delta.get(k, 0) for k, v in p.items()},
+    )
+    initial = {(0, "cos"): np.zeros(2)}
+    _, log = fit._guarded_cycle(
+        SimpleNamespace(physics=None),
+        SimpleNamespace(readout_cutoff=1e-12),
+        initial,
+        train,
+        guard,
+        None,
+    )
+    assert log[0]["fraction"] > 0 and log[0]["relative_ridge"] > 1e-9
+    assert train.state[0] < 1e-7 and guard.state[0] < initial_guard * 1e-7
+
+
+def test_guard_enforces_both_loss_decreases_for_radial_and_readout_steps():
+    run, _ = _small_case()
+    run = replace(run, stages=(replace(run.stages[0], c06_guard=True, steps=1),))
+    train = jax_grid.build_grid(run, "train")
+    guard = jax_grid.build_grid(run, "guard")
+    initial = jax_train._initial_stage(run, 0)
+    updated, history = fit.refine(
+        run, 0, initial, [], train, chunk_size=32, guard_grid=guard
+    )
+    assert history["accepted_guard_loss"] < history["initial_guard_loss"]
+    assert history["accepted_full_loss"] < history["initial_full_loss"]
+    assert history["accepted_radial_updates"] == 1
+    assert np.any(np.asarray(updated["c06_w"]) != initial["c06_w"])
+    t, g = history["initial_full_loss"], history["initial_guard_loss"]
+    for i, cycle in enumerate(history["history"]):
+        for mode in cycle["mode_updates"]:
+            assert mode["train_loss"] <= t and mode["guard_loss"] <= g
+            t, g = mode["train_loss"], mode["guard_loss"]
+        assert cycle["guard_min_psi"] > 0
+        if i == 0:
+            radial = history["radial_updates"][0]
+            assert radial["loss"] < t and radial["guard_loss"] < g
+            t, g = radial["loss"], radial["guard_loss"]

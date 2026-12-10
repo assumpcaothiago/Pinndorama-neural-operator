@@ -165,7 +165,7 @@ def _fields(eq, cache, coefficients):
     return field
 
 
-def _contracted_field(run, scale, params, eq, chunk, deadline):
+def _contracted_field(run, scale, params, eq, chunk, deadline, tangent=None):
     """Evaluate saved heads without constructing any full meridian column matrices."""
     field = eq.zero()
     coefficients = basis.effective_coefficients(params, run.physics)
@@ -175,8 +175,13 @@ def _contracted_field(run, scale, params, eq, chunk, deadline):
             evaluate, _ = _radial_functions(
                 run.geometry, run.physics, scale, m, surface
             )
+            if tangent is not None:
+                evaluate = _radial_tangent(run.geometry, run.physics, scale, m, surface)
             for x, n, sl in _chunks(points, chunk, deadline):
-                one, two = evaluate(params["c06_w"], params["c06_b"], params, x, coeff)
+                args = (params["c06_w"], params["c06_b"], params, x, coeff)
+                one, two = (
+                    evaluate(*args) if tangent is None else evaluate(*args, *tangent)
+                )
                 if surface:
                     field.robin[sl] += np.asarray(one)[:n] @ trig
                     if not m and eq.moment:
@@ -229,26 +234,26 @@ def audit(run, stages_and_scales, grid, *, chunk_size=64):
     }
 
 
-def _direction(eq, cache, field, state, cutoff, deadline):
+def _system(eq, mode, m, field, state):
     _, residual, slope, defect, _ = state
     mean_slope = np.mean(slope, axis=1, keepdims=True)
+    trig = eq.carriers(m)
+    norm = np.linalg.norm(trig[0])
+    a = [norm * eq.w * (mode.lap + mean_slope * mode.u), norm * eq.wb * mode.robin]
+    rhs = [-(eq.w * residual) @ trig.T / norm, -(eq.wb * field.robin) @ trig.T / norm]
+    if m == 0 and eq.moment:
+        weight = np.sqrt(eq.moment)
+        row = (eq.volume * slope).sum(axis=1) @ mode.u + mode.flux
+        a.append(weight * row[None, :])
+        rhs.append(np.array([[-weight * defect]]))
+    return np.vstack(a), np.vstack(rhs)
+
+
+def _direction(eq, cache, field, state, cutoff, deadline):
     increment, ranks = {}, []
     for m, mode in cache.items():
         jax_readout.check_deadline(deadline)
-        trig = eq.carriers(m)
-        norm = np.linalg.norm(trig[0])
-        a = [norm * eq.w * (mode.lap + mean_slope * mode.u), norm * eq.wb * mode.robin]
-        rhs = [
-            -(eq.w * residual) @ trig.T / norm,
-            -(eq.wb * field.robin) @ trig.T / norm,
-        ]
-        if m == 0 and eq.moment:
-            weight = np.sqrt(eq.moment)
-            row = (eq.volume * slope).sum(axis=1) @ mode.u + mode.flux
-            a.append(weight * row[None, :])
-            rhs.append(np.array([[-weight * defect]]))
-        matrix = np.vstack(a)
-        del a
+        matrix, rhs = _system(eq, mode, m, field, state)
         col_norm = np.linalg.norm(matrix, axis=0)
         # Match the historical multipatch QR's negligible-support threshold.
         negligible = col_norm <= max(1e-30 * np.max(col_norm), 1e-300)
@@ -259,7 +264,7 @@ def _direction(eq, cache, field, state, cutoff, deadline):
         # equilibrated factorization, including true minimum-norm solutions.
         solution, _, rank, _ = linalg.lstsq(
             matrix,
-            np.vstack(rhs),
+            rhs,
             cond=cutoff,
             check_finite=False,
             lapack_driver="gelsd",
@@ -270,6 +275,122 @@ def _direction(eq, cache, field, state, cutoff, deadline):
             increment[m, name] = solution[:, i]
         ranks.append(int(rank))
     return increment, ranks
+
+
+# Relative ridge ladder used by the archived native C06 trainer.
+_RIDGES = (1e-13, 1e-12, 1e-11, 1e-10, 1e-8, 1e-6, 1e-4, 1e-2)
+
+
+def _filtered_steps(matrix, rhs, cutoff):
+    """Factor a column-equilibrated projected Jacobian once for all relative ridge values."""
+    ncol = matrix.shape[1]
+    norms = np.linalg.norm(matrix, axis=0)
+    scale = np.maximum(norms, max(1e-10 * np.max(norms), 1e-15))
+    matrix /= scale
+    r = np.linalg.qr(np.column_stack((matrix, rhs)), mode="r")
+    nrows = min(r.shape[0], ncol)
+    u, singular, vt = linalg.svd(
+        r[:nrows, :ncol], full_matrices=False, check_finite=False, lapack_driver="gesdd"
+    )
+    projected = u.T @ r[:nrows, ncol:]
+    keep = singular > max(cutoff * singular[0], 1e-30)
+    vectors = vt[keep].T
+    sigma = singular[keep]
+    projected = projected[keep]
+    solutions = []
+    for ridge in _RIDGES:
+        filt = sigma / (sigma**2 + max(ridge * singular[0], 1e-30) ** 2)
+        solutions.append((vectors @ (filt[:, None] * projected)) / scale[:, None])
+    return solutions, int(np.sum(keep))
+
+
+@dataclass
+class Domain:
+    eq: Equations
+    frozen: Field
+    cache: dict
+    field: Field
+    state: tuple
+
+
+def _domain(run, index, params, previous, grid, chunk, deadline):
+    spec = run.stages[index]
+    eq = Equations(run, spec, grid)
+    frozen = _frozen(run, previous, grid, eq, chunk, deadline)
+    cache = _build(run, spec, params, eq, chunk, deadline)
+    field = frozen.plus(
+        _fields(eq, cache, basis.effective_coefficients(params, run.physics))
+    )
+    state = eq.quantities(field)
+    if state is None:
+        raise FloatingPointError("invalid initial C06 neural field")
+    return Domain(eq, frozen, cache, field, state)
+
+
+def _candidate_changes(domain, m, solutions):
+    """Contract all ridge candidates together so the large mode basis is read only once."""
+    mode, trig = domain.cache[m], domain.eq.carriers(m)
+    coefs = np.column_stack(solutions)
+    shape = (-1, len(solutions), len(trig))
+    u, lap = (matrix @ coefs for matrix in (mode.u, mode.lap))
+    rb = mode.robin @ coefs
+    flux = (mode.flux @ coefs).reshape(len(solutions), len(trig))[:, 0]
+    for i in range(len(solutions)):
+        yield Field(
+            u.reshape(shape)[:, i] @ trig,
+            lap.reshape(shape)[:, i] @ trig,
+            rb.reshape(shape)[:, i] @ trig,
+            float(flux[i]),
+        )
+
+
+def _guarded_cycle(run, spec, params, train, guard, deadline):
+    """Sequential modal readouts, fitting rows on train and selecting on both quadratures."""
+    domains = (train, guard)
+    records = []
+    for m, mode in train.cache.items():
+        if deadline is not None and time.monotonic() >= deadline:
+            break
+        matrix, rhs = _system(train.eq, mode, m, train.field, train.state)
+        solutions, rank = _filtered_steps(matrix, rhs, spec.readout_cutoff)
+        del matrix
+        best = None
+        score = train.state[0] + guard.state[0]
+        changes = [_candidate_changes(d, m, solutions) for d in domains]
+        for i, (dt, dg) in enumerate(zip(*changes, strict=True)):
+            if deadline is not None and time.monotonic() >= deadline:
+                break
+            for step in (1.0, 0.5, 0.25, 0.125, 0.0625):
+                st = train.eq.quantities(train.field.plus(dt, step))
+                if st is None or st[0] >= train.state[0]:
+                    continue
+                sg = guard.eq.quantities(guard.field.plus(dg, step))
+                if sg is None or sg[0] >= guard.state[0]:
+                    continue
+                if st[0] + sg[0] < score:
+                    score, best = st[0] + sg[0], (i, step)
+        row = {"m": m, "rank": rank, "fraction": 0.0, "relative_ridge": None}
+        if best:
+            i, step = best
+            names = ("cos", "sin") if m else ("cos",)
+            delta = {
+                (m, name): step * solutions[i][:, j] for j, name in enumerate(names)
+            }
+            candidate = basis.add_readout(params, run.physics, delta)
+            coeff = basis.effective_coefficients(candidate, run.physics)
+            fields = [d.frozen.plus(_fields(d.eq, d.cache, coeff)) for d in domains]
+            states = [d.eq.quantities(f) for d, f in zip(domains, fields, strict=True)]
+            if all(
+                s is not None and s[0] < d.state[0]
+                for s, d in zip(states, domains, strict=True)
+            ):
+                params = candidate
+                for d, f, s in zip(domains, fields, states, strict=True):
+                    d.field, d.state = f, s
+                row.update(fraction=step, relative_ridge=_RIDGES[i])
+        row.update(train_loss=train.state[0], guard_loss=guard.state[0])
+        records.append(row)
+    return params, records
 
 
 @lru_cache(maxsize=64)
@@ -292,7 +413,35 @@ def _radial_functions(geometry, physics, scale, m, surface):
     return jax.jit(contracted), jax.jit(jax.grad(weighted, argnums=(0, 1)))
 
 
-def _hidden(run, spec, params, eq, frozen, field, state, chunk, deadline):
+@lru_cache(maxsize=64)
+def _radial_tangent(geometry, physics, scale, m, surface):
+    evaluate, _ = _radial_functions(geometry, physics, scale, m, surface)
+
+    @jax.jit
+    def tangent(w, b, params, x, coeff, dw, db):
+        return jax.jvp(lambda a, z: evaluate(a, z, params, x, coeff), (w, b), (dw, db))[
+            1
+        ]
+
+    return tangent
+
+
+def _linear_step(d, tangent):
+    """One-dimensional Gauss–Newton step for the actual rows along a radial tangent."""
+    _, residual, slope, defect, _ = d.state
+    eq = d.eq
+    ri, dr = eq.w * residual, eq.w * (tangent.lap + slope * tangent.u)
+    rb, db = eq.wb * d.field.robin, eq.wb * tangent.robin
+    linear = np.sum(ri * dr) + np.sum(rb * db)
+    curvature = np.sum(dr * dr) + np.sum(db * db)
+    if eq.moment:
+        dm = np.sum(eq.volume * slope * tangent.u) + tangent.flux
+        linear += eq.moment * defect * dm
+        curvature += eq.moment * dm**2
+    return float(-linear / curvature) if curvature > 0 else 0.0
+
+
+def _radial_gradient(run, spec, params, eq, field, state, chunk, deadline):
     """Compute full radial gradient by contracting meridian field VJPs with the true rows."""
     _, residual, slope, defect, _ = state
     cot_lap = eq.w**2 * residual
@@ -326,9 +475,29 @@ def _hidden(run, spec, params, eq, frozen, field, state, chunk, deadline):
                 dw += np.asarray(gw)
                 db += np.asarray(gb)
 
+    return dw, db
+
+
+def _hidden(run, spec, params, train, guard, chunk, deadline):
+    domains = (train, guard) if guard else (train,)
+    w, b = (np.asarray(params[k]) for k in ("c06_w", "c06_b"))
+    dw, db = np.zeros_like(w), np.zeros_like(b)
+    sw, sb = 1 + np.abs(w), 1 + np.abs(b)
+    gradient_norms = []
+    for d in domains:
+        a, z = _radial_gradient(
+            run, spec, params, d.eq, d.field, d.state, chunk, deadline
+        )
+        n = float(np.hypot(np.linalg.norm(sw * a), np.linalg.norm(sb * z)))
+        gradient_norms.append(n)
+        if guard and n > 0:
+            # The bisector of two normalized gradients descends both objectives
+            # unless their gradients are exactly opposed.
+            a, z = a / n, z / n
+        dw += a
+        db += z
     # Normalize a diagonal metric so learning_rate bounds the largest relative
     # displacement. This remains a strict descent direction for a nonzero gradient.
-    sw, sb = 1 + np.abs(w), 1 + np.abs(b)
     normalizer = max(np.max(np.abs(sw * dw)), np.max(np.abs(sb * db)))
     info = {
         "gradient_l2": float(np.hypot(np.linalg.norm(dw), np.linalg.norm(db))),
@@ -339,114 +508,144 @@ def _hidden(run, spec, params, eq, frozen, field, state, chunk, deadline):
         return params, info
     dw *= -spec.learning_rate * sw**2 / normalizer
     db *= -spec.learning_rate * sb**2 / normalizer
+    fraction0 = 1.0
+    if guard:
+        bounds = []
+        for d in domains:
+            tangent = _contracted_field(
+                run, spec.scale, params, d.eq, chunk, deadline, tangent=(dw, db)
+            )
+            bounds.append(_linear_step(d, tangent))
+        info.update(scaled_gradient_norms=gradient_norms, linear_step_bounds=bounds)
+        fraction0 = min([1.0, *bounds])
+        if fraction0 <= 0 or not np.isfinite(fraction0):
+            return params, info
     for backtrack in range(24):
-        fraction = 0.5**backtrack
+        fraction = fraction0 * 0.5**backtrack
         new_w, new_b = w + fraction * dw, b + fraction * db
         candidate = {**params, "c06_w": jnp.asarray(new_w), "c06_b": jnp.asarray(new_b)}
-        trial = _contracted_field(run, spec.scale, candidate, eq, chunk, deadline)
-        new_state = eq.quantities(frozen.plus(trial))
-        if new_state is not None and new_state[0] < state[0]:
+        accepted_states = []
+        for d in domains:
+            trial = _contracted_field(run, spec.scale, candidate, d.eq, chunk, deadline)
+            new_state = d.eq.quantities(d.frozen.plus(trial))
+            if new_state is None or new_state[0] >= d.state[0]:
+                break
+            accepted_states.append(new_state)
+        if len(accepted_states) == len(domains):
             info.update(
                 fraction=fraction,
                 relative_update_linf=spec.learning_rate * fraction,
-                loss=new_state[0],
+                loss=accepted_states[0][0],
             )
+            if guard:
+                info["guard_loss"] = accepted_states[1][0]
             return candidate, info
     return params, info
 
 
-def refine(run, index, active, previous, grid, *, chunk_size=64, deadline=None):
+def _unguarded_cycle(run, spec, active, d, deadline):
+    delta, ranks = _direction(
+        d.eq, d.cache, d.field, d.state, spec.readout_cutoff, deadline
+    )
+    change = _fields(d.eq, d.cache, delta)
+    for backtrack in range(20):
+        step = 0.5**backtrack
+        predicted = d.eq.quantities(d.field.plus(change, step))
+        if predicted is None or predicted[0] >= d.state[0]:
+            continue
+        candidate = basis.add_readout(
+            active, run.physics, {k: step * v for k, v in delta.items()}
+        )
+        actual = d.frozen.plus(
+            _fields(d.eq, d.cache, basis.effective_coefficients(candidate, run.physics))
+        )
+        state = d.eq.quantities(actual)
+        if state is not None and state[0] < d.state[0]:
+            d.field, d.state = actual, state
+            return candidate, {"fraction": step, "mode_ranks": ranks}
+    return active, {"fraction": 0.0, "mode_ranks": ranks}
+
+
+def refine(
+    run, index, active, previous, grid, *, chunk_size=64, deadline=None, guard_grid=None
+):
     """Fit the active C06 neural stage, alternating readouts and optional radial updates."""
     spec = run.stages[index]
     if not 0 <= spec.steps < spec.readout_steps:
         raise ValueError("C06 requires fewer radial steps than readout cycles")
+    if spec.c06_guard != (guard_grid is not None):
+        raise ValueError("c06_guard requires a separate guard_grid only when enabled")
     start = time.monotonic()
     if deadline is None and spec.max_seconds is not None:
         deadline = start + spec.max_seconds
-    eq = Equations(run, spec, grid)
-    frozen = _frozen(run, previous, grid, eq, chunk_size, deadline)
-    cache = _build(run, spec, active, eq, chunk_size, deadline)
-    field = frozen.plus(
-        _fields(eq, cache, basis.effective_coefficients(active, run.physics))
+    train = _domain(run, index, active, previous, grid, chunk_size, deadline)
+    guard = (
+        _domain(run, index, active, previous, guard_grid, chunk_size, deadline)
+        if spec.c06_guard
+        else None
     )
-    state = eq.quantities(field)
-    if state is None:
-        raise FloatingPointError("invalid initial C06 neural field")
-    loss0 = state[0]
-    # Both arms get the same number of readout solves, and every hidden step
-    # has readout fits both before and after it.
+    initial_loss = train.state[0]
+    initial_guard = guard.state[0] if guard else None
     hidden_at = set(np.linspace(0, spec.readout_steps - 2, spec.steps, dtype=int))
     history = []
     hidden_steps = []
     stop = "cycle limit"
     try:
         for cycle in range(spec.readout_steps):
-            delta, ranks = _direction(
-                eq, cache, field, state, spec.readout_cutoff, deadline
-            )
-            change = _fields(eq, cache, delta)
-            fraction = 0.0
-            for backtrack in range(20):
-                step = 0.5**backtrack
-                candidate_state = eq.quantities(field.plus(change, step))
-                if candidate_state is None or candidate_state[0] >= state[0]:
-                    continue
-                params = basis.add_readout(
-                    active, run.physics, {k: step * v for k, v in delta.items()}
+            if guard:
+                active, modes = _guarded_cycle(
+                    run, spec, active, train, guard, deadline
                 )
-                actual = frozen.plus(
-                    _fields(
-                        eq, cache, basis.effective_coefficients(params, run.physics)
-                    )
-                )
-                actual_state = eq.quantities(actual)
-                if actual_state is not None and actual_state[0] < state[0]:
-                    active, field, state, fraction = params, actual, actual_state, step
-                    break
-            history.append(
-                {
-                    "loss": state[0],
-                    "fraction": fraction,
-                    "mode_ranks": ranks,
-                    "gauss_defect": state[3],
-                    "min_psi": state[4],
+                row = {
+                    "mode_updates": modes,
+                    "mode_ranks": [u["rank"] for u in modes],
+                    "fraction": max((u["fraction"] for u in modes), default=0.0),
+                    "guard_loss": guard.state[0],
+                    "guard_min_psi": guard.state[4],
                 }
+            else:
+                active, row = _unguarded_cycle(run, spec, active, train, deadline)
+            row.update(
+                loss=train.state[0], gauss_defect=train.state[3], min_psi=train.state[4]
             )
-            if cycle in hidden_at:
-                params, update = _hidden(
-                    run, spec, active, eq, frozen, field, state, chunk_size, deadline
-                )
-                if update["fraction"]:
-                    candidate_cache = _build(
-                        run, spec, params, eq, chunk_size, deadline
+            history.append(row)
+            jax_readout.check_deadline(deadline)
+            if cycle not in hidden_at:
+                continue
+            params, update = _hidden(
+                run, spec, active, train, guard, chunk_size, deadline
+            )
+            if update["fraction"]:
+                domains = (train, guard) if guard else (train,)
+                coeff = basis.effective_coefficients(params, run.physics)
+                rebuilt = []
+                for d in domains:
+                    cache = _build(run, spec, params, d.eq, chunk_size, deadline)
+                    field = d.frozen.plus(_fields(d.eq, cache, coeff))
+                    state = d.eq.quantities(field)
+                    if state is None or state[0] >= d.state[0]:
+                        break
+                    rebuilt.append((cache, field, state))
+                if len(rebuilt) == len(domains):
+                    active = params
+                    for d, result in zip(domains, rebuilt, strict=True):
+                        d.cache, d.field, d.state = result
+                else:
+                    update.update(
+                        fraction=0.0, relative_update_linf=0.0, loss=train.state[0]
                     )
-                    actual = frozen.plus(
-                        _fields(
-                            eq,
-                            candidate_cache,
-                            basis.effective_coefficients(params, run.physics),
-                        )
-                    )
-                    actual_state = eq.quantities(actual)
-                    if actual_state is not None and actual_state[0] < state[0]:
-                        active, cache, field, state = (
-                            params,
-                            candidate_cache,
-                            actual,
-                            actual_state,
-                        )
-                    else:
-                        update.update(
-                            fraction=0.0, relative_update_linf=0.0, loss=state[0]
-                        )
-                hidden_steps.append(update)
+                    if guard:
+                        update["guard_loss"] = guard.state[0]
+            hidden_steps.append(update)
     except TimeoutError:
         stop = "wall budget"
     return active, {
-        "initial_full_loss": loss0,
-        "accepted_full_loss": state[0],
-        "min_psi": state[4],
-        "gauss_moment_weight": eq.moment,
+        "initial_full_loss": initial_loss,
+        "accepted_full_loss": train.state[0],
+        "initial_guard_loss": initial_guard,
+        "accepted_guard_loss": guard.state[0] if guard else None,
+        "min_psi": train.state[4],
+        "gauss_moment_weight": train.eq.moment,
         "history": history,
         "radial_updates": hidden_steps,
         "accepted_steps": sum(bool(h["fraction"]) for h in history),

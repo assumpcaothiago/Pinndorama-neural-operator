@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-017 first fits rejected. GWJ-018 radial collocation check running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-018A improved on the previous neural incumbent. Preparing guarded frozen and trainable comparisons. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -216,3 +216,16 @@ Independent reviewer c06review traced 72.54% and 27.46% of the squared shifted r
 ## GWJ-018 — Radial resolution and independent regional checks
 
 Opened 15:50 UTC, training/scoring pin `0dfd6c230f9fd4f829ceeb10f42a54880e576ab5`. Repeat GWJ-017A as GWJ-018A with `--Nxx0 144` only, doubling each ball's radial count from 40 to 80 and the exterior's from 72 to 144. Keep all widths, angular resolution and the readout cutoff unchanged. Test the regional hypothesis without fitting to either reference. Before timing this run, score the identical GWJ-017 fields on the 128-grid inner/full apertures, modal error audit and 72/144 flux checks, and compare them directly to both C06 checkpoints on the common development grid. The optimized ring evaluator and flux/Green diagnostics have five passing developer smokes including directed-JVP parity; repeat from this pin.
+
+GWJ-018A completed 15:51 UTC. Doubling radial resolution alone reduced inner field error from .85803 to .0300632, the shifted PDE norm from 1606.75 to .0014455 and the worst absolute field error from 16.75 to .0002454. The new train and disjoint audit merits agreed (2.077e-6 / 2.090e-6). Trainer/cold times were 29.09/32.00 s; peak trainer RSS 3292 MiB. Retain this from-zero checkpoint `4bd245041956421e4e95ad65d1893c6bbd35f3e8215769e991e946913c89546e` as the port control. On C06's grid it scored .0302806 against TP72, .0285425 versus the original C06 first stage, and .0302807 versus the original final solution. Its first-stage field error is 15.3 times C06's and its stage fit took 23.65 s versus 5.98 s for original C06. The grid-refined solution now improves upon the earlier GWJ-014A neural incumbent; it still misses the target.
+
+| Arm | Inner | Core 0 | Overlap 0 | Core 1 | Overlap 1 | Near exterior | Inner 128 | Full 128 | Flux/source 144 | Cold s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GWJ-017A | 0.858027 | 1.96643 | 1.29797 | 0.451002 | 0.503303 | 0.829508 | 0.857164 | 0.818126 | 0.0723553/0.0341165 | 25.245 |
+| GWJ-018A | 0.0300632 | 0.0160478 | 0.0286884 | 0.00479257 | 0.0125596 | 0.0324874 | 0.0300649 | 0.0327991 | 0.0410994/0.0397758 | 31.996 |
+
+The initial frozen and attempted trainable fields are byte-identical; use the A diagnostics for B. Five bounded-ring and direct-flux tests passed. The radial-only and angular-only displacement probes independently isolated the original defect: shifting only radius made max physical residual exceed 5e5, shifting just θ or φ left it below .005. At the doubled radial resolution 99.9944% of squared field error is m=0. The independent shell audit at R=8,10,12,14 identified the polar monopole as 88.39% of shell error. Using the frozen source in the Robin Green integral removed 99.96% and 99.98% of monopole error on its two quadratures, with correction-norm drift .56%. This is evaluation evidence for a radial correction and a possible physical moment if the same deficit persists. The subsequent stage will use only equation and boundary data.
+
+## GWJ-019 — Restore C06's staggered residual guard
+
+Keep the successful doubled radial counts, seed, model width and mode layout. Restore a staggered meridian grid to select numerical regularization and step size by physical residual/Robin rows. Use the historical C06 relative column-norm floor 1e-10 and ridge ladder; each trial must improve both the primary cell-centered objective and the staggered check with positive ψ. The third-cell-offset audit remains independent. The guard can change accepted weights; it is distinct from the TP evaluation. Compare a frozen readout with the same representation and initialized branch in a trainable run. Verify accepted radial motion, field accuracy and elapsed time before selecting a prefix.
