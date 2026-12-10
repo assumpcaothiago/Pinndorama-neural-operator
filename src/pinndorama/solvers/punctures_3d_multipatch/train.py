@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import sys
 
-from . import config, multistage
+from . import config, jax_config, multistage
 
 
 def _positive_int(value: str) -> int:
@@ -30,7 +30,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--config", type=Path, required=True, help="Solver TOML config")
     parser.add_argument(
-        "--output-dir", type=Path, required=True, help="Directory for checkpoints and audit JSON"
+        "--output-dir",
+        type=Path,
+        required=True,
+        help="Directory for checkpoints and audit JSON",
     )
     parser.add_argument(
         "--resume-checkpoint",
@@ -51,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        run = config.load(args.config)
+        run = config.load_for_backend(args.config)
         if any(
             v is not None
             for v in (
@@ -63,7 +66,12 @@ def main(argv: list[str] | None = None) -> int:
                 args.ssbroyden_steps,
             )
         ):
-            run = config.with_overrides(
+            override = (
+                jax_config.with_overrides
+                if isinstance(run, jax_config.NeuralRun)
+                else config.with_overrides
+            )
+            run = override(
                 run,
                 Nxx0=args.Nxx0,
                 Nxx1=args.Nxx1,
@@ -72,6 +80,11 @@ def main(argv: list[str] | None = None) -> int:
                 adam_steps=args.adam_steps,
                 ssbroyden_steps=args.ssbroyden_steps,
             )
+        if isinstance(run, jax_config.NeuralRun):
+            from . import jax_train
+
+            jax_train.train(run, args.output_dir, args.resume_checkpoint)
+            return 0
         result = multistage.train_multistage(
             run,
             args.output_dir,

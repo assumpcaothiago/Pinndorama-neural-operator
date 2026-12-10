@@ -858,3 +858,14 @@ def with_overrides(
         collocation=new_col,
         training=new_training,
     )
+
+
+def load_for_backend(path: str | Path):
+    """Select the solver from the explicit TOML architecture."""
+    with Path(path).expanduser().open("rb") as handle:
+        kind = tomllib.load(handle).get("architecture", {}).get("kind")
+    if kind == "multipatch_branch_trunk":
+        from . import jax_config
+
+        return jax_config.load(path)
+    return load(path)

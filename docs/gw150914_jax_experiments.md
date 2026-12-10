@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-002 running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-002 passed. Preparing the first JAX training run. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -35,3 +35,5 @@ GWJ-001 passed at 14:59 UTC, 17 tests in 6.22 s. This establishes a working nume
 ## GWJ-002 — JAX operator parity
 
 Opened 15:01 UTC. Revision `28836545d3fb8cc1b5f4a1ce7c3aac6cea2e5f54`. Use the detached source and local float64 JAX CPU. Run `PYTHONPATH=src "$PY" -m pytest -q tests/test_gwj_operator.py` and compile the changed modules. Require the blended Cartesian Laplacian to match a fourth-order stencil in both transition annuli and at the centers, and the Robin and weighted nonlinear source rows and JVP to match the analytic/NumPy controls. This changes the implementation of the derivatives and retains the MP01 equation and quadrature.
+
+GWJ-002 passed at 15:01 UTC. Compilation succeeded and all three tests passed in 1.20 s. The nonlinear rows and their amplitude derivative agreed with the canonical implementation within `rtol=1e-12, atol=1e-14`; the manufactured Laplacian passed `rtol=1e-7, atol=3e-9`. These tests establish formula parity. They leave representation error and optimizer convergence open. Next, train two small stages and score both against independent field values.

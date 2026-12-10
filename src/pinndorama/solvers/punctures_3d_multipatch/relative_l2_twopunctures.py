@@ -39,7 +39,7 @@ from ...reproducibility.twopunctures import (
 )
 from ..punctures_3d import config as p3d_config
 from ..punctures_3d import coordinates as p3d_coords
-from . import checkpoint, config, model
+from . import checkpoint, config, jax_config, model
 
 DEFAULT_TP_READER = TWOPUNCTURES_READER
 DEFAULT_CHECKPOINT_NAME = "checkpoint_final.npz"
@@ -442,10 +442,16 @@ def analyze(
         )
 
     for ckpt_path in checkpoint_paths:
-        params, meta, digest = checkpoint.load_for_run(run, ckpt_path)
-        pred = model.forward_meridian_phi_numpy(
-            params, grid.rho_2d, grid.z_2d, grid.phi_1d, run.geometry, run.physics.zPunc
-        ).reshape(-1)
+        if isinstance(run, jax_config.NeuralRun):
+            from . import jax_checkpoint
+
+            params, meta, digest = jax_checkpoint.load(run, ckpt_path)
+            pred = jax_checkpoint.predict(run, params, grid.cartesian)
+        else:
+            params, meta, digest = checkpoint.load_for_run(run, ckpt_path)
+            pred = model.forward_meridian_phi_numpy(
+                params, grid.rho_2d, grid.z_2d, grid.phi_1d, run.geometry, run.physics.zPunc
+            ).reshape(-1)
         row = _pack_row(
             source_kind="multipatch_checkpoint",
             source_path=ckpt_path,
@@ -494,7 +500,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if not (args.inputs or args.other_tp_binary):
             raise ValueError("supply at least one checkpoint input or --other-tp-binary")
-        run = config.load(args.config)
+        run = config.load_for_backend(args.config)
         ckpt_paths = (
             discover_checkpoints(args.inputs, checkpoint_name=args.checkpoint_name)
             if args.inputs

@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from . import checkpoint, config, model
+from . import checkpoint, config, jax_config, model
 
 
 def load_cartesian_coordinates(
@@ -61,7 +61,9 @@ def load_cartesian_coordinates(
 
     if x.size == 0 or not (x.shape == y.shape == z.shape):
         raise ValueError("coordinate arrays must be nonempty with matching shapes")
-    if not (np.all(np.isfinite(x)) and np.all(np.isfinite(y)) and np.all(np.isfinite(z))):
+    if not (
+        np.all(np.isfinite(x)) and np.all(np.isfinite(y)) and np.all(np.isfinite(z))
+    ):
         raise ValueError("Cartesian coordinates must be finite")
     if prefix is not None and not np.all(np.isfinite(prefix)):
         raise ValueError("native prefix columns must be finite")
@@ -80,23 +82,31 @@ def evaluate_checkpoint(
 
     if batch_size <= 0:
         raise ValueError("--batch-size must be positive")
-    params, _metadata, ckpt_sha = checkpoint.load_for_run(run, checkpoint_path)
     x, y, z, prefix = load_cartesian_coordinates(coordinates_path)
 
-    batches: list[np.ndarray] = []
-    for start in range(0, x.size, int(batch_size)):
-        stop = min(start + int(batch_size), x.size)
-        batches.append(
-            model.forward_cartesian_numpy(
-                params,
-                x[start:stop],
-                y[start:stop],
-                z[start:stop],
-                run.geometry,
-                run.physics.zPunc,
-            )
+    if isinstance(run, jax_config.NeuralRun):
+        from . import jax_checkpoint
+
+        params, _, ckpt_sha = jax_checkpoint.load(run, checkpoint_path)
+        solution = jax_checkpoint.predict(
+            run, params, np.column_stack((x, y, z)), batch_size
         )
-    solution = np.concatenate(batches).astype(np.float64, copy=False)
+    else:
+        params, _, ckpt_sha = checkpoint.load_for_run(run, checkpoint_path)
+        batches: list[np.ndarray] = []
+        for start in range(0, x.size, int(batch_size)):
+            stop = min(start + int(batch_size), x.size)
+            batches.append(
+                model.forward_cartesian_numpy(
+                    params,
+                    x[start:stop],
+                    y[start:stop],
+                    z[start:stop],
+                    run.geometry,
+                    run.physics.zPunc,
+                )
+            )
+        solution = np.concatenate(batches).astype(np.float64, copy=False)
 
     if prefix is not None:
         table = np.column_stack((prefix, x, y, z, solution))
@@ -114,7 +124,9 @@ def evaluate_checkpoint(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, required=True, help="Multipatch solver TOML")
+    parser.add_argument(
+        "--config", type=Path, required=True, help="Multipatch solver TOML"
+    )
     parser.add_argument("--checkpoint", type=Path, required=True, help="Checkpoint NPZ")
     parser.add_argument(
         "--coords",
@@ -131,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        run = config.load(args.config)
+        run = config.load_for_backend(args.config)
         output = evaluate_checkpoint(
             run,
             args.checkpoint,

@@ -1,0 +1,63 @@
+"""Train additive neural stages on the three spherical charts."""
+
+from pathlib import Path
+import time
+
+from ...reproducibility.compare import atomic_json
+from . import checkpoint, jax_checkpoint, jax_fit, jax_grid, jax_model
+
+
+def train(run, output_dir, resume_checkpoint=None):
+    start = time.perf_counter()
+    output = Path(output_dir)
+    output.mkdir(parents=True, exist_ok=True)
+    train_rows = jax_grid.build_grid(run, "train")
+    audit_rows = jax_grid.build_grid(run, "audit")
+    stages, history, parent = [], [], None
+    if resume_checkpoint is not None:
+        stages, meta, parent = jax_checkpoint.load(run, resume_checkpoint)
+        history = list(meta["history"])
+    active = None
+    if run.resume_mode == "continue_last":
+        if not stages:
+            raise ValueError("continue_last requires a stage checkpoint")
+        active = stages.pop()
+    for i in range(len(stages), len(run.stages)):
+        spec = run.stages[i]
+        previous = [(p, s.scale) for p, s in zip(stages, run.stages)]
+        if active is None:
+            active = jax_model.init_stage(
+                run.seed + i,
+                spec.width,
+                spec.rank,
+                depth=spec.depth,
+                zero_readout=i > 0,
+            )
+        active, fit = jax_fit.fit_stage(run, i, active, previous, train_rows)
+        stages.append(active)
+        audit = jax_fit.audit(run, previous + [(active, spec.scale)], audit_rows)
+        history.append(
+            {
+                "stage": i + 1,
+                "fit": fit,
+                "audit": audit,
+                "elapsed_seconds": time.perf_counter() - start,
+            }
+        )
+        jax_checkpoint.save(
+            run, stages, output / f"checkpoint_stage_{i+1:02d}.npz", parent, history
+        )
+        print(f"Stage {i+1} {history[-1]}", flush=True)
+        active = None
+    digest = jax_checkpoint.save(
+        run, stages, output / "checkpoint_final.npz", parent, history
+    )
+    atomic_json(
+        output / "audit_report.json",
+        {
+            "checkpoint_sha256": digest,
+            "history": history,
+            "elapsed_seconds": time.perf_counter() - start,
+        },
+    )
+    print(f"Saved {output / 'checkpoint_final.npz'} ({digest})", flush=True)
