@@ -172,6 +172,7 @@ class GlobalOperator:
     sampling: str
     patch_config: str | None
     patch_counts: tuple[tuple[int, ...], ...]
+    max_fit_seconds: float | None = None
 
 
 @dataclass(frozen=True)
@@ -700,7 +701,7 @@ def _load_global_operator(raw, path):
     """Import the selected unmodified C06 stages and declare the sampling arm."""
     _exact_keys(raw, section="global operator", required={
         "schema_version", "name", "science_config", "stage_count", "width", "rank", "sampling"
-    }, optional={"patch_config", "patch_counts", "readout_steps"})
+    }, optional={"patch_config", "patch_counts", "readout_steps", "max_fit_seconds"})
     if not isinstance(raw["name"], str) or not raw["name"].strip():
         raise ValueError("name must be a non-empty string")
     science_path = path.parent / raw["science_config"]
@@ -730,7 +731,8 @@ def _load_global_operator(raw, path):
         raise ValueError("invalid global operator sampling or patch settings")
     settings = GlobalOperator(raw["science_config"], _positive_int(raw["width"], "width"),
                               _positive_int(raw["rank"], "rank"), sampling,
-                              raw.get("patch_config"), counts)
+                              raw.get("patch_config"), counts,
+                              _positive(raw["max_fit_seconds"], "max_fit_seconds") if "max_fit_seconds" in raw else None)
     return replace(base, name=raw["name"], source_path=path, schema_version=GLOBAL_OPERATOR_SCHEMA_VERSION,
                    architecture=replace(base.architecture, stages=stages), global_operator=settings)
 
@@ -1096,9 +1098,18 @@ def with_overrides(
             ),
         )
         architecture = replace(run.architecture, stages=validated_stages)
+        settings = run.global_operator
+        if settings and settings.patch_counts and (Nxx0 is not None or Nxx1 is not None):
+            radial_ratio = new_n0 / run.collocation.Nxx0
+            polar_ratio = new_n1 / run.collocation.Nxx1
+            factors = (radial_ratio, polar_ratio, radial_ratio, polar_ratio)
+            counts = tuple(tuple(max(2, round(n * f)) for n, f in zip(row, factors, strict=True))
+                           for row in settings.patch_counts)
+            settings = replace(settings, patch_counts=counts)
         return replace(
             run,
             architecture=architecture,
+            global_operator=settings,
             collocation=collocation,
             training=training,
         )

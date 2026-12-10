@@ -6,3 +6,4 @@ width = 16
 rank = 4
 sampling = "native"
 readout_steps = 100
+max_fit_seconds = 44.0

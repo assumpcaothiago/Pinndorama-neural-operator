@@ -31,3 +31,11 @@ def test_global_checkpoint_and_forward(tmp_path):
     assert not np.allclose(global_model.predict(changed, loaded, points), control)
     with pytest.raises(ValueError, match="physics"):
         global_model.load(changed, path)
+
+
+def test_patch_resolution_override_scales_both_ball_and_exterior_counts():
+    run = config.load(solver_config_dir("punctures_3d") / "G02_global_c06_patch.toml")
+    updated = config.with_overrides(run, Nxx0=run.collocation.Nxx0 // 2)
+    for original, new in zip(run.global_operator.patch_counts, updated.global_operator.patch_counts):
+        br, bt, er, et = original
+        assert new == (round(br / 2), bt, round(er / 2), et)

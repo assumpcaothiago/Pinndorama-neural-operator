@@ -214,7 +214,12 @@ def fit_global_stage(*, stage_index, base_stages, stage_spec, run, grids=None):
     if not math.isfinite(norm + guard_norm):
         raise FloatingPointError("nonfinite starting residual or nonpositive conformal factor")
     accepted = 0
+    time_limit = run.global_operator.max_fit_seconds if run.global_operator else None
+    stop_reason = "freeze_trunk_varpro"
     for _ in range(stage_spec["steps"]):
+        if time_limit is not None and accepted and perf_counter() - start >= time_limit:
+            stop_reason = "completed_sweep_at_time_limit"
+            break
         improved = False
         for layout, slices in _mode_groups(stage_spec):
             m = layout[0]
@@ -278,6 +283,6 @@ def fit_global_stage(*, stage_index, base_stages, stage_spec, run, grids=None):
                "mid_norm_start": float(initial_guard), "mid_norm_final": guard_norm,
                "accepted": stage_accepted, "accepted_steps": accepted,
                "train_points": train["src_3d"].size, "guard_points": guard["src_3d"].size,
-               "stop_reason": "freeze_trunk_varpro" if stage_accepted else "zeroed_no_mid_gain",
+               "stop_reason": stop_reason if stage_accepted else "zeroed_no_mid_gain",
                "elapsed_seconds": perf_counter() - start}
     return record, summary
