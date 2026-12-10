@@ -42,6 +42,7 @@ class NeuralStage:
     core_max: float = 0.0
     omega: float = 0.0
     c06_guard: bool = False
+    c06_profile_radial: bool = False
 
 
 @dataclass(frozen=True)
@@ -127,7 +128,7 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         "lbfgs_line_search",
     }
     lm_fields = {"lm_steps", "lm_directions", "lm_damping", "lm_max_trials"}
-    basis_fields = {"n_core", "n_outer", "k_full", "k_max", "core_max", "omega", "c06_guard"}
+    basis_fields = {"n_core", "n_outer", "k_full", "k_max", "core_max", "omega", "c06_guard", "c06_profile_radial"}
     config._check_keys(table, section, {"width", "depth", "rank", "scale", "steps", "learning_rate"},
                        lbfgs_fields | lm_fields | basis_fields | {"max_seconds", "readout_steps", "readout_cutoff", "feature_map", "gauss_moment_weight", "m_max", "zero_trunk_head"})
     scale = config._require_float(table, "scale", section)
@@ -195,6 +196,11 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
             basis[key] = config._require_float(table, key, section)
         if "c06_guard" in table:
             basis["c06_guard"] = config._require_bool(table, "c06_guard", section)
+        if "c06_profile_radial" in table:
+            basis["c06_profile_radial"] = config._require_bool(table, "c06_profile_radial", section)
+            if basis["c06_profile_radial"] and (not basis.get("c06_guard") or steps != 1
+                                                or table.get("zero_trunk_head") is not True):
+                raise ValueError(f"{section} profiled dilation requires c06_guard, zero_trunk_head and one radial step")
         if not (basis["n_core"] >= 1 and basis["n_outer"] >= 0
                 and 0 <= basis["k_full"] <= basis["k_max"]
                 and basis["omega"] > 0 and 0 < basis["core_max"] < 1):

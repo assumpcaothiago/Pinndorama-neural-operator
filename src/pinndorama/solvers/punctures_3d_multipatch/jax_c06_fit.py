@@ -543,6 +543,101 @@ def _hidden(run, spec, params, train, guard, chunk, deadline):
     return params, info
 
 
+def _profile_radial(run, spec, start, active, train, guard, chunk, deadline):
+    """Compare a frozen trunk to two finite dilations after one equal-cost readout sweep.
+
+    Each proposal starts with exactly the same zero head as the undilated
+    control. A common log scale acts on the radial coordinate of all tanh
+    neurons. This changes their centers and widths in each native chart.
+    """
+    domains = (train, guard)
+    optimum = active
+    selected = None
+    reports = []
+
+    def checked(params, domain):
+        # Independently contract saved leaves, including radial jets, in JAX;
+        # reconstruct fields from scratch instead of subtracting large heads.
+        delta = _contracted_field(run, spec.scale, params, domain.eq, chunk, deadline)
+        return domain.eq.quantities(domain.frozen.plus(delta))
+
+    reference = [checked(active, d) for d in domains]
+    if any(state is None for state in reference):
+        raise FloatingPointError("nonpositive recomputed control in C06 radial profile")
+    baseline = [state[0] for state in reference]
+    cached_baseline = [d.state[0] for d in domains]
+    best = sum(baseline)
+    for domain in domains:
+        # Store two grids' designs at most, independent of the number of trials.
+        domain.cache = {}
+    for sign in (1.0, -1.0):
+        stretch = np.exp(sign * spec.learning_rate)
+        proposal = {**start, "c06_w": start["c06_w"] * stretch}
+        trials = []
+        for d in domains:
+            cache = _build(run, spec, proposal, d.eq, chunk, deadline)
+            trials.append(
+                Domain(d.eq, d.frozen, cache, d.frozen, d.eq.quantities(d.frozen))
+            )
+        del cache
+        candidate, modes = _guarded_cycle(run, spec, proposal, *trials, deadline)
+        jax_readout.check_deadline(deadline)
+        states = [checked(candidate, d) for d in trials]
+        info = {
+            "log_dilation": float(sign * spec.learning_rate),
+            "scale_ratio": float(stretch),
+            "mode_updates": modes,
+            "reconstructed_losses": None,
+            "improves_both": False,
+            "cached_losses": [d.state[0] for d in trials],
+        }
+        if all(s is not None for s in states):
+            metrics = [s[0] for s in states]
+            improves = all(
+                value < old and cached < cached_old
+                for value, old, cached, cached_old in zip(
+                    metrics,
+                    baseline,
+                    info["cached_losses"],
+                    cached_baseline,
+                    strict=True,
+                )
+            )
+            info.update(reconstructed_losses=metrics, improves_both=improves)
+            if improves and sum(metrics) < best:
+                optimum, selected, best = candidate, len(reports), sum(metrics)
+        reports.append(info)
+        del trials
+    rebuilt = []
+    coeff = basis.effective_coefficients(optimum, run.physics)
+    for d in domains:
+        cache = _build(run, spec, optimum, d.eq, chunk, deadline)
+        field = d.frozen.plus(_fields(d.eq, cache, coeff))
+        state = d.eq.quantities(field)
+        if state is None:
+            raise FloatingPointError("invalid reconstructed finite-profile C06 field")
+        rebuilt.append((cache, field, state))
+    for d, result in zip(domains, rebuilt, strict=True):
+        d.cache, d.field, d.state = result
+    if selected is None:
+        shift = 0.0
+    else:
+        shift = reports[selected]["scale_ratio"] - 1.0
+    report = {
+        "method": "profiled_log_radial_dilation",
+        "control_reconstructed_losses": baseline,
+        "fraction": float(selected is not None),
+        "relative_update_linf": abs(shift),
+        "selected_log_dilation": (
+            reports[selected]["log_dilation"] if selected is not None else 0.0
+        ),
+        "loss": train.state[0],
+        "guard_loss": guard.state[0],
+        "candidates": reports,
+    }
+    return optimum, report
+
+
 def _unguarded_cycle(run, spec, active, d, deadline):
     delta, ranks = _direction(
         d.eq, d.cache, d.field, d.state, spec.readout_cutoff, deadline
@@ -584,6 +679,15 @@ def refine(
         if spec.c06_guard
         else None
     )
+    initial = active
+    if spec.c06_profile_radial and any(
+        np.any(np.asarray(value))
+        for key, value in initial.items()
+        if key.startswith("c06_m")
+    ):
+        raise ValueError(
+            "finite C06 radial profiling requires the same initial zero head for all trials"
+        )
     initial_loss = train.state[0]
     initial_guard = guard.state[0] if guard else None
     hidden_at = set(np.linspace(0, spec.readout_steps - 2, spec.steps, dtype=int))
@@ -611,6 +715,12 @@ def refine(
             history.append(row)
             jax_readout.check_deadline(deadline)
             if cycle not in hidden_at:
+                continue
+            if spec.c06_profile_radial:
+                active, update = _profile_radial(
+                    run, spec, initial, active, train, guard, chunk_size, deadline
+                )
+                hidden_steps.append(update)
                 continue
             params, update = _hidden(
                 run, spec, active, train, guard, chunk_size, deadline

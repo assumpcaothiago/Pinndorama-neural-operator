@@ -174,3 +174,61 @@ def test_guard_enforces_both_loss_decreases_for_radial_and_readout_steps():
             radial = history["radial_updates"][0]
             assert radial["loss"] < t and radial["guard_loss"] < g
             t, g = radial["loss"], radial["guard_loss"]
+
+
+def test_finite_profile_compares_equal_zero_head_fits_and_saves_selected_slopes():
+    run, _ = _small_case()
+    spec = replace(
+        run.stages[0],
+        steps=1,
+        c06_guard=True,
+        c06_profile_radial=True,
+        learning_rate=0.02,
+        readout_steps=2,
+    )
+    run = replace(run, stages=(spec,))
+    grid = jax_grid.build_grid(run, "train")
+    guard = jax_grid.build_grid(run, "guard")
+    initial = jax_train._initial_stage(run, 0)
+    saved, history = fit.refine(
+        run, 0, initial, [], grid, chunk_size=32, guard_grid=guard
+    )
+    record = history["radial_updates"][0]
+    candidates = record["candidates"]
+    assert [candidate["log_dilation"] for candidate in candidates] == [0.02, -0.02]
+    for candidate in candidates:
+        assert len(candidate["mode_updates"]) == 2
+        np.testing.assert_allclose(
+            candidate["cached_losses"],
+            candidate["reconstructed_losses"],
+            rtol=3e-7,
+            atol=1e-12,
+        )
+    eligible = [c for c in candidates if c["improves_both"]]
+    expected = (
+        min(eligible, key=lambda c: sum(c["reconstructed_losses"]))["log_dilation"]
+        if eligible
+        else 0.0
+    )
+    assert record["selected_log_dilation"] == expected
+    assert history["accepted_radial_updates"] == int(bool(expected))
+    np.testing.assert_allclose(
+        saved["c06_w"], initial["c06_w"] * np.exp(expected), rtol=3e-15
+    )
+    for key in initial:
+        if key == "c06_b" or key.startswith("branch_"):
+            np.testing.assert_array_equal(saved[key], initial[key])
+    assert history["accepted_full_loss"] < history["initial_full_loss"]
+
+
+def test_profile_config_requires_one_radial_step_and_guard():
+    case = solver_config_dir("punctures_3d_multipatch") / "GWJ14_c06_profile.toml"
+    config = jax_config.load(case)
+    assert config.stages[0].c06_profile_radial
+    import tomllib
+
+    with case.open("rb") as f:
+        table = tomllib.load(f)["architecture"]["stages"][0]
+    for bad in ({"steps": 0}, {"c06_guard": False}, {"zero_trunk_head": False}):
+        with pytest.raises(ValueError, match="profiled dilation"):
+            jax_config._stage({**table, **bad}, 0)
