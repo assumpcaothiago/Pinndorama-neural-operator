@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from . import checkpoint, config
+
+if TYPE_CHECKING:
+    from .mass_ratio_model import MassRatioConfig
 
 
 def load_coordinates(path: str | Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -56,7 +60,7 @@ def _validate_domain(
 
 
 def evaluate_checkpoint(
-    run: config.RunConfig,
+    run: config.RunConfig | MassRatioConfig,
     checkpoint_path: str | Path,
     coordinates_path: str | Path,
     output_path: str | Path,

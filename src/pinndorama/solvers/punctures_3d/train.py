@@ -6,9 +6,12 @@ import argparse
 from dataclasses import replace
 from pathlib import Path
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import checkpoint, config
+
+if TYPE_CHECKING:
+    from .mass_ratio_model import MassRatioConfig
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -29,7 +32,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _load_run(args: argparse.Namespace) -> config.RunConfig:
+def _load_run(args: argparse.Namespace) -> config.RunConfig | MassRatioConfig:
     problem = config.load(args.config)
     run = problem if isinstance(problem, config.RunConfig) else problem.run
     run = config.with_overrides(
@@ -181,7 +184,7 @@ def _make_adam_step(run: config.RunConfig):
 
 
 def run_training(
-    run: config.RunConfig,
+    run: config.RunConfig | MassRatioConfig,
     *,
     output_dir: str | Path,
     resume_checkpoint: str | Path | None,

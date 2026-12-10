@@ -183,3 +183,31 @@ python -m pinndorama.solvers.punctures_3d.relative_l2_twopunctures \
   /path/to/c06_run/checkpoint_stage_0*.npz \
   /path/to/c06_run/checkpoint_final.npz
 ```
+
+### Parametric mass-ratio operator (schema 5)
+
+`G11_mass_ratio.toml` trains one set of weights over the bare-mass ratio
+`q = bare_mass_0 / bare_mass_1` in [1, 2]. The total bare mass, separation,
+momenta and spins come from the GW150914 configuration. Three spherical
+charts supply the spatial quadrature. The field uses global SinhSymTP
+coordinates. Each stage fits a single shared matrix connecting the mass-ratio
+branch to its spatial Fourier trunk. The fit uses the Hamiltonian residual
+and the outer Robin condition for all training ratios.
+
+From the repository root with the project environment active:
+
+```bash
+export PYTHONPATH=src JAX_ENABLE_X64=true
+python -m pinndorama.solvers.punctures_3d.train \
+  --config configs/punctures_3d/G11_mass_ratio.toml --output-dir /path/to/mass-family
+python -m pinndorama.reproducibility.evaluate punctures-3d \
+  --config configs/punctures_3d/G11_mass_ratio.toml \
+  --checkpoint /path/to/mass-family/checkpoint_final.npz \
+  --mass-ratio 1.37 --coords /path/to/native_points.txt --output /path/to/field.txt
+```
+
+Inference takes the requested ratio and native coordinates and evaluates the
+stored network directly. To resume a fit, pass the completed stage or sweep
+checkpoint to the same training command with `--resume-checkpoint`. The sweep
+checkpoint contains the active readout, frozen prefixes and completed sweep
+index. Each sweep uses the entire deterministic parameter batch.
