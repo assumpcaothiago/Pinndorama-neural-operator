@@ -81,8 +81,16 @@ def _check_points(field, sampled, values):
 def score(args):
     config.enable_jax_x64()
     cfg = pn_model.load_config(args.config)
-    stages, meta, sha = pn_model.load(cfg, args.checkpoint)
-    case, is_training = pn_model.authenticated_case(cfg, meta, args.pn_table, args.case_index)
+    if args.spatial_control:
+        from . import pn_spatial_control
+        stages, meta, sha = pn_spatial_control.load(cfg, args.checkpoint, args.pn_table, args.case_index)
+        case = pn_inputs.load_table(args.pn_table)[0][args.case_index]
+        is_training = True
+        predictor, ring_predictor, query = pn_spatial_control.predict, pn_spatial_control.predict_rings, case
+    else:
+        stages, meta, sha = pn_model.load(cfg, args.checkpoint)
+        case, is_training = pn_model.authenticated_case(cfg, meta, args.pn_table, args.case_index)
+        predictor, ring_predictor, query = pn_model.predict, pn_model.predict_rings, case.inputs
     tp = load_tp_reference_metadata(args.tp_reference_config, args.tp_binary)
     report = pn_reference.authenticate_target(tp, case, pn_table=args.pn_table, report=args.reference_report,
                                               expected_revision=cfg.nrpypn_revision)
@@ -122,8 +130,8 @@ def score(args):
         prefixes.append((scaled, {**aligned, "prediction_sha256": head_sha}))
     sampled, points = _point_samples(native)
     for n, (prefix, variant) in enumerate(prefixes, start=1):
-        prediction = partial(pn_model.predict, cfg, prefix, case.inputs)
-        rings = partial(pn_model.predict_rings, cfg, prefix, case.inputs)
+        prediction = partial(predictor, cfg, prefix, query)
+        rings = partial(ring_predictor, cfg, prefix, query)
         start = perf_counter()
         field = global_score._field(rings, native.xx0_2d, native.xx1_2d, native.xx2_1d)
         values, masses = jax.device_get(prediction(points))
@@ -157,7 +165,8 @@ def score(args):
         summaries.append({**stage, **variant, "stage": n, "field_errors": metrics, "pointwise_ring_max_abs": discrepancy,
                           "first_field_and_masses_seconds": forward_seconds,
                           "flux": _flux(run.geometry, model_region, rings)})
-    summary = {**identity, **aligned, "nrpypn_revision": cfg.nrpypn_revision, "pn_inputs": list(case.inputs),
+    summary = {**identity, **aligned, "spatial_control": args.spatial_control,
+               "nrpypn_revision": cfg.nrpypn_revision, "pn_inputs": list(case.inputs),
                "input_order": list(pn_inputs.INPUT_ORDER), "is_training_node": is_training,
                "p_t": case.p_t, "p_r": case.p_r, "target_adm_masses": list(case.targets),
                "bare_mass_order": ["heavy_plus_z", "light_minus_z"], "tp_bare_masses": reference_bare.tolist(),
@@ -181,7 +190,9 @@ def main(argv=None):
         parser.add_argument("--"+name, type=comparison._positive_int, default=default)
     parser.add_argument("--radius", type=comparison._positive_float, default=1e6)
     parser.add_argument("--time-forward", action="store_true", help="Repeat and time warmed field and mass evaluation")
-    parser.add_argument("--aligned-head", type=Path, help="Also score a saved four-input correction to this parent")
+    variant = parser.add_mutually_exclusive_group()
+    variant.add_argument("--aligned-head", type=Path, help="Also score a saved four-input correction to this parent")
+    variant.add_argument("--spatial-control", action="store_true", help="Score an independently fitted single binary")
     score(parser.parse_args(argv))
     return 0
 
