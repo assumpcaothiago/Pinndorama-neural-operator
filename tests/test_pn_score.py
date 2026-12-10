@@ -57,6 +57,11 @@ def test_score_checks_the_pn_source_revision_and_training_table(tmp_path, monkey
     assert not pn_model.authenticated_case(cfg, metadata, query_file, 1)[1]
     with pytest.raises(ValueError, match="zero-based"):
         pn_model.authenticated_case(cfg, metadata, query_file, -1)
+    monkeypatch.setattr(pn_inputs, "_evaluator", lambda *args: (
+        lambda x: pn_inputs.PNCase(x, .09, .001), provenance))
+    pn_inputs.prepare_table([cfg.center], tmp_path, query_file)
+    with pytest.raises(ValueError, match="shared parameter node"):
+        pn_model.authenticated_case(cfg, metadata, query_file, 0)
     provenance["nrpypn_revision"] = "f"*40
     pn_inputs.prepare_table([unseen], tmp_path, query_file)
     with pytest.raises(ValueError, match="same pinned"):
