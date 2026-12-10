@@ -53,11 +53,11 @@ def test_score_checks_the_pn_source_revision_and_training_table(tmp_path, monkey
     metadata = {"source_provenance": {"pn_table_sha256": checkpoint.sha256(cfg.table_path)}}
     unseen = np.array(cfg.center) + .15*np.asarray(cfg.half_width)
     pn_inputs.prepare_table([cfg.center, unseen], tmp_path, query_file)
-    assert pn_score._case_from_tables(cfg, metadata, query_file, 0)[1]
-    assert not pn_score._case_from_tables(cfg, metadata, query_file, 1)[1]
+    assert pn_model.authenticated_case(cfg, metadata, query_file, 0)[1]
+    assert not pn_model.authenticated_case(cfg, metadata, query_file, 1)[1]
     with pytest.raises(ValueError, match="zero-based"):
-        pn_score._case_from_tables(cfg, metadata, query_file, -1)
+        pn_model.authenticated_case(cfg, metadata, query_file, -1)
     provenance["nrpypn_revision"] = "f"*40
     pn_inputs.prepare_table([unseen], tmp_path, query_file)
     with pytest.raises(ValueError, match="same pinned"):
-        pn_score._case_from_tables(cfg, metadata, query_file, 0)
+        pn_model.authenticated_case(cfg, metadata, query_file, 0)

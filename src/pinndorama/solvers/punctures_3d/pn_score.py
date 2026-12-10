@@ -18,23 +18,6 @@ from . import checkpoint, config, global_score, pn_inputs, pn_model
 from .relative_l2_twopunctures import build_evaluation_grid_3d
 
 
-def _case_from_tables(cfg, meta, table_path, index):
-    """Bind both tables to the same NRPyPN scientific source without sharing held-out rows."""
-    cases, query = pn_inputs.load_table(table_path)
-    trained, training = pn_inputs.load_table(cfg.table_path, expected_inputs=pn_model.training_inputs(cfg))
-    source = meta["source_provenance"]
-    if (checkpoint.sha256(cfg.table_path) != source["pn_table_sha256"]
-            or training["nrpypn_revision"] != cfg.nrpypn_revision
-            or query["nrpypn_revision"] != cfg.nrpypn_revision
-            or query["nrpypn_source_sha256"] != training["nrpypn_source_sha256"]):
-        raise ValueError("momentum tables and checkpoint must identify the same pinned NRPyPN source")
-    if not 0 <= index < len(cases):
-        raise ValueError("case-index is zero-based and must identify a row of the PN table")
-    case = cases[index]
-    pn_model.validate_query(cfg, case.inputs)
-    return case, case.inputs in {node.inputs for node in trained}
-
-
 def _adm_masses(focus, bare, separation):
     return (1 + np.asarray(focus)) * bare + np.prod(bare) / (2*separation)
 
@@ -99,7 +82,7 @@ def score(args):
     config.enable_jax_x64()
     cfg = pn_model.load_config(args.config)
     stages, meta, sha = pn_model.load(cfg, args.checkpoint)
-    case, is_training = _case_from_tables(cfg, meta, args.pn_table, args.case_index)
+    case, is_training = pn_model.authenticated_case(cfg, meta, args.pn_table, args.case_index)
     tp = load_tp_reference_metadata(args.tp_reference_config, args.tp_binary)
     report = pn_reference.authenticate_target(tp, case, pn_table=args.pn_table, report=args.reference_report,
                                               expected_revision=cfg.nrpypn_revision)

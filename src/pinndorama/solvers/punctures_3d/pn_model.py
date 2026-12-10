@@ -111,6 +111,26 @@ def training_inputs(cfg):
     return np.asarray(cfg.center) + np.asarray(cfg.half_width) * directions
 
 
+def authenticated_case(cfg, meta, table_path, index):
+    """Bind both tables to the same NRPyPN scientific source without sharing held-out rows."""
+    cases, query = pn_inputs.load_table(table_path)
+    trained, training = pn_inputs.load_table(cfg.table_path, expected_inputs=training_inputs(cfg))
+    source = meta["source_provenance"]
+    if (checkpoint.sha256(cfg.table_path) != source["pn_table_sha256"]
+            or training["nrpypn_revision"] != cfg.nrpypn_revision
+            or query["nrpypn_revision"] != cfg.nrpypn_revision
+            or query != training):
+        raise ValueError("momentum tables and checkpoint must identify the same pinned NRPyPN source")
+    if not 0 <= index < len(cases):
+        raise ValueError("case-index is zero-based and must identify a row of the PN table")
+    case = cases[index]
+    validate_query(cfg, case.inputs)
+    anchor = next((node for node in trained if node.inputs == case.inputs), None)
+    if anchor is not None and anchor != case:
+        raise ValueError("evaluation and training momentum tables disagree at a shared parameter node")
+    return case, anchor is not None
+
+
 def validate_query(cfg, inputs):
     """Validate one public forward query and its physical training domain."""
     values = np.asarray(pn_inputs.validate_inputs(inputs), dtype=np.float64)

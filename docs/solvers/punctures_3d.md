@@ -274,3 +274,11 @@ python -m pinndorama.solvers.punctures_3d.pn_score \
 ```
 
 TwoPunctures starts with zero regular field and uses the target masses as initial bare-mass guesses. The comparison binds both runs to the same orbital inputs, source revision, momenta, raw spins and separation. The TSV records every saved prefix on the historical 256 × 256 × 64 grid. The summary reports the errors in both bare masses, the ADM mass identities, the integrals of flux and source, and timings. The bare-mass errors use the independent converged values from the spectral binary.
+
+To check equation convergence while a reference solve is running, evaluate the zero field and all checkpoint prefixes on the same shifted 83 × 73 × 43 native spatial grid. The report gives the weighted interior and Robin norms and the combined norm divided by its zero-field value for each binary. It reconstructs the Bowen–York source in Cartesian coordinates.
+
+```bash
+python -m pinndorama.solvers.punctures_3d.pn_residual_audit \
+  --config "$cfg" --checkpoint "$run/output/checkpoint_final.npz" \
+  --pn-table "$run/pn_eval.json" --case-index 0 1 --output "$run/residual_audit.json"
+```
