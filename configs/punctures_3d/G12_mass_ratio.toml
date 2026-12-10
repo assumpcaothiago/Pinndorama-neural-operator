@@ -1,0 +1,24 @@
+schema_version = 5
+name = "Fixed-total-bare-mass GW150914 family, rank-10 joint four-stage operator"
+base_config = "G12_four_spatial_stages.toml"
+q_min = 1.0
+q_max = 2.0
+# Lobatto nodes in normalized bare-mass asymmetry, including both ends.
+train_ratios = [
+    1.0,
+    1.0114229290484247,
+    1.0456781507046076,
+    1.1026415765616908,
+    1.1818181818181817,
+    1.281881140438834,
+    1.4000000000000001,
+    1.5310149758372766,
+    1.6666666666666667,
+    1.7953176071117782,
+    1.9027754575428149,
+    1.9746602276678618,
+    2.0
+]
+rank = 10
+branch_slope = 0.25
+branch_evaluation = "rational_cardinal"
