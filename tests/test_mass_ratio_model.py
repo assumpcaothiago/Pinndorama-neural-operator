@@ -77,6 +77,8 @@ def test_stage_and_sweep_checkpoint_forward(cfg, tmp_path):
     family.load(changed, prefix_path, for_resume=True)
     with pytest.raises(ValueError, match="branch"):
         family.load(replace(cfg, branch_slope=1.1), active_path)
+    with pytest.raises(ValueError, match="branch"):
+        family.load(replace(cfg, branch_evaluation="rational_cardinal"), active_path, for_resume=True)
     with pytest.raises(ValueError, match="progress"):
         family.save(cfg, active_path, stages, history, parent, completed_stages=1, sweep=0)
     with np.load(active_path, allow_pickle=False) as archive:
@@ -86,3 +88,27 @@ def test_stage_and_sweep_checkpoint_forward(cfg, tmp_path):
     np.savez(bad, **arrays)
     with pytest.raises(ValueError, match="float64"):
         family.load(cfg, bad)
+
+
+def test_high_rank_cardinal_branch_spans_shifted_tanh_and_preserves_g10(cfg):
+    high = family.load_config(solver_config_dir("punctures_3d") / "G11_mass_ratio.toml")
+    assert high.rank < len(high.train_ratios) and high.branch_evaluation == "rational_cardinal"
+    for case in (cfg, high):
+        x = np.linspace(-1., 1., 97)
+        nodes = -np.cos(np.arange(case.rank) * np.pi / (case.rank - 1))
+        centers = -np.cos((.5 + np.arange(case.rank - 1)) * np.pi / (case.rank - 1))
+
+        def ratio(x):
+            asym = ((x + 1.) / 2.) * ((case.q_max - 1.) / (case.q_max + 1.))
+            return np.clip((1. + asym) / (1. - asym), case.q_min, case.q_max)
+
+        def raw(x):
+            return np.column_stack((np.ones(len(x)), np.tanh(case.branch_slope * (x[:, None] - centers))))
+
+        stable = replace(case, branch_evaluation="rational_cardinal")
+        sampled = np.asarray(family.branch_values(stable, ratio(x)))
+        np.testing.assert_allclose(family.branch_values(stable, ratio(nodes)), np.eye(case.rank), rtol=0, atol=2e-13)
+        np.testing.assert_allclose(sampled @ raw(nodes), raw(x), rtol=0, atol=4e-14)
+        assert np.linalg.cond(family.branch_values(stable, stable.train_ratios)) < 2.
+        if case.branch_evaluation == "dense_transform":
+            np.testing.assert_allclose(sampled, family.branch_values(case, ratio(x)), rtol=0, atol=8e-12)

@@ -27,6 +27,7 @@ class MassRatioConfig:
     train_ratios: tuple[float, ...]
     rank: int
     branch_slope: float
+    branch_evaluation: str = "dense_transform"
 
 
 def load_config(path):
@@ -34,7 +35,8 @@ def load_config(path):
     with path.open("rb") as f:
         raw = tomllib.load(f)
     config._exact_keys(raw, section="mass-ratio operator", required={
-        "schema_version", "base_config", "name", "q_min", "q_max", "train_ratios", "rank", "branch_slope"})
+        "schema_version", "base_config", "name", "q_min", "q_max", "train_ratios", "rank", "branch_slope"},
+        optional={"branch_evaluation"})
     if raw["schema_version"] != 5 or not isinstance(raw["name"], str) or not raw["name"].strip():
         raise ValueError("expected a named schema-5 mass-ratio configuration")
     base = path.parent / raw["base_config"]
@@ -53,8 +55,14 @@ def load_config(path):
         raise ValueError("training ratios must be inside the ordered bare-mass-ratio interval")
     if len(set(ratios)) != len(ratios) or not 2 <= rank < len(ratios):
         raise ValueError("the fixed training batch needs more distinct ratios than branch rank")
-    _branch_transform(rank, slope)
-    return MassRatioConfig(path, run, raw["name"], lo, hi, ratios, rank, slope)
+    evaluation = raw.get("branch_evaluation", "dense_transform")
+    if evaluation == "dense_transform":
+        _branch_transform(rank, slope)
+    elif evaluation == "rational_cardinal":
+        _cardinal_constants(rank, slope)
+    else:
+        raise ValueError("branch_evaluation must be dense_transform or rational_cardinal")
+    return MassRatioConfig(path, run, raw["name"], lo, hi, ratios, rank, slope, evaluation)
 
 
 def physics_for_ratio(cfg, q):
@@ -94,9 +102,42 @@ def _branch_values(q, q_min, q_max, slope, centers, transform):
     return jnp.where(valid[..., None], raw @ transform, jnp.nan)
 
 
+@lru_cache(maxsize=16)
+def _cardinal_constants(rank, slope):
+    """Parameters of the same tanh span in barycentric-node coordinates."""
+    anchors = -np.cos(np.pi * np.arange(rank) / (rank - 1))
+    centers = -np.cos(np.pi * (np.arange(rank - 1) + 0.5) / (rank - 1))
+    nodes = np.tanh(slope * anchors)
+    shifts = np.tanh(slope * centers)
+    others = np.stack([np.delete(nodes, i) for i in range(rank)])
+    differences = nodes[:, None] - others
+    weight = np.prod(1.0 - nodes[:, None] * shifts, axis=-1)
+    if np.any(differences == 0) or np.any(weight == 0) or np.any(np.abs(shifts) >= 1):
+        raise ValueError("configured slope coalesces rational cardinal nodes or poles in float64")
+    return others, differences, shifts, weight
+
+
+@jax.jit
+def _cardinal_values(q, q_min, q_max, slope, others, differences, shifts, weight):
+    # With z=tanh(s*x), tanh(s*(x-center))=(z-shift)/(1-z*shift).
+    # All hidden units share D(z)=prod(1-z*shift) as a denominator.
+    # Cardinal function i equals its polynomial Lagrange basis in z times
+    # D(z_i)/D(z), without cancellation between ill-scaled hidden units.
+    low, high = _asymmetry(q_min), _asymmetry(q_max)
+    x = 2.0 * (_asymmetry(q) - low) / (high - low) - 1.0
+    z = jnp.tanh(slope * x)
+    lagrange = jnp.prod((z[..., None, None] - others) / differences, axis=-1)
+    denominator = jnp.prod(1.0 - z[..., None] * shifts, axis=-1, keepdims=True)
+    valid = (q >= q_min) & (q <= q_max)
+    return jnp.where(valid[..., None], lagrange * weight / denominator, jnp.nan)
+
+
 def branch_values(cfg, q):
     """Evaluate scalar or batched runtime ratios. Out-of-domain entries return NaN."""
     q = jnp.asarray(q, dtype=config.jax_dtype())
+    if cfg.branch_evaluation == "rational_cardinal":
+        return _cardinal_values(q, cfg.q_min, cfg.q_max, cfg.branch_slope,
+                                *_cardinal_constants(cfg.rank, cfg.branch_slope))
     return _branch_values(q, cfg.q_min, cfg.q_max, cfg.branch_slope,
                           *_branch_transform(cfg.rank, cfg.branch_slope))
 
@@ -155,9 +196,12 @@ def predict_rings(cfg, stages, q, xx0, xx1, phi):
 
 
 def _family(cfg):
+    implementation = ("constant_tanh_normalized_mass_asymmetry_rational_cardinal_v1"
+                      if cfg.branch_evaluation == "rational_cardinal"
+                      else "constant_tanh_normalized_mass_asymmetry_cardinal_v1")
     return {"q_definition": "bare_mass_0/bare_mass_1", "q_min": cfg.q_min, "q_max": cfg.q_max,
             "total_bare_mass": cfg.run.physics.bare_mass_0 + cfg.run.physics.bare_mass_1,
-            "branch": "constant_tanh_normalized_mass_asymmetry_cardinal_v1", "rank": cfg.rank,
+            "branch": implementation, "rank": cfg.rank,
             "branch_slope": cfg.branch_slope, "train_ratios": list(cfg.train_ratios)}
 
 
