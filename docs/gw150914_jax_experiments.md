@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-011A stage one accepted. Preparing the angular representation comparison. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-012 baseline verification running. Angular comparison in preparation. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -114,3 +114,7 @@ GWJ-011A finished before the campaign resumed at 15:23 UTC. Cold elapsed through
 | 2 | .02895 | .06321 | .06234 | .09716 | .06451 | .14556 | 5.24e-8 | .0398455 / .0396714 |
 
 The independent flux check used GWJ-006's command for each stage file at both refinements; the stage-one 72-grid flux/source was .0398613/.0396781. Independent shell projection on the earlier GWJ-010 by capacity identified a largely axisymmetric axial dipole in the near exterior at radii 8–14. That result motivates reporting radial/flux and regional errors alongside the azimuthal test; it predates the stronger GWJ-011A parent. Next compare a single Cartesian correction with an explicit regular Fourier-output correction from this same stage-one file. Then compare optimizer schedules on the winning representation from that same parent.
+
+## GWJ-012 — Matched angular representation
+
+Baseline confirmation opened 15:25 UTC. Use the detached GWJ-011 code `ba6283b90b8e0a1bbe706521a7a81509ab695c0b`. Evaluate the accepted stage-one checkpoint from GWJ-011A on the historical 256 × 256 × 64 C06 grid inside radius 15 against authenticated TP72 and TP60. Use the scoring command from GWJ-003, pass only the accepted checkpoint, and write `runs/gwj/GWJ-011A/c06_parent.tsv`. This grid checks a checkpoint selected on the development grid. Continue selecting on the development grid. Also check all source paths and the evaluator's documented CLI. The upcoming arms start from the same frozen prefix, each with one zero correction, width 24 and rank 12. The Fourier candidate uses m=0,1,2 on the common azimuth and will be checked for analytic regularity before timing.
