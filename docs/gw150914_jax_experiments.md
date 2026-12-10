@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-024 is running a single five-stage GWJ-022 cascade with a frozen prefix and stage-by-stage C06 comparisons. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-024 five-stage run complete. Stage 4 has the lowest inner field error (8.17404e-4). Stage 5 has the lowest full-domain field error (9.83103e-5). See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -389,3 +389,47 @@ Opened 2026-12-10 at 16:50 UTC. Start from the exact saved GWJ-022 first stage, 
 The five-stage schedule is fixed before evaluation. Stage 3 introduces polar orders through k=6 (full radial features through k=4), keeping m=0, the outer Gauss constraint and monopole shell constraints at R=8,11,14. The previous stage's four-shell angular audit found 74.7% of squared shell error at polar degree one. Stages 4 and 5 fit new radial/polar features, broadening k_full/k_max to 10/18 and 14/26 and real azimuth modes to m≤2 and m≤4. They retain the unit Gauss term. Interior shell constraints use the existing m=0-only fitter and apply at stages 2 and 3. The widths ω=50,60,72 and the increasingly concentrated radial features are explicit in TOML. A previously measured m=2 component alone contributed 1.23e-5 relative error; pure axisymmetric corrections cannot reduce it. Compare every cumulative field even if a correction lowers its training loss and worsens held-out field error.
 
 Use the normal train command with the five-stage config, `--resume-checkpoint "$RUN/GWJ-022/checkpoint_final.npz"` and `--output-dir "$RUN/GWJ-024"`. Run the GWJ-003 development scorer and the GWJ-022 C06 full-aperture control on the parent and each saved correction, using all five original C06 stage checkpoints (zero-based files 00–04). Report the common-grid r<15 and full-domain volume-weighted relative L2 errors, regional diagnostics, timing and frozen-prefix checks. Identify the best stage on development separately from the stage-five output. For diagnostics use the fixed flux quadratures of GWJ-021.
+
+GWJ-024 completed at 16:54 UTC on tested revision `289e76c5cf6b915007fea38270503abd53ca0adc`, config SHA-256 `aa3929d072246ce536dfd260b63189f0fb58d24da23a5da0ae60f17ab0c238a9`. One continuation from the exact GWJ-022 stage-one checkpoint produced stages 2–5. The recomputed second stage matched GWJ-023C in all 31 parameter arrays. Across the complete sequence, the five checkpoints held 24, 31, 39, 55 and 79 float64 arrays. Every earlier array remained byte-identical in the next checkpoint. The NPZ final file equals the stage-five file byte for byte.
+
+The following errors use each cumulative field u, the same Cartesian points, physical-volume weights and authenticated TP72 denominator on the named aperture. The common 256 × 256 × 64 C06 evaluation grid contains 925,440 points at r<15 and 4,194,304 at r<10⁶. The C06 column at stage k uses original checkpoint number k−1. Stage-one fit time was taken from the verified parent history; the subsequent fit times were measured in this run.
+
+| Stage | GWJ inner | GWJ full | C06 inner | C06 full | Fit s |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 1.0440112e-03 | 5.4274128e-04 | 1.9736222e-03 | 2.0818421e-03 | 59.47 |
+| 2 | 1.0029400e-03 | 3.3902977e-04 | 6.7473024e-05 | 6.4501631e-05 | 11.15 |
+| 3 | 8.3126085e-04 | 2.6084104e-04 | 1.7479329e-06 | 3.6237658e-06 | 4.14 |
+| 4 | 8.1740406e-04 | 9.9432264e-05 | 1.0055880e-06 | 3.4770951e-06 | 16.24 |
+| 5 | 8.5163289e-04 | 9.8310336e-05 | 7.5480714e-07 | 3.3031039e-06 | 49.19 |
+
+| Stage | Core 0 | Overlap 0 | Core 1 | Overlap 1 | Near exterior | Fine source minus flux |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1.781898e-03 | 1.655800e-03 | 1.062459e-03 | 8.484121e-04 | 9.922593e-04 | -1.566178e-05 |
+| 2 | 1.327024e-03 | 1.608597e-03 | 6.972247e-04 | 8.179396e-04 | 9.824178e-04 | -1.062161e-05 |
+| 3 | 1.125822e-03 | 1.266643e-03 | 6.136866e-04 | 7.511303e-04 | 8.114103e-04 | -7.030721e-06 |
+| 4 | 1.157790e-03 | 1.226072e-03 | 8.398841e-04 | 9.702261e-04 | 7.600943e-04 | 1.150975e-06 |
+| 5 | 1.218683e-03 | 1.296959e-03 | 9.025704e-04 | 1.033278e-03 | 7.850587e-04 | 1.321702e-06 |
+
+The inner development errors were 1.05722e-3, 1.01526e-3, 8.42949e-4, 8.31213e-4 and 8.66034e-4. Stage 4 was selected on development and confirmed on the historical grid. Relative to each preceding checkpoint, stages 2–4 lowered historical inner error by 3.93%, 17.12% and 1.67%. Stage 5 raised it by 4.19%, with an increase in every inner region. Full-domain error fell after each correction: 37.53%, 23.06%, 61.88% and 1.13%. The separate 128 × 128 × 32 full-grid check also ranked stage 5 first (9.83155e-5 versus 9.94368e-5 at stage 4). Five-stage C06 has 1,128× lower inner error and 29.8× lower full-domain error than the five-stage GWJ checkpoint. The best GWJ inner error still exceeds the 1e-5 roadmap target by a factor of 81.7.
+
+The independent third-offset weighted PDE norm fell from 2.97539e-3 to 2.93904e-3 between stages 4 and 5. Over the same transition, the m=0 contribution to squared relative development error rose from 6.908e-7 to 7.499e-7, accounting for essentially all of the field regression. The fine outer flux magnitude/source at stage 5 was .03979893/.03980026. The coarser signed source-minus-flux discrepancy was −1.18536e-5 versus +1.32170e-6 on the fine integration rule. These values bound the interpretation of the absolute balance. The public forward evaluator agreed with independent meridian reconstruction within 1.87e-13 over 208 probes for both the fourth and fifth saved stages. Independent review checked the ten scored checkpoint hashes, original stage numbering, TP72 identity, aperture counts and stage ordering.
+
+The resumed trainer took 95.37 s through checkpoint write, with another 4.91 s for development scores. This timing covers stages 2–5. The parent trainer previously took 61.00 s in its own process. Peak trainer RSS for the continuation was 5.16 GiB. The retained inner solution is `$RUN/GWJ-024/checkpoint_stage_04.npz`, SHA-256 `45731d12af0372e2b22a915a4657158d776a78d4e871eb09807dd65be6f987cc`; the completed five-stage solution is `$RUN/GWJ-024/checkpoint_final.npz`, SHA-256 `4c1c58e945ebdd0ccb466e86862e43521d7d8356cb50fc9d4a80b86827dfafb9`. The full stage and regional table, maximum errors and input digests are in `$RUN/GWJ-024/archived_control_full.tsv`.
+
+```bash
+CFG=configs/punctures_3d_multipatch/GWJ21_c06_weight_five_stage.toml
+OUT="$RUN/GWJ-024"
+H="$RUN/../punctures_3d_benchmarks/C06_seed503"
+"$PY" -m pinndorama.solvers.punctures_3d_multipatch.train \
+  --config "$CFG" --output-dir "$OUT" --resume-checkpoint "$RUN/GWJ-022/checkpoint_final.npz"
+"$PY" -m pinndorama.solvers.punctures_3d_multipatch.jax_c06_control \
+  --config "$CFG" --c06-config configs/punctures_3d/C06_multistage_3d.toml \
+  --c06-checkpoint "$H/checkpoint_stage_00.npz" --c06-checkpoint "$H/checkpoint_stage_01.npz" \
+  --c06-checkpoint "$H/checkpoint_stage_02.npz" --c06-checkpoint "$H/checkpoint_stage_03.npz" \
+  --c06-checkpoint "$H/checkpoint_stage_04.npz" --checkpoint "$RUN/GWJ-022/checkpoint_final.npz" \
+  --checkpoint "$OUT/checkpoint_stage_02.npz" --checkpoint "$OUT/checkpoint_stage_03.npz" \
+  --checkpoint "$OUT/checkpoint_stage_04.npz" --checkpoint "$OUT/checkpoint_stage_05.npz" \
+  --tp-binary "$RUN/references/mp01_72x72x32.bin" \
+  --tp-reference-config "$RUN/references/mp01_72x72x32.tp_reference.toml" \
+  --Nxx0 256 --Nxx1 256 --Nxx2 64 --radius 1000000 --output "$OUT/archived_control_full.tsv"
+```
