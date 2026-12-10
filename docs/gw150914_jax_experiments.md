@@ -1,6 +1,6 @@
 # GW150914 JAX experiment log
 
-**Status:** GWJ-012 completed. Width-24 Fourier selected for the optimizer comparison. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
+**Status:** GWJ-013 optimizer comparison running. See the [execution roadmap](3d_puncture_operator_execution_roadmap.md).
 
 ## Running record
 
@@ -142,3 +142,7 @@ C/D completed 15:31 UTC. With 75 readout columns each, the narrower Fourier stag
 | GWJ-012D | 0.0687783 | 0.0272186 | 0.0483152 | 0.0682185 | 0.114389 | 0.0640628 | 0.068755 | 0.000710508 | 0.0398235/0.0396494 | 14.487 |
 
 The next test compares Adam/readout and profiled LM on exactly B's representation, prefix, initial stage, physics and quadrature. Reuse the GWJ-012B result and rerun its command under the optimizer revision. Then test a frozen-hidden readout-only stage on both resulting prefixes. An azimuthal Parseval audit will partition the independent field error into measured m=0,1,2,>2 power. This evaluation-only diagnostic shares the scorer's region masks. Its three synthetic tests and CLI/compile checks passed during development; rerun from the pin.
+
+## GWJ-013 — Compare the two optimizer schedules on Fourier outputs
+
+Opened 15:32 UTC. Pin `8fc955ea14a6e9142aeef3ab6cbc28a597e77ca1`. Start A and B from the accepted GWJ-011A stage-one checkpoint with the identical width-24 Fourier stage, nonzero branch and zero trunk head. Run the GWJ-012B train/score command for `GWJ-013A` with `GWJ09_fourier.toml` and `GWJ-013B` with `GWJ10_fourier_lm.toml`. A repeats 2000 Adam updates on minibatched pointwise/Robin rows plus the five-step full nonlinear readout schedule including the moment. B replaces Adam with full-grid hidden-feature LM and readout reoptimization before and at each trial. Freeze the branch and all earlier stages in B; only the active trunk hidden features and readouts can move. Use three outer iterations, eight hidden directions (the full reduced-gradient direction plus seeded orthogonal directions), damping .01, four trials per iteration and a 600 s safety budget. T008 originally fitted its readout first and applied joint scaled LM. The local implementation projects out the readouts throughout and restricts each hidden step. This compares complete schedules, including when they apply the moment. Run numerical Jacobian, rank-deficiency, frozen-prefix, flux, analytic modes, TP scorer and public CLI checks from the pin. Run a third, readout-only stage with `GWJ11_fourier_readout.toml` from each A/B checkpoint in separate timed processes; record each stage before promotion. Diagnose modal and radial error separately.
