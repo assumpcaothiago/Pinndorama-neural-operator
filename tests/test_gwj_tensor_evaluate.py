@@ -45,3 +45,6 @@ def test_modal_prefixes_and_mixed_stage_fallback(tmp_path, monkeypatch):
     for n in (1, 2):
         actual = jax_tensor_evaluate.predict_grid(run, restored[:n], grid, meridian_batch_size=17)
         np.testing.assert_allclose(actual, expected[n - 1], atol=2e-14, rtol=2e-12)
+    monkeypatch.setattr(jax_tensor_evaluate.jax_grid, "_cartesian", unexpected_cartesian_fallback)
+    rings = jax_tensor_evaluate.predict_rings(run, restored[:2], grid.rho_2d, grid.z_2d, grid.phi_1d)
+    np.testing.assert_allclose(rings.ravel(), expected[1], atol=2e-14, rtol=2e-12)

@@ -5,7 +5,7 @@ import math
 import jax.numpy as jnp
 import numpy as np
 
-from pinndorama.solvers.punctures_3d_multipatch import config, jax_flux
+from pinndorama.solvers.punctures_3d_multipatch import config, jax_flux, jax_grid
 
 
 def test_manufactured_poisson_monopole_with_nonzero_robin_defect():
@@ -31,3 +31,21 @@ def test_manufactured_poisson_monopole_with_nonzero_robin_defect():
     ]
     source = jax_flux.source_monopole(patches, [np.ones((2, 6)) for _ in patches])
     np.testing.assert_allclose([source, flux, robin], [8 / 3, 8 / 3, 2 / 3], atol=2e-15, rtol=0)
+
+
+def test_chunked_surface_flux_matches_all_cartesian_jvps():
+    config.enable_jax_x64()
+    theta = (np.arange(7) + 1 / 3) * math.pi / 7
+    phi = (np.arange(6) + 1 / 3) * 2 * math.pi / 6
+    radius = 2.5
+    rho, z = radius * np.sin(theta), radius * np.cos(theta)
+    weights = np.sin(theta) * math.pi / (2 * len(theta) * len(phi))
+
+    def field(xyz):
+        return xyz[:, 0] + jnp.exp(-0.1 * jnp.sum(xyz**2, axis=1)) * (1 + xyz[:, 2]**2)
+
+    direct = jax_flux.surface_monopoles(
+        field, jax_grid._cartesian(rho, z, phi), radius, np.repeat(weights, len(phi))
+    )
+    chunked = jax_flux._surface_rings(field, rho, z, phi, radius, weights, rings_per_block=2)
+    np.testing.assert_allclose(chunked, direct, rtol=2e-15, atol=2e-15)

@@ -12,7 +12,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from ...reproducibility.compare import atomic_json
-from . import checkpoint, jax_checkpoint, jax_config, jax_grid, jax_model, multistage, operator
+from . import checkpoint, jax_checkpoint, jax_config, jax_grid, jax_model, jax_tensor_evaluate, multistage, operator
 
 
 def source_monopole(patches, density):
@@ -37,6 +37,20 @@ def surface_monopoles(value_fn, xyz, radius, domega_fraction):
     )
 
 
+def _surface_rings(value_fn, rho, z, phi, radius, angle_weight, rings_per_block):
+    """Integrate the direct Cartesian directional derivative in bounded polar blocks."""
+    robin = 0.0
+    flux = 0.0
+    for start in range(0, len(rho), rings_per_block):
+        block = slice(start, start + rings_per_block)
+        xyz = jax_grid._cartesian(rho[block], z[block], phi)
+        weights = np.repeat(angle_weight[block], len(phi))
+        a, f = surface_monopoles(value_fn, xyz, radius, weights)
+        robin += a
+        flux += f
+    return robin, flux
+
+
 def measure(run, stages):
     config_grid = asdict(run.collocation)
     grid = multistage.get_grid_system(
@@ -47,8 +61,7 @@ def measure(run, stages):
     density = []
     for patch, source in zip(grid["patches"], grid["sources"], strict=True):
         pu = patch["pu"]
-        xyz = jax_grid._cartesian(pu["rho"], pu["z"], phi)
-        u = jax_checkpoint.predict(run, stages, xyz).reshape(-1, phi.size)
+        u = jax_tensor_evaluate.predict_rings(run, stages, pu["rho"], pu["z"], phi)
         nonlinear, _, positive, _ = operator.evaluate_nonlinear_source_and_du(u, source)
         if not positive:
             raise ValueError("nonpositive conformal factor in flux integration")
@@ -56,22 +69,26 @@ def measure(run, stages):
     amp_source = source_monopole(grid["patches"], density)
 
     robin = grid["rob"]
-    xyz = jax_grid._cartesian(robin["r"] * robin["sin_theta"], robin["r"] * robin["cos_theta"], phi)
+    rho = robin["r"] * robin["sin_theta"]
+    z = robin["r"] * robin["cos_theta"]
     dtheta = math.pi / run.collocation.ext_n1
-    domega = np.repeat(robin["sin_theta"] * dtheta * grid["dphi"] / (4.0 * math.pi), phi.size)
+    angle_weight = robin["sin_theta"] * dtheta * grid["dphi"] / (4.0 * math.pi)
     radius = run.geometry.AMAX
     amp_robin = 0.0
     amp_flux = 0.0
     for stage, spec in zip(stages, run.stages):
         values, _, _ = jax_model.make_stage_functions(run.geometry, run.physics, spec.scale)
-        a, f = surface_monopoles(lambda x: values(stage, x), xyz, radius, domega)
+        rings_per_block = max(1, 256 // phi.size) if spec.feature_map == "c06_tensor" else len(rho)
+        a, f = _surface_rings(
+            lambda x: values(stage, x), rho, z, phi, radius, angle_weight, rings_per_block
+        )
         amp_robin += a
         amp_flux += f
     return {
         "grid_kind": "one_third_cell_offset",
         "collocation": config_grid,
         "outer_radius": radius,
-        "solid_angle_over_4pi": float(np.sum(domega)),
+        "solid_angle_over_4pi": float(np.sum(np.repeat(angle_weight, phi.size))),
         "source_integral_over_4pi": amp_source,
         "minus_outward_flux_over_4pi": amp_flux,
         "outer_robin_amplitude": amp_robin,

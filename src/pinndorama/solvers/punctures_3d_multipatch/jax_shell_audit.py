@@ -12,7 +12,7 @@ from numpy.polynomial.legendre import leggauss, legvander
 
 from ...reproducibility.compare import atomic_json
 from ...reproducibility.twopunctures import assert_same_tp_physics, load_tp_reference_metadata
-from . import checkpoint, config, jax_checkpoint, jax_config, jax_grid, multistage, operator
+from . import checkpoint, config, jax_checkpoint, jax_config, jax_grid, jax_tensor_evaluate, multistage, operator
 from .relative_l2_twopunctures import evaluate_tpspec01_cancellation_free
 
 RADII = np.array([8.0, 10.0, 12.0, 14.0])
@@ -46,8 +46,7 @@ def green_coefficients(run, stages):
     green = np.zeros((RADII.size, ORDERS.size))
     for patch, source in zip(domain["patches"], domain["sources"], strict=True):
         pu = patch["pu"]
-        xyz = jax_grid._cartesian(pu["rho"], pu["z"], phi)
-        u = jax_checkpoint.predict(run, stages, xyz).reshape(-1, phi.size)
+        u = jax_tensor_evaluate.predict_rings(run, stages, pu["rho"], pu["z"], phi)
         density, _, positive, _ = operator.evaluate_nonlinear_source_and_du(u, source)
         if not positive or not np.isfinite(density).all():
             raise ValueError("invalid frozen nonlinear source")
