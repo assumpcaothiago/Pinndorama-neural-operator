@@ -1049,3 +1049,34 @@ The H100 evaluated the saved primary model at all 4,194,304 native coordinates i
 Reproduce training and regional scoring with the [schema-5 commands](solvers/punctures_3d.md#parametric-mass-ratio-operator-schema-5). The delivered checkpoint is `runs/gwj/GWJ-033/job-49977418/primary/output/checkpoint_final.npz`. Its sibling `confirmation/output/checkpoint_final.npz` holds seed 507. The two exact hashes are recorded with the training results above. The reference manifest at `runs/gwj/GWJ-033/reference/manifest.json` (SHA-256 `6bb20f6d86f28b4e1555fff3e586d18310196bd706b69d485b0b1ccca2716f4a`) records the authenticated binaries, configuration files, sidecars and generation commands. The combined `runs/gwj/GWJ-033/operator_field_errors.tsv` contains 588 stage-by-region measurements across G10–G12. The G12 release audit is `runs/gwj/GWJ-033/job-49977418/release_audit.json` (SHA-256 `454cea2024300757f7b926f783b2d198069983bec4c024a17f0d481b3759fec4`). Review verified every G12 stage and region, the hashes, disjoint mass ratios and sample counts. The public evaluator also reloaded the primary file and evaluated 208 native points at q=1.6. Validation passed 304 tests outside the two previously recorded NRPy build tests whose fixtures refer to retired paths.
 
 Close GWJ-033 at the one-parameter pilot target. These six field comparisons measure interpolation along bare mass ratio at fixed total bare mass, separation, spin vectors and momenta. C06's 7.55e-7 inner error remains the fixed-GW150914 accuracy benchmark. A follow-on campaign can vary raw Bowen–York spin `S0_y` independently of q, reserve joint mass-and-spin cases before fitting, and track the full-domain field error alongside the inner target.
+
+## GWJ-034 — exploring an independent spin input
+
+Start from GWJ-033 revision `793a994243b29a8c125d6d498911d4768f9743de` and its frozen seed-503 checkpoint. Explore the rectangle of bare mass ratios from 1 to 2 and raw `S0_y` within 0.08 of its GW150914 value, 0.09509112426035504. Retain the original total bare mass, geometry, momenta, and other spin components. Check how much the field changes if G12 receives the right q but has no spin input. Use independent TwoPunctures solutions for this diagnostic at q=1.03 and 1.94 and at both spin endpoints. Keep those cases out of future blind validation. Use the pinned Hamiltonian source separately to test how a joint branch could represent mass–spin interactions and whether a case-dependent source can reuse the same three-patch geometry. This is a design study preceding joint field training.
+
+**Source and branch checks.** Write the normalized spin displacement as $t=(S_{0y}-S_{0y}^{\rm GW})/0.08$. At fixed separation the Bowen–York tensor is affine in $t$, so its contraction is a quadratic. Five real azimuthal coefficients for each of three spin coefficients suffice for the source numerator on each meridian. Direct evaluation at three mass ratios, five off-node spin values and 154,624 offset-azimuth points gave a maximum relative L2 discrepancy of 3.35e-15 in the weighted initial source. The largest relative discrepancy on an individual azimuthal ring was 2.46e-11 at large radius. On the two stage-four grids these coefficients together take 7.78 MiB. In a separate check, the frozen G12 Hamiltonian-plus-Robin norm divided by the zero-field norm at the GW mass ratio was 0.000673 at the original spin, 0.350 at the lower endpoint and 0.491 at the upper endpoint.
+
+For a branch comparison, project the $u=0$ weighted Hamiltonian source onto each candidate branch using the 13 G12 ratios and five spin Lobatto nodes. Probe all 48 combinations of adjacent mass and spin midpoints on the ordinary and shifted three-patch grids, each with 13,536 spatial samples. On the shifted grid the worst per-case relative L2 errors were 1.418 for a spin-blind branch, 0.540 for an additive mass-plus-spin branch, 0.299 for mass features crossed with linear spin, and 5.35e-7 for mass features crossed with quadratic spin. Three spin nodes and the same quadratic branch also achieved 5.35e-7. Crossing the ten mass features with five shifted-tanh spin features at slope 0.0625 achieved 5.60e-7. All these numbers describe the equation at zero field.
+
+**Independent field check.** Generate TwoPunctures solutions at the four explored corners using both 32 × 32 × 16 and 40 × 40 × 20 spectral coefficients and Newton tolerance 2e-11. Compare the frozen G12 field at the correct mass ratio to each field on 96 × 96 × 32 cell centers with physical volume weights. This exploratory grid contains 64,512 points inside radius 15 and 294,912 overall. The relative inner change of reference with resolution was at most 6.42e-6.
+
+| Bare mass ratio | Raw spin offset | G12 inner field error | G12 full-domain field error |
+|---:|---:|---:|---:|
+| 1.03 | −0.08 | 0.608 | 0.572 |
+| 1.03 | +0.08 | 0.424 | 0.397 |
+| 1.94 | −0.08 | 0.170 | 0.167 |
+| 1.94 | +0.08 | 0.249 | 0.232 |
+
+The change in the spin response between the two mass ratios, $\Delta_q\Delta_t u$, is 78.3% of the high-q spin response in the inner norm. Every field additive in $q$ and $t$ has zero mixed difference. By the triangle inequality, its worst relative error on the four corners is at least $\|\Delta_q\Delta_t u\|/\sum_{\rm corners}\|u\|$. An independent 64 × 64 × 16 evaluation gave 9.37% inner and 8.78% full with this bound. It changed by less than 2.1e-8 in absolute terms between TP32 and TP40 on that grid.
+
+Local scripts and raw outputs are under `runs/gwj/GWJ-034/`. The source reconstruction uses `exploration/spin_source.py`, the frozen residual check `exploration/spin_blind.py`, and the branch comparison `branch_probe/probe.py`. For the independent field comparison run the following from the repository root with the project environment active. The script generates both reference resolutions, authenticates each binary against the physical inputs, and writes all per-case errors to `field_control/summary.json`.
+
+```bash
+export PYTHONPATH=src JAX_ENABLE_X64=true
+python runs/gwj/GWJ-034/field_control/diagnose.py \
+  --output-dir runs/gwj/GWJ-034/field_control \
+  --tp-solver runs/gwj/GWJ-033/reference/build/tp_solver \
+  --config configs/punctures_3d/G12_mass_ratio.toml \
+  --reference-config configs/punctures_3d/C06_multistage_3d.toml \
+  --checkpoint runs/gwj/GWJ-033/job-49977418/primary/output/checkpoint_final.npz
+```

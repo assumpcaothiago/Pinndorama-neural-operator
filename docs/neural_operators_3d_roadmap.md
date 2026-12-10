@@ -226,14 +226,69 @@ before invoking the quadratic-form source evaluator.
 
 Three natural parameter-space scopes:
 
-- **Tier 1 (3--4D, aligned-spin inspirals):** mass ratio, separation (via
-  $M_0 / b$), orbital/infall momenta, and aligned raw spins $(S_{+z}, S_{-z})$.
+- **Tier 1 (aligned-spin families).** A four-input example is bare mass
+  ratio, the two individual spins along the orbital angular momentum and the
+  magnitude of equal-and-opposite tangential momenta. For the current
+  GW150914 convention the separation is along $z$ and the tangential
+  momentum along $x$, so the spin components are $S_{0y}$ and $S_{1y}$.
+  Varying separation or radial momentum introduces further independent inputs.
 - **Tier 2 (9--10D, precessing center-of-momentum BBH):** $(m_+/b, m_-/b)$,
   center-of-momentum $\mathbf{P}_+ = -\mathbf{P}_-$ rotated to $P_{+x} = 0$
   (2 components), and full 6D raw spins $(\mathbf{S}_+, \mathbf{S}_-)$.
 - **Tier 3 (12--13D, generic boosted + precessing Bowen--York):** $(m_+/b, m_-/b)$,
   unaligned $(\mathbf{P}_+, \mathbf{P}_-)$ modulo $z$-rotation (5 components),
   and arbitrary $(\mathbf{S}_+, \mathbf{S}_-)$ (6 components).
+
+#### First expansion beyond the mass-ratio operator
+
+GWJ-033 gives a measured starting point. One four-stage network takes bare
+mass ratio $q$ in $[1,2]$. Its worst inner field error on six untrained
+ratios was $8.52\times10^{-6}$. The next pilot varies the raw Bowen–York
+component $S_{0y}$ independently over $0.09509112426035504 \pm 0.08$ in
+the existing code units. Keep $S_{1y}$, both momenta, total bare mass and
+separation at their original values. This choice reuses all three sampling
+patches, the native SinhSymTP trunk and the outer boundary. The GWJ-034
+design study measures the spin response directly. [Experiment log](gw150914_jax_experiments.md#gwj-034--exploring-an-independent-spin-input)
+
+Keep G12 as the control and give the new branch both mass and spin. One
+transfer experiment starts from the frozen G12 field and fits additive
+stages using products of mass features and centered spin features
+$h_j(t)-h_j(0)$, with $t=(S_{0y}-S_{0y}^{\rm GW})/0.08$. This preserves
+the verified field on the original spin slice exactly. The spin response
+can vary with both $q$ and position. All learned terms are evaluated in
+one forward pass.
+
+For the physics loss, precompute the three coefficients of the source
+numerator as a quadratic in $t$ on the shared meridians. In each case
+use its masses for the singular background and its spin for the source.
+Evaluate the nonlinear factor using the complete current field. Apply
+the same physical inputs in the shifted-grid guard, flux integral,
+reference metadata checks and evaluator. Include spin units, parameter
+order, normalization, bounds and G12 parent hash in the checkpoint.
+
+Run the first joint fit on one H100 within one two-hour debug allocation.
+Compile once per grid, rank and case-batch shape. Keep the process alive
+across same-shaped case batches. If chunking cases, accumulate the joint
+update across chunks and choose one step using the full-case objective
+and guard. Measure peak device memory, cold startup, warm sweep time and
+field errors per stage. The 102-second G12 cold fit is the one-input
+baseline.
+
+Use three checks. Reproduce the original six GW-spin fields, test varying
+spin at fixed $q$, and hold out pairs where both coordinates are unseen.
+Reserve $(q,t)=(1.12,+0.63)$ and $(1.91,-0.83)$ through model selection.
+Seek inner relative field error at or below $10^{-5}$ for both seeds on
+these checks. Report full-domain, core, overlap, near-exterior and flux
+results independently on the C06 evaluation grid. TwoPunctures supplies
+evaluation fields only.
+
+After joint mass–spin accuracy holds, add $S_{1y}$, then the orbital
+momentum magnitude with $P_{0x}=-P_{1x}$. Further inputs can use
+space-filling joint designs or sparse grids with explicit edge checks.
+Choose additional cases using an independent equation-residual panel
+and keep a separate field panel sealed. Changing dimensionless
+separation requires a tested coordinate and outer-boundary scaling
+before reusing the fixed grids.
 
 ### 4.2 Two-phase equation-only training protocol
 
