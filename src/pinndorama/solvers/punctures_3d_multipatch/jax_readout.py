@@ -38,18 +38,24 @@ def _readout_update(run, index, active):
     direction = jnp.asarray(direction)
     enabled_jax = jnp.asarray(enabled)
     w_key, b_key = f"trunk_{spec.depth}_w", f"trunk_{spec.depth}_b"
+    # Each Fourier carrier has one bias, and each hidden unit is already
+    # modulated by its assigned carrier. The scalar architecture has one bias.
+    modal = active[b_key].ndim == 3
+    bias_count = active[b_key].shape[1] if modal else 1
 
     def apply(params, delta):
-        matrix = delta.reshape(len(enabled), spec.width + 1)
-        dw = matrix[:, :-1, None] * direction[:, None, :]
-        db = matrix[:, -1, None] * direction
+        matrix = delta.reshape(len(enabled), spec.width + bias_count)
+        dw = matrix[:, : spec.width, None] * direction[:, None, :]
+        db = matrix[:, spec.width :, None] * direction[:, None, :]
         return {
             **params,
             w_key: jnp.asarray(params[w_key]).at[enabled_jax].add(dw),
-            b_key: jnp.asarray(params[b_key]).at[enabled_jax].add(db),
+            b_key: jnp.asarray(params[b_key])
+            .at[enabled_jax]
+            .add(db if modal else db[:, 0, :]),
         }
 
-    return apply, len(enabled) * (spec.width + 1)
+    return apply, len(enabled) * (spec.width + bias_count)
 
 
 def _columns(fn, apply, active, xyz, size, chunk_size):

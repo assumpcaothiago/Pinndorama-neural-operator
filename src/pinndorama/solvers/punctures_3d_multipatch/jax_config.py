@@ -28,6 +28,8 @@ class NeuralStage:
     readout_steps: int = 0
     readout_cutoff: float = 1e-10
     feature_map: str = "local"
+    m_max: int = 0
+    zero_trunk_head: bool = False
     gauss_moment_weight: float = 0.0
 
 
@@ -108,7 +110,7 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         "lbfgs_line_search",
     }
     config._check_keys(table, section, {"width", "depth", "rank", "scale", "steps", "learning_rate"},
-                       lbfgs_fields | {"max_seconds", "readout_steps", "readout_cutoff", "feature_map", "gauss_moment_weight"})
+                       lbfgs_fields | {"max_seconds", "readout_steps", "readout_cutoff", "feature_map", "gauss_moment_weight", "m_max", "zero_trunk_head"})
     scale = config._require_float(table, "scale", section)
     learning_rate = config._require_float(table, "learning_rate", section)
     if min(scale, learning_rate) <= 0:
@@ -148,12 +150,25 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         if max_seconds <= 0:
             raise ValueError(f"{section}.max_seconds must be positive")
     feature_map = table.get("feature_map", "local")
-    if feature_map not in ("local", "two_center"):
-        raise ValueError(f"{section}.feature_map must be local or two_center")
+    if feature_map not in ("local", "two_center", "fourier_output"):
+        raise ValueError(f"unsupported {section}.feature_map")
+    width = _positive_int(table, "width", section)
+    m_max = 0
+    if feature_map == "fourier_output":
+        m_max = _positive_int(table, "m_max", section)
+        if width < 2 * m_max + 1:
+            raise ValueError(f"{section}.width must give every Fourier channel at least one hidden unit")
+    elif "m_max" in table:
+        raise ValueError(f"{section}.m_max applies only to fourier_output stages")
+    zero_trunk_head = (
+        config._require_bool(table, "zero_trunk_head", section) if "zero_trunk_head" in table else False
+    )
     return NeuralStage(
         feature_map=feature_map,
+        m_max=m_max,
+        zero_trunk_head=zero_trunk_head,
         gauss_moment_weight=weight,
-        width=_positive_int(table, "width", section),
+        width=width,
         depth=_positive_int(table, "depth", section),
         rank=_positive_int(table, "rank", section),
         scale=scale,
@@ -163,6 +178,14 @@ def _stage(table: Mapping[str, Any], index: int) -> NeuralStage:
         **lbfgs,
         **readout,
     )
+
+
+def _check_fourier_sampling(stages, n_phi):
+    # Uniform azimuth must distinguish both quadratures of every represented
+    # mode and all five real components of the squared Bowen–York source.
+    for stage in stages:
+        if stage.m_max and n_phi < 2 * max(stage.m_max, 2) + 1:
+            raise ValueError("n_phi must resolve the Fourier head and the m=2 Bowen–York source")
 
 
 def load(path: str | Path) -> NeuralRun:
@@ -218,6 +241,7 @@ def load(path: str | Path) -> NeuralRun:
         raise ValueError("training collocation must be cell_centered")
     sizes = GridSizes(**{k: _positive_int(col, k, "collocation") for k in counts})
 
+    _check_fourier_sampling(stages, sizes.n_phi)
     training = config._require_mapping(doc, "training")
     config._check_keys(
         training, "training", {"optimizer", "seed", "batch_size"}, {"resume_mode", "zero_initial_field"}
@@ -279,6 +303,7 @@ def with_overrides(
         ext_n1=ext_n1,
         n_phi=col.n_phi if Nxx2 is None else Nxx2,
     )
+    _check_fourier_sampling(run.stages, sizes.n_phi)
     stages = run.stages
     if adam_steps is not None:
         stages = tuple(replace(stage, steps=adam_steps) for stage in stages)

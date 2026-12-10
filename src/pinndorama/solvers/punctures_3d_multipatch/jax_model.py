@@ -20,14 +20,23 @@ def init_stage(
     depth: int = 2,
     zero_readout: bool = False,
     feature_map: str = "local",
+    m_max: int = 0,
+    zero_trunk_head: bool = False,
 ) -> dict:
     """Initialize tanh trunks and a branch that emits one readout per chart."""
     config.enable_jax_x64()
     if min(width, depth, rank) < 1:
         raise ValueError("width, depth and rank must be positive")
-    feature_widths = {"local": 4, "two_center": 6}
+    feature_widths = {"local": 4, "two_center": 6, "fourier_output": 5}
     if feature_map not in feature_widths:
         raise ValueError(f"unknown neural trunk feature_map {feature_map!r}")
+    fourier = feature_map == "fourier_output"
+    slots = 2 * m_max + 1
+    if fourier and (m_max < 1 or width < slots):
+        raise ValueError("fourier_output requires 1 <= m_max and width >= 2*m_max+1")
+    if not fourier and m_max != 0:
+        raise ValueError("m_max is only supported for fourier_output")
+    zero_trunk_head = zero_trunk_head or (fourier and zero_readout)
     rng = np.random.default_rng(seed)
     params = {}
     for name, inputs, outputs in (
@@ -39,10 +48,17 @@ def init_stage(
         for layer, (n_in, n_out) in enumerate(zip(dimensions, dimensions[1:])):
             shape = chart_shape + (n_in, n_out)
             weights = rng.normal(size=shape) / math.sqrt(n_in)
-            bias = rng.uniform(-0.1, 0.1, size=chart_shape + (n_out,))
+            bias_shape = chart_shape + (n_out,)
+            if fourier and name == "trunk" and layer == depth:
+                # One learned constant per real mode and branch rank on every chart.
+                bias_shape = (3, slots, n_out)
+            bias = rng.uniform(-0.1, 0.1, size=bias_shape)
             if name == "branch" and layer == depth:
-                weights *= 0.0 if zero_readout else 0.05
+                weights *= 0.0 if zero_readout and not zero_trunk_head else 0.05
                 bias *= 0.0
+            if name == "trunk" and layer == depth and zero_trunk_head:
+                weights.fill(0.0)
+                bias.fill(0.0)
             params[f"{name}_{layer}_w"] = jnp.asarray(weights)
             params[f"{name}_{layer}_b"] = jnp.asarray(bias)
     return params
@@ -69,6 +85,24 @@ def _branch(params, mu):
     return hidden.reshape(3, -1)
 
 
+def _fourier_carriers(local, inv, reciprocal_radius, m_max):
+    """Real shared-azimuth carriers 1, cos(φ), sin(φ), ..., each with its radial factor.
+
+    Re and Im powers of (x+iy)/sqrt(L²+r_local²) vanish as rho^m at the axis.
+    For m>0 a further L/sqrt(L²+r_local²) preserves an isotropic leading tail.
+    Algebraic powers avoid a chart seam and have Cartesian jets at rho=0.
+    """
+    inv_radius = jnp.sqrt(inv)
+    x = local[:, 0] * inv_radius
+    y = local[:, 1] * inv_radius
+    real, imag = jnp.ones_like(x), jnp.zeros_like(x)
+    columns = [real]
+    for _ in range(m_max):
+        real, imag = real * x - imag * y, imag * x + real * y
+        columns.extend((reciprocal_radius * real, reciprocal_radius * imag))
+    return jnp.stack(columns, axis=1)
+
+
 @lru_cache(maxsize=32)
 def make_stage_functions(geometry, physics, scale: float = 1.0):
     """Return compiled batched value, (value, Laplacian), and outer Robin functions."""
@@ -86,27 +120,48 @@ def make_stage_functions(geometry, physics, scale: float = 1.0):
         inv = 1.0 / (lengths2 + jnp.sum(local * local, axis=1))
         directions = (lengths * inv)[:, None] * local
         reciprocal_radius = lengths * jnp.sqrt(inv)
-        hidden = jnp.column_stack((directions, reciprocal_radius))
-        # The input width is a static part of the stage architecture. Deriving
-        # the dispatch here also covers frozen prefixes and mixed-stage audits.
+        # Static parameter shapes distinguish the historical local/two-center
+        # inputs and the axisymmetric trunk even when scoring frozen mixed stages.
         input_width = params["trunk_0_w"].shape[1]
-        if input_width == 6:
+        if input_width == 5:
+            rho2 = xyz[0] ** 2 + xyz[1] ** 2
+            hidden = jnp.column_stack(
+                (directions[:, 2], reciprocal_radius, rho2 * inv * reciprocal_radius)
+            )
+        else:
+            hidden = jnp.column_stack((directions, reciprocal_radius))
+        if input_width in (5, 6):
             lifts = reciprocal_radius[:2] * jnp.sqrt((1.0 + xyz @ xyz) / (1.0 + b * b))
             hidden = jnp.concatenate((hidden, jnp.broadcast_to(lifts, (3, 2))), axis=1)
         elif input_width != 4:
             raise ValueError(f"unsupported neural trunk input width {input_width}")
         depth = len(params) // 4 - 1
-        for layer in range(depth + 1):
-            hidden = (
+        for layer in range(depth):
+            hidden = jnp.tanh(
                 jnp.einsum("pi,pij->pj", hidden, params[f"trunk_{layer}_w"])
                 + params[f"trunk_{layer}_b"]
             )
-            if layer < depth:
-                hidden = jnp.tanh(hidden)
-        patch_raw = jnp.sum(coefficients * hidden, axis=1) / math.sqrt(hidden.shape[1])
-        if input_width == 6:
-            # A constant trainable patch readout can now represent the softened
-            # two-puncture monopole after division by the global envelope.
+        output_bias = params[f"trunk_{depth}_b"]
+        if input_width == 5:
+            slots = output_bias.shape[1]
+            carriers = _fourier_carriers(
+                local, inv, reciprocal_radius, (slots - 1) // 2
+            )
+            width = hidden.shape[1]
+            # Allocate an equal number of final hidden units to each angular
+            # channel. Assign the remaining units to the monopole.
+            assignment = jnp.asarray(
+                list(range(slots)) * (width // slots) + [0] * (width % slots)
+            )
+            hidden = hidden * carriers[:, assignment]
+            output_bias = jnp.einsum("pk,pki->pi", carriers, output_bias)
+        features = (
+            jnp.einsum("pi,pij->pj", hidden, params[f"trunk_{depth}_w"]) + output_bias
+        )
+        patch_raw = jnp.sum(coefficients * features, axis=1) / math.sqrt(
+            features.shape[1]
+        )
+        if input_width in (5, 6):
             patch_raw = jnp.mean(lifts) * patch_raw
         weights = jax_operator.partition_weights(xyz, geometry, b)
         return scale * jnp.dot(weights, patch_raw)

@@ -31,7 +31,7 @@ def _contract(run, stage_count):
 def _shape_contract(spec):
     return {
         name: getattr(spec, name)
-        for name in ("width", "depth", "rank", "scale", "feature_map")
+        for name in ("width", "depth", "rank", "scale", "feature_map", "m_max")
     }
 
 
@@ -78,11 +78,16 @@ def load(run, path):
         keys = {"metadata_json"}
         for index, (spec, stored) in enumerate(zip(run.stages, specs)):
             # Checkpoints predating per-stage features always used four local inputs.
-            if _shape_contract(spec) != {"feature_map": "local", **stored}:
+            if _shape_contract(spec) != {"feature_map": "local", "m_max": 0, **stored}:
                 raise ValueError(f"incompatible architecture at stage {index + 1}")
             params = {}
             template = jax_model.init_stage(
-                0, spec.width, spec.rank, depth=spec.depth, feature_map=spec.feature_map
+                0,
+                spec.width,
+                spec.rank,
+                depth=spec.depth,
+                feature_map=spec.feature_map,
+                m_max=spec.m_max,
             )
             for key, expected in template.items():
                 disk_key = f"stage_{index}_{key}"

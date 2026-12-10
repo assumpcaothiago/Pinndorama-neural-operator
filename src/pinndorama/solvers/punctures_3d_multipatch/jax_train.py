@@ -15,6 +15,8 @@ def _initial_stage(run, index):
         spec.rank,
         depth=spec.depth,
         feature_map=spec.feature_map,
+        m_max=spec.m_max,
+        zero_trunk_head=spec.zero_trunk_head,
         zero_readout=index > 0 or run.zero_initial_field,
     )
 
