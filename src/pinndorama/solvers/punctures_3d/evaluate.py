@@ -196,9 +196,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output", required=True, help="Output text table")
     parser.add_argument("--batch-size", type=int, default=65536)
     parser.add_argument("--mass-ratio", type=float, help="Bare mass ratio m0/m1 for a parametric 3D checkpoint")
-    parser.add_argument("--pn-inputs", type=float, nargs=8,
-                        metavar=("Q", "D", "CHI1X", "CHI1Y", "CHI1Z", "CHI2X", "CHI2Y", "CHI2Z"),
-                        help="NRPyPN target mass ratio, full D/M, light and heavy dimensionless orbital-frame spins")
+    parser.add_argument("--pn-inputs", type=float, nargs="+", metavar="PARAM",
+                        help="Eight NRPyPN inputs, or q, light spin, heavy spin for a fixed-D aligned operator")
     return parser
 
 

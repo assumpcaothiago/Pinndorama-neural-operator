@@ -18,8 +18,9 @@ MULTISTAGE_SCHEMA_VERSION = 3
 GLOBAL_OPERATOR_SCHEMA_VERSION = 4
 MASS_RATIO_SCHEMA_VERSION = 5
 PN_SCHEMA_VERSION = 6
+WIDE_PN_SCHEMA_VERSION = 7
 SUPPORTED_SCHEMA_VERSIONS = {SCHEMA_VERSION, MULTISTAGE_SCHEMA_VERSION, GLOBAL_OPERATOR_SCHEMA_VERSION,
-                             MASS_RATIO_SCHEMA_VERSION, PN_SCHEMA_VERSION}
+                             MASS_RATIO_SCHEMA_VERSION, PN_SCHEMA_VERSION, WIDE_PN_SCHEMA_VERSION}
 DTYPE = "float64"
 ACTIVATION = "tanh"
 INITIALIZATION = "he"
@@ -814,7 +815,7 @@ def load(path: str | Path) -> RunConfig | MassRatioConfig | PNConfig:
     if int(raw_version) == MASS_RATIO_SCHEMA_VERSION:
         from .mass_ratio_model import load_config
         return load_config(source_path)
-    if int(raw_version) == PN_SCHEMA_VERSION:
+    if int(raw_version) in (PN_SCHEMA_VERSION, WIDE_PN_SCHEMA_VERSION):
         from .pn_model import load_config
         return load_config(source_path)
     if int(raw_version) == GLOBAL_OPERATOR_SCHEMA_VERSION:

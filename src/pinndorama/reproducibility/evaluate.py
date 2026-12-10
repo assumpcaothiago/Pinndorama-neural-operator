@@ -29,9 +29,8 @@ def build_parser() -> argparse.ArgumentParser:
         subparser.add_argument("--output", type=Path, required=True)
         if name == "punctures-3d":
             subparser.add_argument("--mass-ratio", type=float, help="Bare mass ratio m0/m1 for a schema-5 checkpoint")
-            subparser.add_argument("--pn-inputs", type=float, nargs=8,
-                                   metavar=("Q", "D", "CHI1X", "CHI1Y", "CHI1Z", "CHI2X", "CHI2Y", "CHI2Z"),
-                                   help="Target mass ratio, full D/M, light and heavy orbital-frame spins (schema 6)")
+            subparser.add_argument("--pn-inputs", type=float, nargs="+", metavar="PARAM",
+                        help="Eight NRPyPN inputs, or q, light spin, heavy spin for a fixed-D aligned operator")
         if name == "punctures-2d-parametric":
             subparser.add_argument(
                 "--equal-spin-sz",

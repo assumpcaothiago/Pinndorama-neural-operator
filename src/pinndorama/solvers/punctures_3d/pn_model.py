@@ -1,13 +1,16 @@
 """Target-ADM-mass branch–trunk operator conditioned on NRPyPN inputs.
 
-One sparse cardinal branch contracts a shared readout per spatial stage. Its
-nodes label independently identifiable rows of the head. The spatial features
+The original eight-input branch is cardinal at its physics training nodes.
+The wide aligned-spin branch projects full spatial readouts onto Legendre
+features in log mass ratio and the two signed spins. The spatial features
 and their order must be identical at every training node. Bare masses follow
 from the predicted regular field at the two punctures.
 """
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from itertools import combinations
+import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -18,7 +21,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import checkpoint, config, coordinates, model, pn_inputs
+from . import checkpoint, config, coordinates, model, pn_inputs, pn_wide
 
 
 PARAMETER_NAMES = pn_inputs.INPUT_ORDER
@@ -43,10 +46,11 @@ class PNConfig:
     mixed_pairs: tuple[tuple[int, int], ...]
     nrpypn_revision: str
     table_path: Path
+    wide: pn_wide.WideBranch | None = None
 
     @property
     def rank(self):
-        return 1 + 2*N_INPUTS + len(self.mixed_pairs)
+        return self.wide.rank if self.wide else 1 + 2*N_INPUTS + len(self.mixed_pairs)
 
 
 def _digest(value, length):
@@ -71,21 +75,35 @@ def load_config(path):
     path = Path(path).expanduser().resolve()
     with path.open("rb") as stream:
         raw = tomllib.load(stream)
-    config._exact_keys(raw, section="PN operator", required={
-        "schema_version", "base_config", "name", "center", "half_width", "branch_slope",
-        "nrpypn_revision", "pn_table"}, optional={"mixed_pairs"})
-    if raw["schema_version"] != 6 or not isinstance(raw["name"], str) or not raw["name"].strip():
-        raise ValueError("expected a named schema-6 target-mass operator config")
-    center = np.asarray(raw["center"], dtype=np.float64)
-    width = np.asarray(raw["half_width"], dtype=np.float64)
-    if (center.shape != (N_INPUTS,) or width.shape != (N_INPUTS,)
-            or not np.isfinite(center).all() or not np.isfinite(width).all() or np.any(width <= 0)):
-        raise ValueError("center and positive half_width need eight finite entries in NRPyPN order")
-    if np.any(center + width == center) or np.any(center - width == center):
-        raise ValueError("PN domain endpoints coincide at float64 precision")
-    if (center[0] - width[0] < 1 or center[1] - width[1] <= 0
-            or any(np.linalg.norm(abs(center[s]) + width[s]) > 1 for s in (slice(2,5), slice(5,8)))):
-        raise ValueError("the whole configured rectangle must have q>=1, D>0 and both spin norms<=1")
+    common = {"schema_version", "base_config", "name", "nrpypn_revision", "pn_table"}
+    wide = None
+    slope, pairs = 0., ()
+    if raw.get("schema_version") == 7:
+        config._exact_keys(raw, section="wide PN operator", required=common | {
+            "q_range", "light_spin_range", "heavy_spin_range", "separation", "branch_degree",
+            "design_count", "design_seed"}, optional=set())
+        wide = pn_wide.settings(raw)
+        center = pn_wide.expand(wide, wide.bounds.mean(axis=1))
+        width = np.zeros(N_INPUTS)
+        width[list(pn_wide.ACTIVE)] = np.diff(wide.bounds, axis=1)[:, 0]/2
+    elif raw.get("schema_version") == 6:
+        config._exact_keys(raw, section="PN operator",
+                           required=common | {"center", "half_width", "branch_slope"}, optional={"mixed_pairs"})
+        center = np.asarray(raw["center"], dtype=np.float64)
+        width = np.asarray(raw["half_width"], dtype=np.float64)
+        if (center.shape != (N_INPUTS,) or width.shape != (N_INPUTS,)
+                or not np.isfinite(center).all() or not np.isfinite(width).all() or np.any(width <= 0)):
+            raise ValueError("center and positive half_width need eight finite entries in NRPyPN order")
+        if np.any(center + width == center) or np.any(center - width == center):
+            raise ValueError("PN domain endpoints coincide at float64 precision")
+        if (center[0] - width[0] < 1 or center[1] - width[1] <= 0
+                or any(np.linalg.norm(abs(center[s]) + width[s]) > 1 for s in (slice(2,5), slice(5,8)))):
+            raise ValueError("the whole configured rectangle must have q>=1, D>0 and both spin norms<=1")
+        slope, pairs = config._positive(raw["branch_slope"], "branch_slope"), _pairs(raw.get("mixed_pairs", []))
+    else:
+        raise ValueError("expected a schema-6 or schema-7 target-mass operator config")
+    if not isinstance(raw["name"], str) or not raw["name"].strip():
+        raise ValueError("expected a named target-mass operator config")
     if not _digest(raw["nrpypn_revision"], 40):
         raise ValueError("nrpypn_revision must be a full lowercase Git SHA")
     if not isinstance(raw["pn_table"], str) or not raw["pn_table"].strip():
@@ -96,12 +114,13 @@ def load_config(path):
                    for s in run.architecture.stages)):
         raise ValueError("the PN target operator requires three-patch sampling and frozen spatial Fourier trunks")
     return PNConfig(path, run, raw["name"], tuple(center.tolist()), tuple(width.tolist()),
-                    config._positive(raw["branch_slope"], "branch_slope"), _pairs(raw.get("mixed_pairs", [])),
-                    raw["nrpypn_revision"], (path.parent / raw["pn_table"]).resolve())
+                    slope, pairs, raw["nrpypn_revision"], (path.parent / raw["pn_table"]).resolve(), wide)
 
 
 def training_inputs(cfg):
     """Center, both axis endpoints, then a (+,+) node for each chosen mixed term."""
+    if cfg.wide:
+        return pn_wide.training_inputs(cfg.wide)
     directions = np.zeros((cfg.rank, N_INPUTS), dtype=np.float64)
     for axis in range(N_INPUTS):
         directions[1 + 2*axis, axis] = -1
@@ -133,7 +152,15 @@ def authenticated_case(cfg, meta, table_path, index):
 
 def validate_query(cfg, inputs):
     """Validate one public forward query and its physical training domain."""
+    if cfg.wide and np.shape(inputs) == (3,):
+        inputs = pn_wide.expand(cfg.wide, inputs)
     values = np.asarray(pn_inputs.validate_inputs(inputs), dtype=np.float64)
+    if cfg.wide:
+        compact = values[list(pn_wide.ACTIVE)]
+        if (np.any(compact < cfg.wide.bounds[:, 0]) or np.any(compact > cfg.wide.bounds[:, 1])
+                or not np.array_equal(values, pn_wide.expand(cfg.wide, compact))):
+            raise ValueError("NRPyPN input outside the aligned family's domain or fixed separation")
+        return values
     low = np.asarray(cfg.center) - cfg.half_width
     high = np.asarray(cfg.center) + cfg.half_width
     if np.any(values < low) or np.any(values > high):
@@ -200,6 +227,8 @@ def branch_values(cfg, inputs):
     values = jnp.asarray(inputs, dtype=config.jax_dtype())
     if values.shape[-1:] != (N_INPUTS,):
         raise ValueError("branch inputs must have eight components")
+    if cfg.wide:
+        return pn_wide.branch_values(cfg.wide, values)
     return _branch_kernel(cfg.center, cfg.half_width, cfg.branch_slope, cfg.mixed_pairs)(values)
 
 
@@ -218,7 +247,7 @@ def _float_array(array, shape, key):
 
 def pack_stage(cfg, index, node_stages):
     """Form a shared readout; nodal variable-projection scales are absorbed in its rows."""
-    if len(node_stages) != cfg.rank:
+    if len(node_stages) != len(training_inputs(cfg)):
         raise ValueError("a packed PN stage needs a readout from every training node")
     spec = cfg.run.architecture.stages[index]
     weights = model.readout_param_size(spec)
@@ -230,11 +259,22 @@ def pack_stage(cfg, index, node_stages):
             raise ValueError("all nodes of a PN stage must share the identical spatial trunk")
         eps = _float_array(stage["eps"], (), "eps")
         heads.append(eps * _float_array(stage["W"], (weights,), "W"))
-    return {"theta": theta, "eps": np.array(1., dtype=np.float64), "head": np.stack(heads)}
+    head = np.stack(heads)
+    if cfg.wide:
+        # All cases share the same D, native spatial basis, ordering and envelope.
+        # A left projection along the case axis commutes with contraction against
+        # every column of that common basis, including derivatives and focal values.
+        head = pn_wide.project(cfg.wide, head)
+    return {"theta": theta, "eps": np.array(1., dtype=np.float64), "head": head}
 
 
 def node_stage(cfg, index, packed, node_index):
     """Extract the exact nodal prefix for a continued fit at a training node."""
+    if cfg.wide:
+        rows = training_inputs(cfg)
+        if not 0 <= node_index < len(rows):
+            raise ValueError("PN training node index is outside the design")
+        return _effective([cfg.run.architecture.stages[index]], [packed], branch_values(cfg, rows[node_index]))[0]
     if not 0 <= node_index < cfg.rank:
         raise ValueError("PN training node index is outside the design")
     return {**cfg.run.architecture.stages[index], "theta": packed["theta"],
@@ -307,7 +347,7 @@ def predict_rings(cfg, stages, inputs, xx0, xx1, phi):
 
 
 def _family(cfg):
-    return {
+    family = {
         "input_order": list(PARAMETER_NAMES), "total_target_mass": 1.,
         "labels": "PN object 1=light(-z), object 2=heavy(+z); PN (x,y,z)=(-z,-x,+y) of solver",
         "mass_equation": "M_i=(1+u_i)*m_i+m0*m1/(2*D)",
@@ -318,6 +358,16 @@ def _family(cfg):
         "center": list(cfg.center), "half_width": list(cfg.half_width),
         "branch_slope": cfg.branch_slope, "mixed_pairs": [list(p) for p in cfg.mixed_pairs],
     }
+    if cfg.wide:
+        br = cfg.wide
+        del family["branch_slope"], family["mixed_pairs"]
+        family.update(branch="aligned_total_degree_legendre_log_q_v1",
+                      active_inputs=[PARAMETER_NAMES[i] for i in pn_wide.ACTIVE],
+                      q_range=list(br.q_range), light_spin_range=list(br.light_spin_range),
+                      heavy_spin_range=list(br.heavy_spin_range), fixed_separation=br.separation,
+                      degree=br.degree, joint_design="27_tensor_anchors_plus_pcg64_latin_hypercube_v1",
+                      design_count=br.design_count, design_seed=br.design_seed)
+    return family
 
 
 def _scientific_settings(cfg):
@@ -407,4 +457,5 @@ def load(cfg, path, *, for_resume=False):
             stages.append(stage)
         if set(archive.files) != expected:
             raise ValueError("unexpected PN checkpoint arrays")
-    return stages, meta, checkpoint.sha256(path)
+    return stages, meta, (hashlib.sha256(path.getbuffer()).hexdigest()
+                          if isinstance(path, io.BytesIO) else checkpoint.sha256(path))
