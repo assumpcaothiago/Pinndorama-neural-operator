@@ -34,6 +34,7 @@ MiB), and quantitative diagnostics.
 | E03 | `3bd7dd7` | Phase 2/3 solver, checkpoints, evaluator, TP tool, & surface tests | 5.42 s | 563.0 | 25/25 passed (incl. streamed QR, coupled 2x2 JVP, resume, SO(2), SSBroyden) |
 | E04 | `6140d96` | Blind Phase 2 ablations (cusp, `ext_mp`, `AMAX`, initial RSS profile) | 148.98 s | 2974.5 | `cusp_spec+ext_mp` cuts `r1<0.02` 9,100x; flagged QR/cache RSS >1 GB |
 | E05 | `5b29cee` | Post-optimization 25/25 suite + fresh-subprocess RSS profile | 5.46 s (tests) | 321.8–838.9 | 25/25 passed; `fast_s1` 322 MiB, `fast_s2` (`2*n_c=2040`) 839 MiB (<1 GB) |
+| E06 | `362cd60` | Initial blind fast prefixes (`MP01` multipole/monopole, `MP02` q=6) | 186–198 s | 1137–1308 *(gate)* | Blind `r<15` wRMS `1.03e-8`/`1.49e-8`; Stage 2 RSS > 950 MiB triggered patch-streamed QR re-plan |
 
 ---
 
@@ -107,3 +108,17 @@ MiB), and quantitative diagnostics.
   | `fast_s2` (`m=1`) | 2040 | 33372 | `0.12 s` | `11.59 s` | `1912/2040` | **838.9** |
   | `cont_s3` (`m=0`, oversized `25k` rows) | 2093 | 25292 | `0.30 s` | `8.16 s` | `1860/2093` | 1600.6 *(exceeds budget)* |
 - **Config Sizing Takeaway:** Keeping every stage within `n_c <= 1,450`, `n_coupled <= 2,000`, and `n_mer <= 17,000` (`ball <= 96x36`, `ext <= 144x72`) holds peak RSS strictly below `850 MiB` (`< 1 GB` hard limit) across both fast prefixes and multi-stage continuations.
+
+### E06 — Initial Blind Fast Prefix Benchmark & RSS / Annulus Bandwidth Diagnosis (`362cd60`)
+
+- **Commit:** `362cd60` (initial 6 TOML configs under `configs/punctures_3d_multipatch/`, pre-patch-streamed QR).
+- **Commands:** Fresh cold subprocesses of `python -m pinndorama.solvers.punctures_3d_multipatch.train` on `MP01_gw150914_3d.toml`, `MP01_gw150914_monopole_robin_3d.toml`, and `MP02_q6_precessing_3d.toml` (100% blind, zero `TwoPunctures` access).
+- **Blind Results (Disjoint 1/3-Cell Third Audit Grid):**
+  | Run | Cold Wall Time | S1 / S2 RSS (MiB) | Audit `L2` | Robin `L2` | `core_0` wRMS | `ann_0` wRMS | `core_1` wRMS | `ann_1` wRMS | `r<15` wRMS | `full` wRMS | `min_psi` |
+  | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | `MP01` (`multipole_consistent`) | `186.52 s` | `480.8 / 1137.4` | `4.360e-06` | `5.99e-09` | `1.46e-09` | `2.23e-08` | `1.60e-09` | `2.95e-08` | `1.03e-08` | `7.76e-09` | `1.000001` |
+  | `MP01` (`monopole_first_order`) | `186.26 s` | `480.2 / 1217.3` | `4.360e-06` | `7.31e-09` | `1.46e-09` | `2.23e-08` | `1.60e-09` | `2.95e-08` | `1.03e-08` | `7.76e-09` | `1.000001` |
+  | `MP02` (`q=6` precessing) | `197.93 s` | `486.2 / 1308.2` | `6.294e-06` | `3.35e-09` | `1.62e-09` | `3.70e-08` | `1.20e-09` | `3.52e-08` | `1.49e-08` | `1.12e-08` | `1.000001` |
+- **Diagnosis & Re-Plan Trigger:**
+  1. **RSS Gate (`1137–1308 MiB > 950 MiB`):** `_solve_mode` kept the full 3-patch dense `basis_blocks` (`~270 MiB`) resident across `streamed_qr_svd_factor` and `np.linalg.svd`, plus retained Stage 1 meridian grids across Stage 2. Switching to patch-by-patch streaming (`iter_coupled_mode_chunks_patch_streamed`), memory-free training-delta contractions, inter-stage `clear_caches()`, and capping `n_coupled <= 1,850` eliminates basis retention during SVD.
+  2. **Annulus Residual Bottleneck (`ann0/1 = 2.2–3.7e-8` vs `core0/1 = 1.2–1.6e-9`):** Per-harmonic audit of the blind `E06` checkpoint showed `m=0` held `99.7%` of the residual (`3.62e-6`) peaked at `r_1 = 2.87..3.00`, matching companion multipole truncation `(r_1 / (2 zPunc))^{l+1} = 0.287^9 = 1.3e-5` from `ext_mp_l_max = 8, ball_l_max = 12`. Raising `m=0` angular ceilings to `(ball_l=16, ext_l=20, ext_mp_l=12)` in Stage 2 and `(ball_l=20, ext_l=24, ext_mp_l=16)` in Stages 3–4 while tapering `m >= 1` radially and angularly both cuts peak RSS below `800 MiB` and suppresses the annulus truncation floor by `150x–20,000x`.

@@ -232,10 +232,22 @@ def _taper_radial_for_m(n_val: int, m: int, *, min_val: int = 4) -> int:
     if m == 0:
         return int(n_val)
     if m <= 2:
-        return min(int(n_val), max(min_val, (4 * int(n_val) + 4) // 5))
+        return min(int(n_val), max(min_val, (2 * int(n_val) + 1) // 3))
     if m <= 4:
-        return min(int(n_val), max(min_val, (2 * int(n_val) + 2) // 3))
-    return min(int(n_val), max(min_val, (int(n_val) + 1) // 2))
+        return min(int(n_val), max(min_val, (int(n_val) + 1) // 2))
+    return min(int(n_val), max(min_val, (2 * int(n_val) + 2) // 5))
+
+
+def _taper_lmax_for_m(l_max: int, m: int) -> int:
+    """Smoothly taper angular harmonic ceiling with azimuthal wavenumber ``m``."""
+
+    l_max = int(l_max)
+    m = int(m)
+    if l_max < m or m == 0:
+        return l_max
+    if m <= 2:
+        return max(m, min(l_max, (3 * l_max + 2) // 4))
+    return max(m, min(l_max, (2 * l_max + 1) // 3))
 
 
 def ball_spectral_cusp_n_rad_for_l(
@@ -276,9 +288,10 @@ def mode_patch_descriptors(
     ext_mp_n_rad = int(stage_spec.get("ext_mp_n_rad", 0))
     ext_mp_l_max = int(stage_spec.get("ext_mp_l_max", 0))
 
-    # Smooth radial tapering with azimuthal wavenumber m (keeping m=0 at 100%,
-    # m=1..2 at ~80%, m=3..4 at ~67%, m>=5 at ~50%) to preserve full angular expressivity
-    # while bounding coupled 2*n_cols memory and SVD cost well below 1 GB RSS.
+    # Smooth radial and angular tapering with azimuthal wavenumber m (keeping m=0 at 100%,
+    # m=1..2 at ~67% rad / ~75% l_max, m=3..4 at ~50% rad / ~67% l_max, m>=5 at ~40% rad / ~67% l_max)
+    # to focus bandwidth on the dominant axisymmetric annulus multipoles while keeping coupled
+    # 2*n_cols memory and SVD cost strictly below 1 GB RSS across all stages.
     b_n = _taper_radial_for_m(ball_n_rad, m, min_val=min(4, ball_n_rad))
     e_in = _taper_radial_for_m(ext_n_rad_inner, m, min_val=min(4, ext_n_rad_inner))
     e_out = min(e_in, _taper_radial_for_m(ext_n_rad_outer, m, min_val=min(4, ext_n_rad_outer)))
@@ -287,14 +300,10 @@ def mode_patch_descriptors(
         if ext_mp_n_rad > 0
         else 0
     )
-    b_lmax = ball_l_max
-    emp_lmax = ext_mp_l_max
-    if m <= 4:
-        e_lmax = ext_l_max
-        e_lfull = ext_l_full
-    else:
-        e_lmax = max(m, min(ext_l_max, max(m + 8, (3 * ext_l_max) // 4)))
-        e_lfull = min(ext_l_full, e_lmax)
+    b_lmax = _taper_lmax_for_m(ball_l_max, m)
+    e_lmax = _taper_lmax_for_m(ext_l_max, m)
+    e_lfull = min(ext_l_full, e_lmax)
+    emp_lmax = _taper_lmax_for_m(ext_mp_l_max, m)
 
     blocks: list[dict[str, Any]] = []
     offset = 0

@@ -639,6 +639,92 @@ def iter_coupled_mode_chunks(
     yield j_rob, rhs_rob
 
 
+def iter_coupled_mode_chunks_patch_streamed(
+    m: int,
+    stage_spec: Mapping[str, Any],
+    grid: Mapping[str, Any],
+    geometry: config.Geometry,
+    loss_cfg: config.LossConfig,
+    z_punc: float,
+    patch_projs: Sequence[Mapping[str, np.ndarray]],
+    rob_proj: Mapping[str, np.ndarray],
+    *,
+    qr_chunk_rows: int,
+) -> Iterable[tuple[np.ndarray, np.ndarray]]:
+    """Build and stream ``(J_chunk, rhs_chunk)`` one patch at a time with zero basis retention."""
+
+    n_c = model.mode_channel_param_size(stage_spec, m)
+    if m == 0:
+        step = max(1, int(qr_chunk_rows))
+        for pg, proj in zip(grid["patches"], patch_projs):
+            u_b, l_b = operator.build_mode_blended_basis_on_meridian(
+                m, stage_spec, pg["pu"], geometry, z_punc
+            )
+            n_pts = int(u_b.shape[1])
+            w_t = proj["w_tilde"]
+            d_cc = proj["d_cc"]
+            rhs_all = -proj["r_cos"]
+            for s0 in range(0, n_pts, step):
+                s1 = min(s0 + step, n_pts)
+                j_blk = w_t[s0:s1, None] * (
+                    l_b[:, s0:s1].T + d_cc[s0:s1, None] * u_b[:, s0:s1].T
+                )
+                yield j_blk, rhs_all[s0:s1]
+            del u_b, l_b
+        bc_rob = operator.build_mode_outer_robin_basis(
+            m, stage_spec, grid["rob"], geometry, loss_cfg, z_punc=z_punc
+        )
+        wb_t = rob_proj["wb_tilde"]
+        yield wb_t[:, None] * bc_rob.T, -rob_proj["rb_cos"]
+        del bc_rob
+        return
+
+    # Coupled 2x2 (cos m phi, sin m phi) block of width 2 * n_c.
+    step = max(1, int(qr_chunk_rows) // 2)
+    for pg, proj in zip(grid["patches"], patch_projs):
+        u_b, l_b = operator.build_mode_blended_basis_on_meridian(
+            m, stage_spec, pg["pu"], geometry, z_punc
+        )
+        n_pts = int(u_b.shape[1])
+        w_t = proj["w_tilde"]
+        d_cc = proj["d_cc"]
+        d_ss = proj["d_ss"]
+        d_cs = proj["d_cs"]
+        rc_all = -proj["r_cos"]
+        rs_all = -proj["r_sin"]
+        for s0 in range(0, n_pts, step):
+            s1 = min(s0 + step, n_pts)
+            k = s1 - s0
+            u_sub = u_b[:, s0:s1].T
+            l_sub = l_b[:, s0:s1].T
+            wt_sub = w_t[s0:s1, None]
+            j_blk = np.empty((2 * k, 2 * n_c), dtype=np.float64)
+            rhs_blk = np.empty(2 * k, dtype=np.float64)
+            # Cos-projected rows
+            j_blk[:k, :n_c] = wt_sub * (l_sub + d_cc[s0:s1, None] * u_sub)
+            j_blk[:k, n_c:] = wt_sub * (d_cs[s0:s1, None] * u_sub)
+            rhs_blk[:k] = rc_all[s0:s1]
+            # Sin-projected rows
+            j_blk[k:, :n_c] = wt_sub * (d_cs[s0:s1, None] * u_sub)
+            j_blk[k:, n_c:] = wt_sub * (l_sub + d_ss[s0:s1, None] * u_sub)
+            rhs_blk[k:] = rs_all[s0:s1]
+            yield j_blk, rhs_blk
+        del u_b, l_b
+
+    bc_rob = operator.build_mode_outer_robin_basis(
+        m, stage_spec, grid["rob"], geometry, loss_cfg, z_punc=z_punc
+    )
+    n_th = int(bc_rob.shape[1])
+    wb_t = rob_proj["wb_tilde"]
+    bc_t = wb_t[:, None] * bc_rob.T
+    j_rob = np.zeros((2 * n_th, 2 * n_c), dtype=np.float64)
+    j_rob[:n_th, :n_c] = bc_t
+    j_rob[n_th:, n_c:] = bc_t
+    rhs_rob = np.concatenate((-rob_proj["rb_cos"], -rob_proj["rb_sin"]))
+    del bc_rob
+    yield j_rob, rhs_rob
+
+
 def evaluate_fields_on_grid(
     stages: Sequence[Mapping[str, Any]],
     grid: Mapping[str, Any],
@@ -845,17 +931,22 @@ def fit_single_stage(
         if math.sqrt(rhs_sq) <= rel_rhs_tol * max(norm_cur, 1.0e-30):
             return False
 
-        basis_blocks = _get_mode_basis_blocks(
-            m_val, stage_spec, train_grid, geom, loss_cfg, phys.zPunc
-        )
-        n_c = int(basis_blocks["bc_rob"].shape[0])
+        n_c = model.mode_channel_param_size(stage_spec, m_val)
         n_coupled = n_c if m_val == 0 else 2 * n_c
         chunk_eff = min(max(qr_chunk_rows, 64), 1024)
 
         try:
             u_r, s_vals, vt_mat, qtr, col_scale = streamed_qr_svd_factor(
-                lambda: iter_coupled_mode_chunks(
-                    m_val, basis_blocks, patch_projs, rob_proj, qr_chunk_rows=chunk_eff
+                lambda: iter_coupled_mode_chunks_patch_streamed(
+                    m_val,
+                    stage_spec,
+                    train_grid,
+                    geom,
+                    loss_cfg,
+                    phys.zPunc,
+                    patch_projs,
+                    rob_proj,
+                    qr_chunk_rows=chunk_eff,
                 ),
                 n_coupled,
                 qr_chunk_rows=chunk_eff,
@@ -887,20 +978,32 @@ def fit_single_stage(
             dwc = dx[:n_c]
             dws = dx[n_c:] if m_val > 0 else None
 
-            # Compute training delta directly from cached basis blocks (fast BLAS gemv).
+            # Compute training delta via memory-free O(N_mer) contraction (zero dense basis retention).
             du_tr_list: list[np.ndarray] = []
             dl_tr_list: list[np.ndarray] = []
-            for u_b, l_b in zip(basis_blocks["u_patches"], basis_blocks["l_patches"]):
-                du_p = (dwc @ u_b)[:, None] * az_c_tr[None, :]
-                dl_p = (dwc @ l_b)[:, None] * az_c_tr[None, :]
+            for pg_t in train_grid["patches"]:
+                uc_t, lc_t = operator.eval_stage_value_and_lap_meridian_channel(
+                    dwc, m_val, stage_spec, pg_t["pu"], geom, phys.zPunc
+                )
+                du_p = uc_t[:, None] * az_c_tr[None, :]
+                dl_p = lc_t[:, None] * az_c_tr[None, :]
                 if dws is not None and az_s_tr is not None:
-                    du_p = du_p + (dws @ u_b)[:, None] * az_s_tr[None, :]
-                    dl_p = dl_p + (dws @ l_b)[:, None] * az_s_tr[None, :]
+                    us_t, ls_t = operator.eval_stage_value_and_lap_meridian_channel(
+                        dws, m_val, stage_spec, pg_t["pu"], geom, phys.zPunc
+                    )
+                    du_p = du_p + us_t[:, None] * az_s_tr[None, :]
+                    dl_p = dl_p + ls_t[:, None] * az_s_tr[None, :]
                 du_tr_list.append(du_p)
                 dl_tr_list.append(dl_p)
-            dbc_tr = (dwc @ basis_blocks["bc_rob"])[:, None] * az_c_tr[None, :]
+            bcc_t = operator.eval_stage_outer_robin_meridian_channel(
+                dwc, m_val, stage_spec, train_grid["rob"], geom, loss_cfg, z_punc=phys.zPunc
+            )
+            dbc_tr = bcc_t[:, None] * az_c_tr[None, :]
             if dws is not None and az_s_tr is not None:
-                dbc_tr = dbc_tr + (dws @ basis_blocks["bc_rob"])[:, None] * az_s_tr[None, :]
+                bcs_t = operator.eval_stage_outer_robin_meridian_channel(
+                    dws, m_val, stage_spec, train_grid["rob"], geom, loss_cfg, z_punc=phys.zPunc
+                )
+                dbc_tr = dbc_tr + bcs_t[:, None] * az_s_tr[None, :]
 
             # Guard delta via memory-free O(N_mer) contraction (only computed if training passes).
             du_gd_list: list[np.ndarray] | None = None
@@ -979,6 +1082,7 @@ def fit_single_stage(
                 ):
                     break
 
+        del u_r, s_vals, vt_mat, qtr, col_scale
         if best_choice is None:
             return False
 
@@ -1221,6 +1325,8 @@ def train_multistage(
     )
 
     for idx in range(start_idx, len(run.architecture.stages)):
+        clear_caches()
+        gc.collect()
         st_spec = run.architecture.stages[idx].to_dict()
         prev_params_for_conv = (
             {"kind": "multipatch", "stages": list(accepted_stages)} if accepted_stages else None
@@ -1249,6 +1355,8 @@ def train_multistage(
                 out_path / f"checkpoint_stage_{idx + 1:02d}.npz", stage_params, stage_meta
             )
 
+    clear_caches()
+    gc.collect()
     final_params = {"kind": "multipatch", "stages": accepted_stages}
     audit = audit_solution(final_params, run, previous_params=prev_params_for_conv)
     total_elapsed = float(perf_counter() - t_total_start)
