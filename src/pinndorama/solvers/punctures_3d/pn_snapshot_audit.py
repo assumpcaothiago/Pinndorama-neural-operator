@@ -63,19 +63,27 @@ def spatial(net, cfg, case, grid, extra_stage=None):
     return u, grid["pde"]["J"][:, None, None]*lap, bc
 
 
-def amplitudes(cfg, parent, net, heads, row, base, amplitude_stage=None):
-    signature = pn_newton_branch.signature(cfg, parent, row, base)
+def _band_amplitudes(cfg, net, heads, row, signature):
     result = {}
     for arm, (hidden, head) in net.heads.items():
         result[arm] = np.asarray(pn_learned_branch.branch_values(cfg, dict(hidden=hidden, base_degree=net.base_degree), row) @ head)
     for arm in sensors.ARMS:
         result[arm] = np.asarray(sensors.predict_amplitudes(arm, heads, row, signature))
+    return result
+
+
+def amplitudes(cfg, parent, net, heads, row, base, amplitude_stage=None, tail=None):
+    signature = pn_newton_branch.signature(cfg, parent, row, base)
+    result = _band_amplitudes(cfg, net, heads, row, signature)
+    if tail is not None:
+        second = _band_amplitudes(cfg, *tail, row, signature)
+        result = {k: np.concatenate((v, second[k])) for k, v in result.items()}
     if amplitude_stage is not None:
         result["amplitude_stage"] = np.asarray(amplitude_stage.adjust(row, result["conditioned"]))
     return result
 
 
-def evaluate_panel(cfg, parent, net, heads, table, excluded, kind, operators=None, extra_stage=None, amplitude_stage=None):
+def evaluate_panel(cfg, parent, net, heads, table, excluded, kind, operators=None, extra_stage=None, amplitude_stage=None, tail=None):
     cases, source = pn_inputs.load_table(table)
     rows = np.array([c.inputs for c in cases])
     panel._verify_design(cfg, rows, kind)
@@ -103,7 +111,7 @@ def evaluate_panel(cfg, parent, net, heads, table, excluded, kind, operators=Non
                             np.linalg.norm(grid["w_bc_1d"][:, None]*state[2]))
         zero = norm(tuple(np.zeros_like(a) for a in frozen), np.zeros(2))
         record = {"frozen": float(norm(frozen, base.focus())/zero)}
-        for arm, amp in amplitudes(cfg, parent, net, heads, c.inputs, base, amplitude_stage).items():
+        for arm, amp in amplitudes(cfg, parent, net, heads, c.inputs, base, amplitude_stage, tail).items():
             predictor = pn_snapshot_patch.prepare_amplitudes(cfg, parent, net, c.inputs, amp, c, base)
             state = tuple(f + (op @ amp) @ phase.T for f, op in zip(frozen, operators, strict=True))
             record[arm] = float(norm(state, predictor.focus())/zero)
@@ -121,10 +129,12 @@ def main(argv=None):
     p.add_argument("--exterior-stage", type=Path)
     p.add_argument("--chart-stage", type=Path)
     p.add_argument("--amplitude-stage", type=Path)
+    p.add_argument("--tail-decoder", type=Path)
+    p.add_argument("--tail-head", type=Path)
     args = p.parse_args(argv)
     cfg = pn_model.load_config(args.config)
     parent = pn_signed_spin_orbit.read(cfg, args.parent_checkpoint, for_training=True)
-    net, _ = pn_snapshot_patch.load(cfg, parent, args.decoder)
+    net, first_info = pn_snapshot_patch.load(cfg, parent, args.decoder)
     heads, _ = sensors.read(args.sensor_head, cfg, parent, args.decoder)
     provenance = dict(parent_sha256=parent.sha256, decoder_sha256=checkpoint.sha256(args.decoder),
                       sensor_head_sha256=checkpoint.sha256(args.sensor_head))
@@ -148,12 +158,22 @@ def main(argv=None):
         from . import pn_snapshot_amplitudes
         amplitude_stage = pn_snapshot_amplitudes.read(args.amplitude_stage, cfg, parent, args.decoder, args.sensor_head)
         provenance["amplitude_stage_sha256"] = checkpoint.sha256(args.amplitude_stage)
+    if (args.tail_decoder is None) != (args.tail_head is None):
+        p.error("both weights for the additional POD band are required")
+    tail = None
+    if args.tail_decoder is not None:
+        from . import pn_snapshot_rank
+        if stages or amplitude_stage is not None:
+            p.error("the supplied 24-mode stages require the original 24-amplitude predictor")
+        net, tail = pn_snapshot_rank.load_pair(cfg, parent, net, first_info, args.tail_decoder, args.tail_head)
+        provenance.update(tail_decoder_sha256=checkpoint.sha256(args.tail_decoder),
+                          tail_head_sha256=checkpoint.sha256(args.tail_head))
     base_patch = patch_config.load(cfg.run.source_path.parent/cfg.run.global_operator.patch_config)
     for path, index, name in ((args.excluded_table, 1, "middle"), (args.mass_ratio_panel, 77, "weak77")):
         case = pn_inputs.load_table(path)[0][index]
         base = pn_signed_spin_orbit.prepare(cfg, parent, case.inputs)
         scores = {}
-        for arm, amp in amplitudes(cfg, parent, net, heads, case.inputs, base, amplitude_stage).items():
+        for arm, amp in amplitudes(cfg, parent, net, heads, case.inputs, base, amplitude_stage, tail).items():
             prediction = pn_snapshot_patch.prepare_amplitudes(cfg, parent, net, case.inputs, amp, case, base)
             for stage in stages:
                 prediction = stage.prepare(prediction, amp)
@@ -163,7 +183,7 @@ def main(argv=None):
     operators = None
     for kind, path in (("mass-ratio", args.mass_ratio_panel), ("spin-faces", args.spin_panel)):
         out, operators = evaluate_panel(cfg, parent, net, heads, path, args.excluded_table, kind,
-                                        operators, tuple(stages), amplitude_stage)
+                                        operators, tuple(stages), amplitude_stage, tail)
         atomic_json(args.output_dir/(kind+".json"), dict(provenance=provenance, **out))
         print(kind, out["rms"], flush=True)
 

@@ -104,6 +104,7 @@ class Net:
     modes: tuple
     slopes: object
     offsets: object
+    mode_offset: int = 0
 
 
 def load(cfg, parent, path):
@@ -130,7 +131,10 @@ def load(cfg, parent, path):
         if set(f.files) != keys:
             raise ValueError("unexpected snapshot operator arrays")
         wb = [pn_model._float_array(f[key], params[key].shape, key) for key in ("c06_w", "c06_b")]
-    return Net(spec, info["base_degree"], heads, tuple(modes), *wb), info
+    offset = info.get("mode_offset", 0)
+    if offset not in (0, branch.RANK) or (offset and not info.get("prior_branch_sha256")):
+        raise ValueError("invalid initial mode for snapshot decoder")
+    return Net(spec, info["base_degree"], heads, tuple(modes), *wb, offset), info
 
 
 @dataclass
@@ -168,6 +172,8 @@ def prepare(cfg, parent, net, inputs, arm):
 
 def prepare_amplitudes(cfg, parent, net, row, amp, case, frozen=None):
     """Contract one shared set of physical POD amplitudes before evaluating any spatial points."""
+    if net.mode_offset:
+        raise ValueError("an additional POD band requires its frozen first-band decoder")
     weights = tuple(jnp.tensordot(w, amp, axes=1) for w in net.modes)
     if frozen is None:
         frozen = pn_signed_spin_orbit.prepare(cfg, parent, row)

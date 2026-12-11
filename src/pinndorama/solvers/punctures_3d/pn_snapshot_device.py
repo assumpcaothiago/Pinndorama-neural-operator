@@ -130,6 +130,7 @@ def main(argv=None):
     p.add_argument("--trunk-settings", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--reference-decoder", type=Path, help="compare all spatial modes to the matched CPU checkpoint")
+    p.add_argument("--prior-band-decoder", type=Path, help="reuse the first POD band's exact spatial features")
     p.add_argument("--retrained-branch", type=Path, help="use the independently trained parameter branch of this allocation")
     p.add_argument("--physical-metric", type=Path, help="physical snapshot Gram for aligning two trained POD bases")
     args = p.parse_args(argv)
@@ -179,7 +180,16 @@ def main(argv=None):
         raise ValueError("the device replay requires all ten azimuthal harmonics and JAX float64")
     print(f"backend={jax.default_backend()} x64={jax.config.x64_enabled}", flush=True)
     control = None
-    if args.reference_decoder is not None:
+    if args.prior_band_decoder is not None:
+        if args.reference_decoder is not None:
+            p.error("specify one source for the frozen radial features")
+        prior, meta = decoder.load(cfg, parent, args.prior_band_decoder)
+        if (prior.spec != spec or info.get("mode_offset") != branch.RANK
+                or info.get("prior_branch_sha256") != meta["branch_sha256"]):
+            raise ValueError("spatial tail is bound to a different first POD band")
+        slopes, offsets = prior.slopes, prior.offsets
+        info["frozen_features_decoder_sha256"] = checkpoint.sha256(args.prior_band_decoder)
+    elif args.reference_decoder is not None:
         control, meta = decoder.load(cfg, parent, args.reference_decoder)
         if control.spec != spec or meta["branch_sha256"] != identity["branch_sha256"]:
             raise ValueError("reference decoder requires the same trunk and POD amplitudes")
