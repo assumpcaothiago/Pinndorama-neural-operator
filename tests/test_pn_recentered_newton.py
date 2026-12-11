@@ -1,5 +1,7 @@
 """Validate the Fourier contraction used when differentiating the complete frozen spatial network."""
 
+from types import SimpleNamespace
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -10,6 +12,25 @@ from pinndorama.solvers.punctures_3d import (
     pn_recentered_newton as stage,
     pn_snapshot_charts as charts,
 )
+
+
+def test_nonlinear_source_uses_public_prediction_and_records_differentiated_primal():
+    field = stage.CombinedField.__new__(stage.CombinedField)
+    field.core = SimpleNamespace(spec=SimpleNamespace(m_max=0))
+    field.boundary_cache = {}
+    field.max_differentiated_field_difference = 0.0
+    angles = np.array([-0.7, 0.4])
+    field.forward = SimpleNamespace(
+        frozen=SimpleNamespace(grid_state=lambda grid: (1.0, 2.0, 3.0)),
+        rings=lambda x, t, p: np.broadcast_to(1.25 + 8e-11, (len(x), len(p))),
+    )
+    field._differentials = lambda part: tuple(np.full((len(part["xx0"]), 1), v) for v in (0.25, 2, 3))
+    part = dict(xx0=np.array([0.23, 0.69]), xx1=np.array([0.3, 0.8]), J=np.array([2.0, 4.0]))
+    u, lap, robin = field.grid_state(dict(xx2_1d=angles, pde=part, rob=part))
+    np.testing.assert_array_equal(u, field.forward.rings(part["xx0"], part["xx1"], angles))
+    np.testing.assert_allclose(lap, [[6, 6], [10, 10]], atol=0.0, rtol=0.0)
+    np.testing.assert_allclose(robin, [[6, 6], [6, 6]], atol=0.0, rtol=0.0)
+    np.testing.assert_allclose(field.max_differentiated_field_difference, 8e-11, atol=3e-16, rtol=0.0)
 
 
 def test_contracted_trunk_and_chart_jets_match_cartesian_pointwise_replay():

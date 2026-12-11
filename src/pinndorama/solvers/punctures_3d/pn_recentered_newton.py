@@ -68,6 +68,7 @@ class CombinedField:
             chart.chart_weights,
         )
         self.boundary_cache = {}
+        self.max_differentiated_field_difference = 0.0
 
     def focus(self):
         return self.forward.focus()
@@ -95,8 +96,15 @@ class CombinedField:
         if key not in self.boundary_cache:
             self.boundary_cache[key] = self._differentials(rob)[2]
         a, b, c = map(np.asarray, self.forward.frozen.grid_state(grid))
+        direct = np.asarray(self.rings(grid["pde"]["xx0"], grid["pde"]["xx1"], grid["xx2_1d"]))
+        mismatch = np.max(np.abs(direct - (a + u @ phase)))
+        if not np.isfinite(mismatch):
+            raise ValueError("nonfinite forward or differentiated field on the equation grid")
+        self.max_differentiated_field_difference = max(
+            self.max_differentiated_field_difference, float(mismatch)
+        )
         return (
-            a + u @ phase,
+            direct,
             b + (grid["pde"]["J"][:, None] * lap) @ phase,
             c + self.boundary_cache[key] @ phase,
         )
@@ -121,6 +129,7 @@ def solve(args, cfg, parent, case, field, maps, settings, source):
     direct = np.asarray(field.rings(native[0][ix], native[1][it], initial.phi))
     error = float(np.max(abs(direct - initial.u[indices])))
     np.testing.assert_allclose(direct, initial.u[indices], atol=3e-12, rtol=2e-13)
+    primal_difference = field.max_differentiated_field_difference
     np.testing.assert_allclose(np.asarray(field.masses()), initial.masses, rtol=0, atol=1e-15)
     start = perf_counter()
     x, t, raw, diag = next(
@@ -149,6 +158,7 @@ def solve(args, cfg, parent, case, field, maps, settings, source):
             solve_seconds=solve_time,
             audit_seconds=perf_counter() - start,
             forward_grid_max_absolute=error,
+            differentiated_field_max_absolute=primal_difference,
             diagnostics=diag,
             independent=result,
         ),
@@ -203,6 +213,7 @@ def main(argv=None):
     maps = pn_native_map.axes(case, settings)
     source = dict(
         format="pinndorama_recentered_native_target_v1",
+        field_values="forward_rings",
         coordinate_map=pn_native_map.map_record(maps),
         grid_shape=shape,
         m_max=settings["m_max"],
