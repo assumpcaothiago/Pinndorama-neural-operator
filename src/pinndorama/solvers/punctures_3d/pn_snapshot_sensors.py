@@ -92,6 +92,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("config", "parent-checkpoint", "snapshot-dir", "decoder", "sensor-bank", "manifest", "output-dir"):
         p.add_argument("--"+key, type=Path, required=True)
+    p.add_argument("--sensor-manifest", type=Path, help="original manifest when reusing prior-only sensors on a finer equation grid")
     args = p.parse_args(argv)
     cfg = pn_model.load_config(args.config)
     parent = pn_signed_spin_orbit.read(cfg, args.parent_checkpoint, for_training=True)
@@ -107,7 +108,14 @@ def main(argv=None):
         gram, foci, baseline = (f[k] for k in ("gram", "foci", "baseline"))
     with np.load(args.sensor_bank, allow_pickle=False) as f:
         bank = json.loads(bytes(f["metadata_json"]))
-        hashes = [r["sha256"] for r in json.loads(args.manifest.read_text())["cases"]]
+        sensor_manifest = json.loads((args.sensor_manifest or args.manifest).read_text())
+        if (sensor_manifest["parent_sha256"] != parent.sha256 or sensor_manifest["config_sha256"] != source["config_sha256"]
+                or sensor_manifest["pn_table_sha256"] != source["table_sha256"]
+                or len(sensor_manifest["cases"]) != len(cases)
+                or any(rec["index"] != i or not np.array_equal(rec["inputs"], rows[i])
+                       for i, rec in enumerate(sensor_manifest["cases"]))):
+            raise ValueError("reused residual sensors require exactly the same binary inputs and parent")
+        hashes = [r["sha256"] for r in sensor_manifest["cases"]]
         if (bank["format"] != "pn_newton_local_core_proposals_v1" or bank["rows"] != list(range(len(cases)))
                 or bank["teacher_sha256"] != hashes or bank["parent_sha256"] != parent.sha256
                 or bank["training_table_sha256"] != source["table_sha256"] or bank["config_sha256"] != source["config_sha256"]):
@@ -141,6 +149,8 @@ def main(argv=None):
                 report[name][arm] = branch.score(rows, gram, train, test, mix, projected, pred, foci, baseline)
         metadata = dict(identity, format=FORMAT, decoder_sha256=checkpoint.sha256(args.decoder),
                         sensor_bank_sha256=checkpoint.sha256(args.sensor_bank), fold=fold, ridge=sensors.RIDGE)
+        if args.sensor_manifest is not None:
+            metadata["sensor_manifest_sha256"] = checkpoint.sha256(args.sensor_manifest)
         checkpoint._atomic_write_npz(args.output_dir/(name+".npz"), dict(**pack, metadata_json=np.frombuffer(
                                      checkpoint._json_bytes(metadata), np.uint8)))
         atomic_json(args.output_dir/"validation.json", report)

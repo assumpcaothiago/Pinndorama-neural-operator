@@ -27,11 +27,15 @@ def collect(cfg, parent, archive, manifest_path, cases):
             raise ValueError("spatial compression requires the authenticated full-design POD")
         mix = pn_model._float_array(f["mix"], (len(cases), rank), "mode mixtures")
         heads = {key: f[key] for arm in branch.ARMS for key in (arm+"_head", arm+"_hidden")}
-    records = json.loads(manifest_path.read_text())["cases"]
+    manifest = json.loads(manifest_path.read_text())
+    records = manifest["cases"]
     if len(records) != len(cases):
         raise ValueError("incomplete POD training manifest")
     # Only one input snapshot is resident during accumulation. Inference uses the neural weights.
-    modes = np.zeros((rank, 21, 97, 96), dtype=np.float64)
+    shape = tuple(manifest.get("grid_shape", (96, 96, 32)))
+    if shape not in ((96, 96, 32), (160, 160, 40)):
+        raise ValueError("unregistered snapshot grid")
+    modes = np.zeros((rank, 21, shape[0]+1, shape[1]), dtype=np.float64)
     for i, (case, row) in enumerate(zip(cases, records, strict=True)):
         path = manifest_path.parent/f"node_{i:04d}.npz"
         if row["index"] != i or not np.array_equal(row["inputs"], case.inputs) or row["sha256"] != checkpoint.sha256(path):

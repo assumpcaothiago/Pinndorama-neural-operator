@@ -47,7 +47,8 @@ def metric(cfg, parent, cases, manifest, directory):
     for i, (case, rec) in enumerate(zip(cases, records, strict=True)):
         if rec["index"] != i or not np.array_equal(rec["inputs"], case.inputs):
             raise ValueError("equation target and original table ordering differ")
-        teacher, digest = pn_newton_branch_train._teacher(cfg, parent, directory/f"node_{i:04d}.npz", case, table_sha, i)
+        teacher, digest = pn_newton_branch_train._teacher(cfg, parent, directory/f"node_{i:04d}.npz",
+                                                          case, table_sha, i, grid_shape=manifest.get("grid_shape", (96, 96, 32)))
         if digest != rec["sha256"]:
             raise ValueError(f"equation target changed at row {i}")
         signal, focus = features(sample, teacher.modes(sample["x"], sample["t"]))

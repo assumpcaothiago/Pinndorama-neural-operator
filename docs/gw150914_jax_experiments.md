@@ -1981,6 +1981,30 @@ Across the 256 omitted inputs the linear and conditioned heads reached .30184 an
 
 Compared with the GWJ-065 trained branch the conditioned residual branch improves all four field comparisons and the two weak-case masses. The q=4 light mass error increases from 8.901e-6 to 1.814e-5. Forward development fields still exceed the target. Independent historical-grid scores for every region are under `runs/gwj/GWJ-038/review/pod_operator/`. The sparse branch inputs, hidden features and readout are sufficient at inference with the frozen parent and three-patch decoder. The training-only snapshot Gram, POD mixtures and per-binary readouts are never needed to query the network.
 
+Both 96-binary independent nonlinear panels were scored on the same original grids. On the interior and q-face panel, G23, GWJ-065 fixed, GWJ-065 learned, GWJ-066 linear and GWJ-066 conditioned gave .03112, .03581, .03443, .03339 and .03255. On the signed-spin-face panel the same sequence gave .03255, .04374, .03874, .03963 and .03458. The reference scorer for the other four open binaries gave the following for the conditioned head.
+
+| Open reference | Training status | Inner / full field | Heavy / light bare |
+|---|---|---:|---:|
+| Strong A TP84 | Training anchor | .001069 / .0009667 | .00008467 / .02001 |
+| Strong B TP60 | Training anchor | .0005408 / .0005034 | .00003789 / .008505 |
+| Equal nonspinning TP48 | Training anchor | .00001106 / .000003107 | .000001608 / .0000008093 |
+| Same-sign face 8 TP48 | Omitted | .003396 / .003021 | .0002818 / .01255 |
+
+Relative to frozen G23 both aperture errors rose on A and the same-sign face input. On B the field improved and the light bare error increased. Retain G23 for the broad comparison. The independent GWJ-063–066 replay archive under the run directory is `GWJ063_066_independent_replays.tgz`, SHA-256 `4f26e373bebbb904cd03771168c983d301a62bf2346edd75231913d66abdba35`.
+
+Source `64c82bd` reproduces the shared networks with the following commands, run from the repository root with JAX float64 enabled.
+
+```bash
+run=runs/gwj/GWJ-038
+out="$run/newton_snapshot"
+cfg=configs/punctures_3d/G23_wide_signed_spin_orbit.toml
+parent="$run/signed_spin_orbit_s1/checkpoint_stage_01.npz"
+manifest="$run/newton_full/targets/manifest.json"
+python -m pinndorama.solvers.punctures_3d.pn_snapshot_branch --config "$cfg" --parent-checkpoint "$parent" --manifest "$manifest" --settings configs/punctures_3d/GWJ042_trainable_parameter_branch.toml --output-dir "$out"
+python -m pinndorama.solvers.punctures_3d.pn_snapshot_patch --config "$cfg" --parent-checkpoint "$parent" --manifest "$manifest" --branch "$out/full.npz" --trunk-settings configs/punctures_3d/GWJ061_patch_student.toml --output "$out/checkpoint.npz"
+python -m pinndorama.solvers.punctures_3d.pn_snapshot_sensors --config "$cfg" --parent-checkpoint "$parent" --manifest "$manifest" --snapshot-dir "$out" --decoder "$out/checkpoint.npz" --sensor-bank "$run/newton_full/local_core_proposals.npz" --output-dir "$out/sensors"
+```
+
 ### GWJ-067, optional reduced Newton steps in the learned G66 field modes
 
 Start from the actual conditioned GWJ-066 prediction at each of the two held-out development queries, q=4 and weak-spin q=10. Freeze the G23 prior, residual head and GWJ-065 rank-24 three-patch decoder. Adjust only the query's 24 mode amplitudes in up to two Gauss–Newton steps. Use the resolved fourth-stage horizon-scaled three-patch quadrature and its independent shifted counterpart, the full nonlinear Jacobian-regularized Hamiltonian and scaled Robin condition, exact NRPyPN source parameters and the derivatives of both inferred bare masses through the two total focal values. Normalize each grid norm by its zero-field norm. Separate the setup and warm solve times.
@@ -2012,3 +2036,17 @@ The first cold CPU processes took 7.15/6.53 s to prepare the conditioned q=4/wea
 An independent Cartesian check of the prepared neural modes agreed with their cylindrical Laplacian to 2.30e-9 relative and their Robin term to 2.85e-10. A separate 517-meridian interior and full 208-ring boundary check on each binary reproduced the weighted Jacobian Gram, gradient and residual norm to 2.07e-15, 5.85e-13 and 6.53e-14 relative respectively. Direct nonlinear finite differences gave Jv and two-mass derivative discrepancies below 2.03e-12 and 3.01e-10. A second complete process reproduced the saved amplitudes bit for bit. The original synthetic test initially constructed inputs before enabling JAX x64; explicit initialization fixed the fixture. The five focused tests passed.
 
 Reproduce with revision `6d93fcc`, `python -m pinndorama.solvers.punctures_3d.pn_snapshot_newton`, `--settings configs/punctures_3d/GWJ067_snapshot_newton.toml`, the G23 config and parent, GWJ-065 decoder, and conditioned GWJ-066 sensor checkpoint. Supply the explicit `--pn-table`, `--case-index` and `--output-dir` for each input. Pass `amplitudes.npz` to `pn_snapshot_newton_score` with the same inputs and authenticated TP paths. Amplitudes, loss histories, timing and every field score are in `runs/gwj/GWJ-038/snapshot_newton/replay/{middle60,weak77_48}/`. Independent TwoPunctures, nonlinear directional and Cartesian derivative receipts are under `runs/gwj/GWJ-038/review/pod_operator/`. The q=4 and weak q=10 replay amplitude hashes are `fbc528a599ddb85bc6d70e4e6d60dd63cdca1e2e73fb804a33c570362bd6000d` and `a52a164873043366aeabb9f4e8dba9b4134fc2a2b4c54205549a77806e039386`.
+
+### GWJ-068, target resolution for the shared three-patch operator
+
+Keep the 283 original binary inputs, all four GWJ-064 folds, G23 prior, 96 residual sensors, 24 spatial modes, three-patch neural trunk, both parameter-only branches and both residual-conditioned heads fixed in architecture and training protocol. Change the independent equation-derived training target from 96 × 96 × 32 to 160 × 160 × 40 everywhere, with the same ten azimuthal modes. Recompute the POD and neural weights from the new target fields. Score the same 256 omissions and six open TwoPunctures cases, both masses, separately authenticated nonlinear equation panels and outer flux. No TwoPunctures data enter either the training targets or the POD or shared branch. Three open comparisons also occur among the 27 training anchors and measure spatial and training accuracy. The same-sign face, q=4 and weak q=10 are external to the training design. The separate final test fields remain sealed.
+
+The motivation is the resolution error of the exact native training target prior to any network fit. At the external same-sign face input the inner-field discrepancy falls from .02303 at 96 to .0003875 at 160 against TP48, and the light-bare discrepancy falls from .09835 to .001435. At strong A TP84 the light-bare error falls from .02494 to .007176. At strong B TP60 it falls from .01202 to .001376. On q=4 TP60 the inner error changes from 4.949e-5 to 1.689e-5 and on weak q=10 TP48 from 2.146e-4 to 1.045e-4. Use the raw 160 solution as the new training target. The strong-spin reference resolution study continues independently.
+
+A direct float64 count at q=10 and both spins +.9 gives single-hole sampling radii .19813 and .019813 in units of total mass. The native 96 × 96 meridian has 46 centers inside the heavy estimate and five inside the light estimate. At 160 × 160 the counts are 127 and 14, at 256 × 256 they are 324 and 36, and at 320 × 320 they are 512 and 57. The resolved, horizon-adapted three-patch student samples 2,233 and 2,772 meridional points in the same two balls. At q=10 with both spins zero its counts are again 2,233 and 2,772, while the two sampling radii expand to .45455 and .045455. These are counts before replication in azimuth. They diagnose a separate resolution limitation in the native equation targets.
+
+### GWJ-069, a second native Newton step in the equation-derived training target
+
+With the GWJ-058 parent, solve two consecutive Newton steps in the full native meridional unknowns and shared real Fourier modes through ten. Compare one versus two steps at 160 × 160 × 40 for strong A and the external same-sign face input. Include 256 × 256 × 48 for strong A to separate target resolution from nonlinear iteration. Keep the analytic G23 field fixed; accumulate the corrections' discrete Jacobian-regularized Laplacians and outer Robin actions as returned by the native solver. Recompute the total focal field, both bare masses, the conformal factor, source derivative and coupled rank-two mass response for each step. Preserve the ordinary GWJ-058 one-step interface and compare its coefficients with the archived one-step controls.
+
+Check both steps using the previously used shifted continuous 117 × 113 × 37 grid, with the cubic interpolation derivatives, full nonlinear source and outer boundary evaluated separately. Measure the historical inner and full fields, both cores, both overlaps, near exterior, flux, both masses, regularity and azimuthal parity. Compare with only strong A TP96 and same-sign face row 8 TP48 after both equation steps are fixed, using the existing TP84→96 and face TP32→48 changes for reference uncertainty. A transferable improvement requires reduced continuous equation defect, smaller inner/full field discrepancies and both bare discrepancies beyond measurable reference differences. Record tradeoffs explicitly. GWJ-067 adjusted at most 24 amplitudes in a frozen neural decoder. The target here has 21 real components at each native meridional knot and supplies offline equation-derived fields.

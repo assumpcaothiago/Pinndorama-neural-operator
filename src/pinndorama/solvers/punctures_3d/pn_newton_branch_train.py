@@ -11,20 +11,23 @@ from . import pn_residual_audit, pn_signed_spin_orbit
 from .fourier_pilot_field import PilotInterpolator
 
 
-def _teacher(cfg, parent, path, case, table_sha, index):
+def _teacher(cfg, parent, path, case, table_sha, index, *, grid_shape=(96, 96, 32)):
+    if tuple(grid_shape) not in ((96, 96, 32), (160, 160, 40)):
+        raise ValueError("unsupported registered correction target resolution")
+    nr, nt, _ = grid_shape
     expected = dict(format="pinndorama_pn_newton_teacher_v1", parent_sha256=parent.sha256,
                     config_sha256=checkpoint.sha256(cfg.path), case_index=index, inputs=list(case.inputs),
-                    pn_table_sha256=table_sha, grid_shape=[96, 96, 32], m_max=10, stage_count=1)
+                    pn_table_sha256=table_sha, grid_shape=list(grid_shape), m_max=10, stage_count=1)
     with np.load(path, allow_pickle=False) as archive:
         if set(archive.files) != {"metadata_json", "xx0", "xx1", "raw_modes"}:
             raise ValueError("unexpected teacher archive arrays")
         info = json.loads(bytes(archive["metadata_json"]))
         if any(info.get(k) != v for k, v in expected.items()):
             raise ValueError(f"teacher source, grid, input or frozen field mismatch in {path}")
-        for axis, start, extent in (("xx0", 0., 1.), ("xx1", 0., np.pi)):
-            values = pn_model._float_array(archive[axis], (96,), axis)
-            np.testing.assert_allclose(values, start + (np.arange(96)+.5)*extent/96, rtol=0, atol=2e-15)
-        pn_model._float_array(archive["raw_modes"], (21, 97, 96), "raw_modes")
+        for axis, count, extent in (("xx0", nr, 1.), ("xx1", nt, np.pi)):
+            values = pn_model._float_array(archive[axis], (count,), axis)
+            np.testing.assert_allclose(values, (np.arange(count)+.5)*extent/count, rtol=0, atol=2e-15)
+        pn_model._float_array(archive["raw_modes"], (21, nr+1, nt), "raw_modes")
         return PilotInterpolator(archive), checkpoint.sha256(path)
 
 

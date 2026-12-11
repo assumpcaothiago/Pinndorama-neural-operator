@@ -56,7 +56,7 @@ def _complete_design(cfg, parent, cases, args, settings):
         source = args.reuse_dir/destination.name if args.reuse_dir is not None else None
         source_hash = None
         if source is not None and source.is_file():
-            source_hash = _generate(cfg, parent, case, index, args.settings, settings, "base", source)
+            source_hash = _generate(cfg, parent, case, index, args.settings, settings, args.size, source)
             if not destination.exists():
                 with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as stream:
                     temporary = Path(stream.name)
@@ -67,14 +67,15 @@ def _complete_design(cfg, parent, cases, args, settings):
                     os.replace(temporary, destination)
                 finally:
                     temporary.unlink(missing_ok=True)
-        digest = _generate(cfg, parent, case, index, args.settings, settings, "base", destination)
+        digest = _generate(cfg, parent, case, index, args.settings, settings, args.size, destination)
         if source_hash is not None and source_hash != digest:
             raise ValueError(f"two distinct teachers at index {index}")
         records.append(dict(index=index, inputs=case.inputs, sha256=digest, reused=source_hash is not None))
         print(f"verified {index+1}/{len(cases)} elapsed={monotonic()-start:.2f}s", flush=True)
     atomic_json(args.output_dir/"manifest.json", dict(config_sha256=checkpoint.sha256(cfg.path),
                 parent_sha256=parent.sha256, pn_table_sha256=checkpoint.sha256(cfg.table_path),
-                settings_sha256=checkpoint.sha256(args.settings), cases=records, elapsed_seconds=monotonic()-start))
+                settings_sha256=checkpoint.sha256(args.settings), grid_shape=settings[args.size],
+                cases=records, elapsed_seconds=monotonic()-start))
 
 
 def generate(args):
@@ -91,8 +92,8 @@ def generate(args):
     if args.all_training:
         _complete_design(cfg, parent, cases, args, settings)
         return
-    if args.reuse_dir is not None:
-        raise ValueError("--reuse-dir requires --all-training")
+    if args.reuse_dir is not None or args.size != "base":
+        raise ValueError("changing the target size or specifying --reuse-dir requires --all-training")
     plan = pn_newton_branch_train._plan(cfg)
     indices = [r["index"] for r in plan]
     extras = args.output_dir/"resolution"
@@ -139,7 +140,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("config", "parent-checkpoint", "settings", "output-dir"):
         parser.add_argument("--"+key, type=Path, required=True)
-    parser.add_argument("--all-training", action="store_true", help="generate a base target at each original training row")
+    parser.add_argument("--all-training", action="store_true", help="generate a target at each original training row")
+    parser.add_argument("--size", choices=("base", "fine"), default="base", help="named resolution in the GWJ058 settings")
     parser.add_argument("--reuse-dir", type=Path, help="verify and copy matching base targets from an earlier fit")
     generate(parser.parse_args(argv))
 
