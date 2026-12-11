@@ -1276,3 +1276,15 @@ At fixed compute the amplitude predictor protects the weak binaries, and the los
 ### GWJ-048, horizon-sampled first stage and mass-sampled Fourier corrections
 
 G19 uses the same 116 core features and 283 training parameters as G17/G18. Set the optional `fourier_sampling` key in its core configuration to `mass_scaled`. The initial core and its projected shared guard keep the single-hole horizon grid. The later Fourier fits and their guards use the mass-based widths supported by the GWJ-044 matched comparisons. Checkpoint identity includes the core configuration digest. A 28-binary reduced three-stage run passed via the ordinary training command, and unit tests verify that the new core and correction grids match G18 and G17 respectively. The full shared G19 fit is pending comparison of the running G16 and staged G17 controls.
+
+**GWJ-040, first shared core checkpoint.** G16 stage one took 1,423.6 s on the H100. The training and shifted equation guards selected the relative-field projection (RMS ratios 0.20357 and 0.20393). The accepted checkpoint SHA-256 is `faa0847c3958772740d22bde61f28c36846f89f9a69e5c59c5967dedcc3ab2fc`. On the independent 96-binary interior and mass-ratio panel the RMS equation ratio was 0.25938. The following are forward-only TP48 measurements on the historical grid. The q=10 opposite-spin corners are training parameter anchors. Row 77 and q=4 are development cases outside the training design.
+
+| Binary | Inner relative field L2 | Full relative field L2 | Relative bare-mass errors, heavy / light |
+|---|---:|---:|---:|
+| Equal mass, zero spin | 0.07186 | 0.07884 | 1.58e-4 / 1.08e-4 |
+| q=4 | 0.02993 | 0.02621 | 0.00458 / 0.000430 |
+| q=10, corner A | 0.06760 | 0.06635 | 0.1241 / 0.1651 |
+| q=10, corner B | 0.04086 | 0.04089 | 0.0833 / 0.1714 |
+| q=10, weak-spin row 77 | 0.14892 | 0.15363 | 3.97e-7 / 4.87e-6 |
+
+Flux/source at the two extreme corners was 0.99459 and 1.01161. The core improves the extreme-spin fields over all four G15 stages, while its first-stage field error on weak-spin row 77 exceeds the learned Fourier branch's 0.02666. The per-binary proposal audit compared degree-six and degree-eight branches at fixed core size. Raising the degree lowered the training-case independent equation RMS from 0.2143 to 0.1989, but increased it from 0.2435 to 0.2861 when each case's own training proposal was omitted. Retain degree six for the G16 corrections. Field and equation audit files are under `runs/gwj/GWJ-038/review/g16s01*`.
