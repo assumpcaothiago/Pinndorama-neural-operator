@@ -1434,6 +1434,19 @@ An independent replay of the accepted G16 sensor checkpoint at `727113f` verifie
 
 One additional open transfer test uses spin-face row 8, selected from its parameter coordinates before obtaining its field. At D/M=10 it has q=6.7807486023, light spin −0.9 and heavy spin −0.4802271227. Its binary input is absent from training. The independent reference sequence is a cold 32×32×16 solve followed by 48×48×24 from the authenticated coarse spectrum, both with 2e-11 equation and target-ADM tolerances. The reserved pair stays sealed.
 
+The independent cold TP32 solve took 337 s and the TP48 continuation 950 s. They have SHA-256 `5e0c8441b427b842a3d13ce286f24b9f77dae7f8ddd6d1d693d41e7ed1b02ba8` and `61af6316008a383189881e7516527d922bf4a35f457744bf9390dcb0c10be43d`. Relative TP32→48 differences are 0.005897 inner, 0.005490 full, 0.001457 heavy core, 0.010276 light core, 0.002601/0.008559 heavy/light overlaps and 0.005654 near exterior. Heavy/light bare masses differ by 0.0001249/0.02313. These grid differences preclude certification of the 1e-5 target here. They are substantially smaller than the operator's field and light-mass discrepancies.
+
+| Forward stage on open same-sign row 8 | TP48 inner | TP48 full | Relative heavy / light bare error | Flux/source |
+|---|---:|---:|---:|---:|
+| G16 core | 0.09332 | 0.08975 | 0.01558 / 0.31456 | 1.00522 |
+| G16 S2 | 0.20991 | 0.22235 | 0.02144 / 0.29339 | 0.84707 |
+| G16 S3 | 0.18426 | 0.19327 | 0.01569 / 0.29744 | 0.87625 |
+| G16 S4 | 0.17084 | 0.17883 | 0.01222 / 0.29959 | 0.88989 |
+| G16 S5 | 0.15709 | 0.16463 | 0.00973 / 0.29865 | 0.90406 |
+| G16 residual-sensed S2 | 0.23983 | 0.24994 | 0.00168 / 0.33660 | 0.78525 |
+
+The independent TP32 comparison retains the same G16 field ranking, with inner error 0.08802 on the core and 0.15218 at S5. The equal-mass zero-spin anchor has TP32→48 differences of 7.71e-8 inner, 5.27e-8 full and 1.98e-8 in each bare mass. Region-by-region and prefix-by-prefix scores are under `runs/gwj/GWJ-038/review/reference_resolution/`. A separate TP60×60×24 continuation on strong opposite-spin corner B keeps TP48's azimuthal resolution fixed.
+
 The G17 bootstrap uses the same branch design with G17's 116-channel core. A single worker waits for verified SHA-256 receipts for the G17 stage-one and stage-two checkpoint/proposal pairs, then checks that the accepted G17 core is the actual parent of the Fourier proposals. It uses G17's target-mass-scaled three-patch grids for the full shared guard. The resulting operator is scored on the two existing 96-case development panels, five TP48 fields, and the q=4 and q=10 A TP60 references.
 
 With a new binary on each of 32 timed CPU calls and the checkpoint resident, median warm times for the field and both masses at 1, 128 and 4,096 ordinary points were 1.81, 3.13 and 15.58 ms. A stage-three single-query fit from the same shared sensed prefix reduced weak77 TP48 inner/full errors to 1.258e-4/9.978e-5 and both relative mass errors to 2.39e-6/9.21e-6. The actual G16 stage-three strong A proposal gives 0.08086/0.08494 at TP48 and 0.07953/0.08341 at cold TP60. Both remain worse than the first core field. The shared stage-three scores still require projection of all 283 proposals.
