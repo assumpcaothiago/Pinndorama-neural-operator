@@ -293,11 +293,12 @@ def load_arrays(cfg, meta, archive, *, for_resume):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("config", "parameter-design", "spatial-checkpoint", "proposals", "output"):
+    for key in ("config", "parameter-design", "spatial-checkpoint", "proposals", "output-dir"):
         parser.add_argument("--" + key, required=True, type=Path)
     a = parser.parse_args(argv)
     sha, history = train(
-        pn_model.load_config(a.config), a.parameter_design, a.spatial_checkpoint, a.proposals, a.output
+        pn_model.load_config(a.config), a.parameter_design, a.spatial_checkpoint,
+        a.proposals, a.output_dir / "checkpoint_final.npz"
     )
     print(f"sha256={sha} fraction={history['shared_guard']['fraction']} seconds={history['seconds']:.2f}")
 

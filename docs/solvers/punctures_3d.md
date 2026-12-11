@@ -350,9 +350,9 @@ python -m pinndorama.solvers.punctures_3d.pn_learned_branch \
   --config "$cfg" --parameter-design configs/punctures_3d/GWJ042_trainable_parameter_branch.toml \
   --spatial-checkpoint "$run/wide_output/checkpoint_stage_01.npz" \
   --proposals "$run/wide_output/checkpoint_stage_01_proposals.npz" \
-  --output "$run/learned_branch/checkpoint_stage_01.npz"
+  --output-dir "$run/learned_branch"
 python -m pinndorama.reproducibility.evaluate punctures-3d \
-  --config "$cfg" --checkpoint "$run/learned_branch/checkpoint_stage_01.npz" \
+  --config "$cfg" --checkpoint "$run/learned_branch/checkpoint_final.npz" \
   --pn-inputs 4 0.45 -0.6 --coords "$coords" --output "$run/learned_field.txt"
 ```
 
