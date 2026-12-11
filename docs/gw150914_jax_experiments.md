@@ -1339,6 +1339,18 @@ Only q=4 improved its inner field error among these five development comparisons
 
 The unprojected per-binary corrections and their shared predictions separate two sources of error. For the 30 training binaries with both absolute spins at most 0.3, the local shifted-equation RMS was 0.196 of the frozen prefix at stage two and 0.130 at stage three. The shared updates yielded 1.087 and 1.062, respectively. For the 106 with at least one absolute spin of 0.75 or greater, the corresponding local/shared ratios were 0.403/0.481 and 0.594/0.886. At stage three, 21 of 30 weak-spin training cases regressed after projection. On the independent mass-ratio panel even selecting the smaller equation norm separately for each binary over stages one and two only reduces stage-two RMS from 0.21367 to 0.2015. Regional measurements are in `runs/gwj/GWJ-038/review/g16s03_*.json`; audits of both training groups are in `runs/gwj/GWJ-038/h100_hybrid/g16s0{2,3}_audit.json`.
 
+**GWJ-040, third shared Fourier correction.** Stage four took 907.6 s; its checksum and proposal archive matched the live job (`90366902958299407e6d07aec60687c5081e15463cfac4092cb6070408c09bbf` and `29034c86c6223d284395f7b0b420bb119bce4ce8e8ee51ba70fa922159064a75`). On the shifted quadrature, the 283 independently fitted proposals had RMS residual 0.3457 of their frozen parents. Projection into the shared head and the accepted quarter step produced 0.9877, with 122 of the 283 individual shifted residuals increasing. Since stage three the independent interior/mass-ratio panel RMS moved from 0.21340 to 0.21884, and its signed-spin counterpart from 0.19011 to 0.18856.
+
+| Binary | Stage-four TP48 inner / full field L2 | Heavy / light relative mass error | Flux / source |
+|---|---:|---:|---:|
+| Equal mass, zero spin | 0.08076 / 0.08501 | 0.001426 / 0.000152 | 1.08737 |
+| q=4 | 0.002592 / 0.0008393 | 0.001124 / 0.001130 | 0.99987 |
+| q=10, corner A | 0.08054 / 0.08385 | 0.12496 / 0.19005 | 0.97661 |
+| q=10, corner B | 0.07679 / 0.08301 | 0.09809 / 0.18135 | 0.96215 |
+| q=10, weak-spin row 77 | 0.23355 / 0.25688 | 0.003100 / 0.003570 | 1.26199 |
+
+All five development inner/full errors decreased from stage three. Against the finer q=10 A TP60 field, stage four scores 0.07923 inner and 0.08233 full, with relative heavy/light mass errors 0.12522/0.14340. This stage remains less accurate on this binary than the first-stage core. Replaying the stage-three weak-spin score from the isolated source at `7a88613` reproduced both masses, flux, and all seven field regions to an absolute tolerance of 2e-13 plus relative tolerance of 3e-12. The remaining stage continues from this accepted shared prefix.
+
 ### GWJ-040Q and GWJ-040R, per-query and shared corrections from the frozen G16 core
 
 GWJ-040Q repeated the first two ordinary Fourier fits for one input at a time, using the shared G16 stage-one core and freezing every accepted correction. The signed spins, target masses, seeds, collocation and nonlinear guards match G16. At the q=10 strong-spin training anchor (row 24), the first local fit reproduced the H100 proposal's two equation norms within 5e-12. The local timings were 15–16 s for the first correction and 21 s for the second with two controls running concurrently. The following are volume-weighted relative errors on the historical grid.
