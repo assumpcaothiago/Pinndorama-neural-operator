@@ -1,0 +1,21 @@
+grid = [256, 256, 64]
+radius = 1e6
+adm_tol = 2e-11
+newton_maxit = 150
+adm_maxit = 160
+
+[case.strong_a]
+coarse = "cornerA96_tol1e9"
+fine = "cornerA108_tol1e9"
+resolution = [108, 108, 28]
+newton_tol = 1e-9
+table = "pn_eval.json"
+index = 2
+
+[case.same_sign_face]
+coarse = "openface8_72"
+fine = "openface8_84"
+resolution = [84, 84, 24]
+newton_tol = 2e-11
+table = "pn_spin_faces96.json"
+index = 8
