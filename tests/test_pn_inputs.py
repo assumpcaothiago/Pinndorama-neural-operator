@@ -58,3 +58,55 @@ def test_case_table_authenticates_contents_and_parameter_order(monkeypatch, tmp_
     path.write_text(json.dumps(document))
     with pytest.raises(ValueError, match="digest"):
         pn_inputs.load_table(path, cases)
+
+
+def test_compiled_momenta_preserve_all_inputs_and_feed_pt_into_pr():
+    import sympy as sp
+    from types import SimpleNamespace
+
+    q, d, *spins = sp.symbols("q d a b c e f g")
+    tangent = sp.Symbol("Pt")
+    pt = q / (1 + d) + sum(i * x for i, x in enumerate(spins, 1))
+    pr = tangent**2 / (1 + q) + spins[0] * spins[5] - spins[1] * spins[3]
+    row = (4., 10., .1, -.2, .3, -.4, .15, .5)
+
+    def substitute(expr, *inputs, nPt=None):
+        values = dict(zip((q, d, *spins), inputs, strict=True))
+        if nPt is not None:
+            values[tangent] = nPt
+        return expr.xreplace(values)
+
+    evaluate = pn_inputs._compiled_momenta(SimpleNamespace(num_eval=substitute), pt, pr, sp)
+    case = evaluate(row)
+    t = float(substitute(pt, *row))
+    np.testing.assert_allclose([case.p_t, case.p_r], [t, float(substitute(pr, *row, nPt=t))], rtol=2e-15)
+
+
+def test_extend_with_exact_prepared_rows(monkeypatch, tmp_path):
+    sources = {"module.py": "f" * 64}
+    meta = dict(nrpypn_revision="b" * 40, nrpypn_sources=sources, nrpypn_source_sha256=pn_inputs._digest(sources))
+    evaluated = []
+
+    def factory(checkout, expected, method):
+        def evaluate(row):
+            evaluated.append(row)
+            return pn_inputs.PNCase(row, .08, .001 if method == "upstream" else np.nextafter(.001, 1.))
+        return evaluate, meta.copy()
+
+    monkeypatch.setattr(pn_inputs, "_evaluator", factory)
+    a, b = [(q, 10., 0., 0., 0., 0., 0., 0.) for q in (3., 4.)]
+    original, output = tmp_path / "original.json", tmp_path / "extended.json"
+    pn_inputs.prepare_table([a], tmp_path, original)
+    old = original.read_bytes()
+    evaluated.clear()
+    pn_inputs.prepare_table([b, a], tmp_path, output, method="compiled", reuse_table=original)
+    rows, src = pn_inputs.load_table(output)
+    assert evaluated == [b] and src == meta and old == original.read_bytes()
+    assert rows[0].p_r == np.nextafter(.001, 1.) and rows[1].p_r == .001
+    assert json.loads(output.read_text())["evaluation"] == {
+        "method": "compiled", "reused_table_sha256": pn_inputs.sha256_file(original), "reused_rows": 1}
+    with pytest.raises(ValueError, match="different path"):
+        pn_inputs.prepare_table([a, b], tmp_path, original, method="compiled", reuse_table=original)
+    meta["nrpypn_revision"] = "a" * 40
+    with pytest.raises(ValueError, match="authenticated NRPyPN source"):
+        pn_inputs.prepare_table([a, b], tmp_path, output, method="compiled", reuse_table=original)

@@ -102,8 +102,30 @@ def _digest(document):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _evaluator(checkout, expected_revision):
-    """Build the upstream symbolic expressions once and retain its own numerical substitutions."""
+def _compiled_momenta(pn, pt, pr, sympy):
+    # Keep upstream's mass order, spin scaling, constants and both meanings of
+    # separation by applying its actual substitution routine to symbolic inputs.
+    variables = sympy.symbols("mass_ratio separation s1x s1y s1z s2x s2y s2z", real=True)
+    tangent = sympy.Symbol("input_tangential_momentum", real=True)
+    pt_expr = pn.num_eval(pt, *variables)
+    pr_expr = pn.num_eval(pr, *variables, nPt=tangent)
+    if pt_expr.free_symbols - set(variables) or pr_expr.free_symbols - {*variables, tangent}:
+        raise ValueError("NRPyPN substitution left unexpected free symbols")
+    pt_fn = sympy.lambdify(variables, pt_expr, modules="math", cse=True, docstring_limit=0)
+    pr_fn = sympy.lambdify((*variables, tangent), pr_expr, modules="math", cse=True, docstring_limit=0)
+
+    def evaluate(values):
+        values = validate_inputs(values)
+        tangential = pt_fn(*values)
+        return PNCase(values, float(tangential), float(pr_fn(*values, tangential)))
+
+    return evaluate
+
+
+def _evaluator(checkout, expected_revision, method="upstream"):
+    """Build the pinned equations and the selected numerical evaluation method."""
+    if method not in ("upstream", "compiled"):
+        raise ValueError("unknown NRPyPN evaluation method")
     checkout = Path(checkout).expanduser().resolve()
     package = checkout / "nrpypn"
     if not (package / "eval_p_t_and_p_r.py").is_file():
@@ -139,18 +161,41 @@ def _evaluator(checkout, expected_revision):
     hashes = {p.name: sha256_file(p) for p in sorted(package.glob("*.py"))}
     meta = dict(nrpypn_revision=rev, nrpypn_sources=hashes, nrpypn_source_sha256=_digest(hashes),
                 sympy_version=sympy.__version__, nrpy_indexedexp_sha256=sha256_file(Path(indexed.__file__)))
+    if method == "compiled":
+        evaluate = _compiled_momenta(pn, pt, pr, sympy)
     return evaluate, meta
 
 
-def prepare_table(inputs, checkout, output, *, expected_revision=None):
+def momentum_evaluator(checkout, *, expected_revision, method="compiled"):
+    """Build a reusable single-binary evaluator and return the upstream source provenance."""
+    return _evaluator(checkout, expected_revision, method)
+
+
+def prepare_table(inputs, checkout, output, *, expected_revision=None, method="upstream", reuse_table=None):
     """Prepare PN momenta independently of training and atomically save their exact provenance."""
     rows = [validate_inputs(row) for row in inputs]
     if not rows or len(set(rows)) != len(rows):
         raise ValueError("case inputs must be nonempty and unique")
-    evaluate, meta = _evaluator(checkout, expected_revision)
-    cases = [evaluate(values) for values in rows]
+    evaluate, meta = _evaluator(checkout, expected_revision, method)
+    reused = {}
+    recipe = {"method": method}
+    if reuse_table is not None:
+        prior = Path(reuse_table)
+        if prior.resolve() == Path(output).resolve():
+            raise ValueError("write an extended table to a different path from its source")
+        previous_hash = sha256_file(prior)
+        previous, source = load_table(prior)
+        if source != meta or sha256_file(prior) != previous_hash:
+            raise ValueError("reused momenta must match the authenticated NRPyPN source")
+        reused = {case.inputs: case for case in previous}
+        recipe.update(reused_table_sha256=previous_hash, reused_rows=sum(row in reused for row in rows))
+    cases = [reused[values] if values in reused else evaluate(values) for values in rows]
     content = dict(format=FORMAT, input_order=list(INPUT_ORDER), provenance=meta,
                    cases=[dict(inputs=c.inputs, p_t=c.p_t, p_r=c.p_r) for c in cases])
+    # Old tables and tools use provenance equality for the *orbital source*.
+    # Record the numerical method separately, under the same content digest.
+    if method != "upstream" or reuse_table is not None:
+        content["evaluation"] = recipe
     atomic_json(Path(output), {**content, "content_sha256": _digest(content)})
     return cases, meta
 
@@ -181,6 +226,10 @@ def main(argv=None):
     parser.add_argument("--nrpypn-checkout", required=True, type=Path)
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--method", choices=("upstream", "compiled"), default="upstream",
+                        help="Evaluate the pinned expressions by upstream substitution or a compiled scalar kernel")
+    parser.add_argument("--reuse-table", type=Path,
+                        help="Use exact matching rows from this authenticated same-source table")
     design = parser.add_mutually_exclusive_group()
     design.add_argument("--inputs", type=Path, help="Optional JSON array of eight-component evaluation cases")
     design.add_argument("--aligned-split", choices=("training", "validation"),
@@ -195,7 +244,8 @@ def main(argv=None):
     else:
         inputs = (json.loads(args.inputs.read_text(encoding="utf-8"))
                   if args.inputs else pn_model.training_inputs(cfg))
-    cases, meta = prepare_table(inputs, args.nrpypn_checkout, args.output, expected_revision=cfg.nrpypn_revision)
+    cases, meta = prepare_table(inputs, args.nrpypn_checkout, args.output, expected_revision=cfg.nrpypn_revision,
+                                method=args.method, reuse_table=args.reuse_table)
     print(f"Prepared {len(cases)} cases from NRPyPN {meta['nrpypn_revision']} in {args.output}", flush=True)
 
 

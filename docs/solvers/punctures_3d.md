@@ -239,6 +239,8 @@ The network returns the regular field and two bare masses. It evaluates the phys
 
 Prepare the training momenta once from the NRPyPN revision declared in the chosen configuration. Substitute the explicit path to that checkout in the first command. The public trainer checkpoints each completed Fourier stage; pass a stage checkpoint back with `--resume-checkpoint` to continue.
 
+For large parameter tables, `pn_inputs --method compiled` evaluates the same pinned symbolic expressions with common subexpressions shared within each momentum. It accepts full spin vectors and uses the computed tangential momentum in the radial expression. The default `upstream` method retains the original floating-point substitution order. When extending an existing table, pass `--reuse-table OLD_TABLE.json` and a distinct output path. Matching inputs reuse their exact stored momenta, which preserves the shared-row identity required by checkpoint evaluation. The output authenticates the selected method, previous table hash and reused-row count separately from the orbital source. For repeated individual queries, `pn_inputs.momentum_evaluator(checkout, expected_revision=revision)` returns the reusable compiled callable and its source provenance.
+
 ```bash
 export PYTHONPATH=src JAX_ENABLE_X64=true
 cfg=configs/punctures_3d/G13_pn_target.toml
