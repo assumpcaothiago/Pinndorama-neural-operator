@@ -1318,3 +1318,15 @@ Flux/source at the two extreme corners was 0.99459 and 1.01161. The core improve
 | q=10, weak-spin row 77 | 0.27258 | 0.29671 | 0.00207 / 0.00264 | 1.30196 |
 
 Only q=4 improved its inner field error among these five development comparisons. On weak-spin row 77 the flux changed from a 15.5% deficit to a 30.2% excess. Compare a per-query correction from this same frozen core with the shared projection. Regional errors, table identities, point-versus-ring checks and nonlinear metrics are in `runs/gwj/GWJ-038/review/g16s02_*.json`.
+
+**GWJ-040, second shared Fourier correction.** The H100 accepted half of this correction in 436.6 s. Stage-three checkpoint SHA-256 `804430703a2b29fd2c83b288c80ff346e6ab939555b0d141cb10fabe9ef44a51` and full proposal archive `1bf042a62a29652f21cda260ffcf4946097a3277572a57b2d743109caccaea62` match the remote files. The interior/mass-ratio and signed-spin panel RMS equation ratios reached 0.21340 and 0.19011. All five historical-grid inner field errors decreased from stage two, while the q=4 full-domain error increased from 0.0003873 to 0.001067.
+
+| Binary | Stage-three TP48 inner / full field L2 | Heavy / light relative mass error | Flux / source |
+|---|---:|---:|---:|
+| Equal mass, zero spin | 0.08822 / 0.09277 | 0.001005 / 0.000163 | 1.09498 |
+| q=4 | 0.003058 / 0.001067 | 0.001646 / 0.001732 | 0.99936 |
+| q=10, corner A | 0.08127 / 0.08435 | 0.12634 / 0.18874 | 0.97650 |
+| q=10, corner B | 0.07913 / 0.08511 | 0.09899 / 0.17797 | 0.95971 |
+| q=10, weak-spin row 77 | 0.24340 / 0.26934 | 0.002829 / 0.003554 | 1.27429 |
+
+The unprojected per-binary corrections and their shared predictions separate two sources of error. For the 30 training binaries with both absolute spins at most 0.3, the local shifted-equation RMS was 0.196 of the frozen prefix at stage two and 0.130 at stage three. The shared updates yielded 1.087 and 1.062, respectively. For the 106 with at least one absolute spin of 0.75 or greater, the corresponding local/shared ratios were 0.403/0.481 and 0.594/0.886. At stage three, 21 of 30 weak-spin training cases regressed after projection. On the independent mass-ratio panel even selecting the smaller equation norm separately for each binary over stages one and two only reduces stage-two RMS from 0.21367 to 0.2015. Regional measurements are in `runs/gwj/GWJ-038/review/g16s03_*.json`; audits of both training groups are in `runs/gwj/GWJ-038/h100_hybrid/g16s0{2,3}_audit.json`.
