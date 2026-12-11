@@ -68,10 +68,15 @@ def fit_cubic(centers, normalized_delta, ridge):
     return solution[:-4], solution[-4:], relative_defect
 
 
-def add_cubic_stage(pack, rows, readings, target, settings):
+def add_cubic_stage(pack, rows, readings, target, settings, isolated_kernel=None):
     linear = sensors.design("linear", rows, readings, pack["sensor_mean"], pack["sensor_std"], pack["basis"])
-    centers = linear[:, :3]
     prefix = sensors.predict_amplitudes("conditioned", pack, rows, readings)
+    mapping = settings.get("coordinates", "raw")
+    if mapping == "isolated_mass_deficit":
+        if isolated_kernel is None or float(isolated_kernel.spin_factor) != 1.:
+            raise ValueError("isolated mass coordinates require the fixed spin-factored kernel")
+        pack = dict(pack, stage4_spin_nodes=isolated_kernel.nodes, stage4_spin_coeff=isolated_kernel.weights[:,0])
+    centers = sensors.cubic_coordinates(linear, rows, pack)
     norms = jnp.linalg.norm(prefix, axis=1, keepdims=True)
     floor = jnp.maximum(1.e-30, jnp.median(norms) * settings["amplitude_floor_fraction"]).reshape(1)
     correction = (target-prefix) / jnp.maximum(norms, floor)
@@ -83,7 +88,7 @@ def add_cubic_stage(pack, rows, readings, target, settings):
         raise ValueError(f"cubic system exceeds the normalized training-defect tolerance: {defect}")
     return dict(pack, stage4_centers=centers, stage4_weights=weights,
                 stage4_affine=affine, stage4_floor=floor), dict(
-                    cubic_ridge=ridge, cubic_relative_system_defect=defect)
+                    cubic_ridge=ridge, cubic_relative_system_defect=defect, cubic_coordinates=mapping)
 
 
 def encode(meta):
@@ -186,8 +191,10 @@ def train(args):
     if args.continuation_dir is not None:
         levels = (4,)
         cubic_settings = tomllib.loads(args.cubic_settings.read_text())
-        if set(cubic_settings) != {"ridge_in_spacing_cubes", "amplitude_floor_fraction"} or not all(
-            0 < value < 1 for value in cubic_settings.values()
+        scalars = {"ridge_in_spacing_cubes", "amplitude_floor_fraction"}
+        if (set(cubic_settings)-{"coordinates"} != scalars
+                or cubic_settings.get("coordinates", "raw") not in ("raw", "isolated_mass_deficit")
+                or not all(0 < cubic_settings[key] < 1 for key in scalars)
         ):
             raise ValueError("invalid cubic correction settings")
     results = {}
@@ -227,7 +234,7 @@ def train(args):
                 )
             else:
                 pack, additional = add_cubic_stage(pack, rows[train_rows], readings[train_rows],
-                                                  target[train_rows], cubic_settings)
+                                                  target[train_rows], cubic_settings, parent.isolated)
                 additional["cubic_settings_sha256"] = checkpoint.sha256(args.cubic_settings)
             directory = args.output_dir / f"stage_{stage:02d}"
             directory.mkdir(parents=True, exist_ok=True)

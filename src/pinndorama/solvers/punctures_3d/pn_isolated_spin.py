@@ -104,11 +104,11 @@ def spin_coordinate(chi):
 
 
 @jax.jit
-def spin_weights(kernel, chi):
-    """Contract one or more aligned spin inputs, including derivatives at interpolation nodes."""
+def interpolate_spin_table(nodes, values, chi):
+    """Barycentric interpolation in the compact spin coordinate, including at a node."""
     tau = spin_coordinate(chi)
-    diff = tau[..., None] - kernel.nodes
-    count = len(kernel.nodes)
+    diff = tau[..., None] - nodes
+    count = len(nodes)
     signs = (-1.0) ** jnp.arange(count)
     signs = signs.at[0].set(0.5).at[-1].set(0.5 * (-1.0) ** (count - 1))
     idx = jnp.argmin(jnp.abs(diff), axis=-1, keepdims=True)
@@ -116,8 +116,25 @@ def spin_weights(kernel, chi):
     closest = jnp.take_along_axis(diff, idx, axis=-1)
     # Remove the nearest-node pole algebraically. This preserves the branch derivative at that node.
     scaled = signs * jnp.where(near, 1.0, closest / jnp.where(near, 1.0, diff))
-    readout = (scaled / scaled.sum(axis=-1, keepdims=True)) @ kernel.weights
+    return (scaled / scaled.sum(axis=-1, keepdims=True)) @ values
+
+
+@jax.jit
+def spin_weights(kernel, chi):
+    """Contract one or more aligned spin inputs, including derivatives at interpolation nodes."""
+    readout = interpolate_spin_table(kernel.nodes, kernel.weights, chi)
     return readout * jnp.where(kernel.spin_factor == 1, chi[..., None] ** 2, 1.0)
+
+
+@jax.jit
+def signed_mass_deficit(chi, nodes, focal_coefficients):
+    """Signed square root of the normalized isolated bare-mass deficit, smooth at zero."""
+    coeff = interpolate_spin_table(nodes, focal_coefficients, chi)
+    umax = MAX_SPIN**2 * interpolate_spin_table(nodes, focal_coefficients, jnp.asarray(MAX_SPIN))
+    mapped = chi * jnp.sqrt(coeff / ((1 + chi**2 * coeff) * (umax / (1 + umax))))
+    # Correct endpoint rounding without changing the derivative of the analytic expression.
+    endpoint_error = jnp.where(jnp.abs(chi) == MAX_SPIN, chi / MAX_SPIN - mapped, 0.)
+    return mapped + jax.lax.stop_gradient(endpoint_error)
 
 
 def radial_columns(radii, ell, centers, slopes, *, xp):

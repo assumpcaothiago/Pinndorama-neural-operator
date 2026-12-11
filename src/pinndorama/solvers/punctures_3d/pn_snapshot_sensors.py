@@ -10,7 +10,7 @@ import numpy as np
 
 from ...reproducibility.compare import atomic_json
 from . import checkpoint, pn_model, pn_newton_branch as sensors, pn_snapshot_branch as branch
-from . import pn_snapshot_patch, pn_signed_spin_orbit, pn_newton_full_train
+from . import pn_isolated_spin, pn_snapshot_patch, pn_signed_spin_orbit, pn_newton_full_train
 
 ARMS = ("linear", "conditioned")
 FORMAT = "pinndorama_pod_residual_readout_v1"
@@ -78,6 +78,15 @@ def cubic_increment(points, prefix, centers, weights, affine, floor):
     return scale * normalized
 
 
+def cubic_coordinates(linear, physical_rows, pack):
+    points = linear[..., :3]
+    if "stage4_spin_nodes" in pack:
+        chi = jnp.asarray(physical_rows)[..., jnp.array([4, 7])]
+        warped = pn_isolated_spin.signed_mass_deficit(chi, pack["stage4_spin_nodes"], pack["stage4_spin_coeff"])
+        points = jnp.concatenate((points[..., :1], warped), axis=-1)
+    return points
+
+
 def predict_amplitudes(arm, pack, inputs, reading):
     x = design(arm, jnp.asarray(inputs), jnp.asarray(reading), pack["sensor_mean"],
                pack["sensor_std"], pack["basis"])
@@ -90,7 +99,7 @@ def predict_amplitudes(arm, pack, inputs, reading):
                 extra = local_gain_features(x, pack[key + "centers"], pack[key + "width"])
                 amplitude = amplitude + (extra @ pack[key + "weights"]) * pack[key + "scale"]
         if "stage4_weights" in pack:
-            amplitude = amplitude + cubic_increment(x[..., :3], amplitude, pack["stage4_centers"],
+            amplitude = amplitude + cubic_increment(cubic_coordinates(x, inputs, pack), amplitude, pack["stage4_centers"],
                                                      pack["stage4_weights"], pack["stage4_affine"], pack["stage4_floor"])
     return amplitude
 
@@ -122,6 +131,14 @@ def read(path, cfg, parent, patch_path, *, fold=-1):
                     raise ValueError("unexpected cubic branch training count")
                 shapes.update(stage4_centers=(count, 3), stage4_weights=(count, branch.RANK),
                               stage4_affine=(4, branch.RANK), stage4_floor=(1,))
+                mapping = meta.get("cubic_coordinates", "raw")
+                if mapping == "isolated_mass_deficit":
+                    if float(parent.isolated.spin_factor) != 1.:
+                        raise ValueError("spin map requires a spin-factored isolated prior")
+                    shapes.update(stage4_spin_nodes=parent.isolated.nodes.shape,
+                                  stage4_spin_coeff=parent.isolated.weights[:, 0].shape)
+                elif mapping != "raw":
+                    raise ValueError("unknown cubic spin coordinates")
         if set(f.files) != {*shapes, "metadata_json"}:
             raise ValueError("unexpected residual readout layout")
         pack = {k: pn_model._float_array(f[k], s, k) for k, s in shapes.items()}
@@ -129,6 +146,10 @@ def read(path, cfg, parent, patch_path, *, fold=-1):
             raise ValueError("residual branch normalization must be positive")
         if any(np.any(v <= 0) for k, v in pack.items() if k.endswith(("_width", "_scale", "_floor"))):
             raise ValueError("additive branch widths and output scales must be positive")
+        if "stage4_spin_nodes" in pack:
+            if (not np.array_equal(pack["stage4_spin_nodes"], parent.isolated.nodes)
+                    or not np.array_equal(pack["stage4_spin_coeff"], parent.isolated.weights[:, 0])):
+                raise ValueError("trained cubic spin coordinates differ from the frozen isolated prior")
     return pack, meta
 
 

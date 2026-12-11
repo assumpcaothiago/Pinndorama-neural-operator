@@ -72,3 +72,27 @@ def test_cubic_stage_reproduces_affine_target_and_keeps_frozen_prefix():
         np.testing.assert_allclose(increment, expected, rtol=1.e-11, atol=1.e-11)
         single = sensors.cubic_increment(probe[4], prefix[4], centers, weights, affine, np.array([1.e-12]))
         np.testing.assert_allclose(single, increment[4], rtol=1.e-12, atol=1.e-12)
+
+
+def test_isolated_mass_coordinate_normalizes_both_signs_and_is_smooth_at_origin():
+    from pinndorama.solvers.punctures_3d import pn_isolated_spin as iso
+    with jax.experimental.enable_x64():
+        nodes = .5 * (1 - np.cos(np.pi * np.arange(13) / 12))
+        coeffs = .1 + .9 * nodes + nodes**2
+        chi = np.array([-.9, -.42, 0., .13, .9])
+        tau = np.asarray(iso.spin_coordinate(chi))
+        u = chi**2 * (.1 + .9 * tau + tau**2)
+        max_deficit = u[-1] / (1 + u[-1])
+        expected = np.sign(chi) * np.sqrt(u / ((1 + u) * max_deficit))
+        got = iso.signed_mass_deficit(chi, nodes, coeffs)
+        np.testing.assert_allclose(got, expected, atol=2e-15)
+        np.testing.assert_array_equal(got[[0, 2, 4],], [-1., 0., 1.])
+        slope = jax.grad(lambda s: iso.signed_mass_deficit(s, nodes, coeffs))(0.)
+        np.testing.assert_allclose(slope, np.sqrt(.1 / max_deficit), rtol=2e-14)
+        rows = np.zeros((5, 8))
+        rows[:, 4], rows[:, 7] = chi, -chi
+        linear = np.column_stack((chi, chi/.9, -chi/.9))
+        pack = dict(stage4_spin_nodes=nodes, stage4_spin_coeff=coeffs)
+        np.testing.assert_allclose(sensors.cubic_coordinates(linear, rows, pack),
+                                   np.column_stack((chi, expected, -expected)), atol=2e-15)
+        np.testing.assert_array_equal(sensors.cubic_coordinates(linear, rows, {}), linear)

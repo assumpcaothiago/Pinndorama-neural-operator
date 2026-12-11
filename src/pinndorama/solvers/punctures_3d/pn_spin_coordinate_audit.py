@@ -32,10 +32,7 @@ def design(cfg, kernel, name, rows):
             raise ValueError("the isolated mass map requires a spin-squared-factored focal table")
         # The isolated focal field is chi² times the interpolated first coefficient.
         # Express 1-b = u/(1+u) before taking the signed square root to retain its slope at zero.
-        unfactored = kernel._replace(spin_factor=jnp.asarray(0., dtype=jnp.float64))
-        coeff = pn_isolated_spin.spin_weights(unfactored, chi)[..., 0]
-        umax = pn_isolated_spin.spin_weights(kernel, jnp.asarray(.9))[0]
-        scaled = chi * jnp.sqrt(coeff / ((1 + chi**2 * coeff) * (umax / (1 + umax))))
+        scaled = pn_isolated_spin.signed_mass_deficit(chi, kernel.nodes, kernel.weights[:, 0])
     else:
         raise ValueError(f"unknown spin coordinate {name}")
     mapped = jnp.where(abs(chi) == .9, chi, .9 * scaled)
