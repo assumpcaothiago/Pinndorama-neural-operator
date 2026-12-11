@@ -341,6 +341,8 @@ python -m pinndorama.solvers.punctures_3d.pn_validation_panel score \
 
 The score measures each saved prefix on the shifted 83 × 73 × 43 native grid. It reports the distribution of the nonlinear residual relative to the zero field, both bare masses, the minimum conformal factor, and extrema of the regular field. TwoPunctures field accuracy is measured separately.
 
+To check the four signed spin limits, add `--panel-type spin-faces` to both panel commands above and choose a separate table and score file. This panel fixes the light or heavy spin at each of its two endpoints in turn. Each of the four faces has 24 independently stratified mass ratios and companion spins. The design uses log mass ratio and PCG64 seed 150942. The scorer checks the inputs against the training design, the excluded evaluation table and the original 96-binary panel. Its per-face summaries retain the individual cases, including the worst residual and the minimum conformal factor.
+
 ### Learned parameter branch and frozen-feature corrections
 
 The learned branch fits 49 tanh units together with a degree-four Legendre basis. Variable projection optimizes the hidden features using the local physics proposals' regular fields at 63 common native probes. The readout then fits every spatial coefficient using the chosen features. Both fits weight each binary by its inverse field norm. Full nonlinear and Robin residuals on all training binaries determine the stage scale.

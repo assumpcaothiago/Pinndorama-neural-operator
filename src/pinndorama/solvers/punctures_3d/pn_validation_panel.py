@@ -1,4 +1,4 @@
-"""Prepare and independently score the wide aligned-spin family's interior and mass-ratio faces."""
+"""Prepare and independently score interior, mass-ratio and signed-spin validation panels."""
 import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,19 +13,35 @@ from . import checkpoint, pn_inputs, pn_model, pn_residual_audit, pn_wide
 SEED = 150940
 PER_GROUP = 32
 GROUPS = ("interior", "lower_q_face", "upper_q_face")
+SPIN_GROUPS = ("lower_light_spin_face", "upper_light_spin_face", "lower_heavy_spin_face", "upper_heavy_spin_face")
+PANELS = {"mass-ratio": (GROUPS, PER_GROUP, SEED), "spin-faces": (SPIN_GROUPS, 24, 150942)}
 
 
-def _stratified(rng, dimensions):
-    ranks = np.column_stack([rng.permutation(PER_GROUP) for _ in range(dimensions)])
-    return (ranks + rng.random((PER_GROUP, dimensions))) / PER_GROUP
+def _stratified(rng, dimensions, count=PER_GROUP):
+    ranks = np.column_stack([rng.permutation(count) for _ in range(dimensions)])
+    return (ranks + rng.random((count, dimensions))) / count
 
 
-def panel_inputs(cfg):
-    """One joint Latin hypercube in log q and spins, and separate spin designs at each q limit."""
+def panel_inputs(cfg, kind="mass-ratio"):
+    """Prescribed disjoint Latin hypercubes at fixed separation in log q and signed spins."""
     if cfg.wide is None:
         raise ValueError("this validation panel requires the wide aligned target-mass family")
-    rng = np.random.Generator(np.random.PCG64(SEED))
+    if kind not in PANELS:
+        raise ValueError("unknown wide-family validation panel")
+    _, count, seed = PANELS[kind]
+    rng = np.random.Generator(np.random.PCG64(seed))
     lo, hi = cfg.wide.bounds.T
+    if kind == "spin-faces":
+        groups = []
+        for fixed, free in ((1, 2), (2, 1)):
+            for limit in (lo[fixed], hi[fixed]):
+                unit = _stratified(rng, 2, count)
+                face = np.empty((count, 3))
+                face[:, 0] = np.exp(np.log(lo[0]) + unit[:, 0] * (np.log(hi[0]) - np.log(lo[0])))
+                face[:, fixed] = limit
+                face[:, free] = lo[free] + unit[:, 1] * (hi[free] - lo[free])
+                groups.append(face)
+        return pn_wide.expand(cfg.wide, np.vstack(groups))
     unit = _stratified(rng, 3)
     interior = lo + unit*(hi-lo)
     interior[:, 0] = np.exp(np.log(lo[0]) + unit[:, 0]*(np.log(hi[0]) - np.log(lo[0])))
@@ -44,21 +60,24 @@ def _require_disjoint(rows, other):
             raise ValueError("validation parameter panel overlaps an excluded binary")
 
 
-def _exclude(cfg, rows, excluded):
+def _exclude(cfg, rows, excluded, kind="mass-ratio"):
     trained, source = pn_model.load_training_table(cfg)
     queries, query_source = pn_inputs.load_table(excluded)
     if query_source != source or source["nrpypn_revision"] != cfg.nrpypn_revision:
         raise ValueError("training and excluded table must use the same configured NRPyPN source")
     for cases in (trained, queries):
         _require_disjoint(rows, np.array([c.inputs for c in cases]))
+    if kind == "spin-faces":
+        _require_disjoint(rows, panel_inputs(cfg, "mass-ratio"))
     return source
 
 
-def _verify_design(cfg, rows):
-    expected = panel_inputs(cfg)
-    if (rows.shape != expected.shape or np.any(rows[:, 1:] != expected[:, 1:])
-            or np.any(np.abs(rows[:PER_GROUP, 0]-expected[:PER_GROUP, 0]) > 4*np.spacing(expected[:PER_GROUP, 0]))
-            or np.any(rows[PER_GROUP:, 0] != expected[PER_GROUP:, 0])):
+def _verify_design(cfg, rows, kind="mass-ratio"):
+    expected = panel_inputs(cfg, kind)
+    endpoints = (expected[:, 0] == cfg.wide.q_range[0]) | (expected[:, 0] == cfg.wide.q_range[1])
+    if (rows.shape != expected.shape or not np.isfinite(rows).all() or np.any(rows[:, 1:] != expected[:, 1:])
+            or np.any(np.abs(rows[:, 0]-expected[:, 0]) > 4*np.spacing(expected[:, 0]))
+            or np.any(rows[endpoints, 0] != expected[endpoints, 0])):
         raise ValueError("validation table differs from the prescribed independent 96-binary design")
 
 
@@ -78,12 +97,13 @@ def _summarize(rows):
                     and all(np.isfinite([r["min_u"], r["max_u"], r["min_psi"]]).all() for r in rows)))
 
 
-def score(cfg, checkpoint_path, panel, excluded):
+def score(cfg, checkpoint_path, panel, excluded, kind="mass-ratio"):
     stages, meta, sha = pn_model.load(cfg, checkpoint_path, for_resume=True)
     cases, source = pn_inputs.load_table(panel)
     rows = np.array([c.inputs for c in cases])
-    _verify_design(cfg, rows)
-    if _exclude(cfg, rows, excluded) != source:
+    _verify_design(cfg, rows, kind)
+    groups, per_group, seed = PANELS[kind]
+    if _exclude(cfg, rows, excluded, kind) != source:
         raise ValueError("validation table does not use the same pinned source as training")
     identity = pn_residual_audit.verified_config_hashes(cfg, meta)
     case_records = []
@@ -96,17 +116,17 @@ def score(cfg, checkpoint_path, panel, excluded):
         # The per-binary report retains enough detail to inspect every tail case.
         keys = ("prefix", "combined", "combined_over_zero", "interior", "robin", "min_psi",
                 "min_u", "max_u", "bare", "source_check_relative")
-        case_records.append({"index": i, "group": GROUPS[i//PER_GROUP], "inputs": case.inputs,
+        case_records.append({"index": i, "group": groups[i//per_group], "inputs": case.inputs,
                              "rows": [{k:r[k] for k in keys} for r in prefix_rows]})
         if (i+1) % 8 == 0:
             print(f"validated={i+1}/{len(cases)} elapsed={perf_counter()-start:.2f}s",flush=True)
     summaries = {}
-    for group in (*GROUPS, "all"):
+    for group in (*groups, "all"):
         selected = [c for c in case_records if group == "all" or c["group"] == group]
         summaries[group] = [_summarize([c["rows"][prefix] for c in selected]) for prefix in range(len(stages)+1)]
     return {"checkpoint_sha256": sha, **identity, "pn_table_sha256": checkpoint.sha256(cfg.table_path),
             "panel_sha256": checkpoint.sha256(panel), "excluded_table_sha256": checkpoint.sha256(excluded),
-            "pn_source": source, "design_seed": SEED, "cases_per_group": PER_GROUP,
+            "pn_source": source, "design_seed": seed, "cases_per_group": per_group,
             "grid": pn_residual_audit.COUNTS, "offsets": pn_residual_audit.OFFSETS,
             "seconds": perf_counter()-start, "groups": summaries, "cases": case_records}
 
@@ -117,6 +137,7 @@ def main(argv=None):
     prepare = sub.add_parser("prepare",help="Prepare independent NRPyPN momentum inputs")
     evaluate = sub.add_parser("score",help="Score every saved prefix against the nonlinear equations")
     for p in (prepare, evaluate):
+        p.add_argument("--panel-type", choices=tuple(PANELS), default="mass-ratio")
         for name in ("config", "exclude-pn-table", "output"):
             p.add_argument("--"+name,type=Path,required=True)
     prepare.add_argument("--nrpypn-checkout",type=Path,required=True)
@@ -125,8 +146,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     cfg = pn_model.load_config(args.config)
     if args.action == "prepare":
-        rows = panel_inputs(cfg)
-        source = _exclude(cfg, rows, args.exclude_pn_table)
+        rows = panel_inputs(cfg, args.panel_type)
+        source = _exclude(cfg, rows, args.exclude_pn_table, args.panel_type)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=args.output.parent) as scratch:
             candidate = Path(scratch)/"panel.json"
@@ -136,7 +157,7 @@ def main(argv=None):
             candidate.replace(args.output)
         print(f"Prepared {len(rows)} independent binaries in {args.output}",flush=True)
     else:
-        result = score(cfg,args.checkpoint,args.panel_table,args.exclude_pn_table)
+        result = score(cfg,args.checkpoint,args.panel_table,args.exclude_pn_table,args.panel_type)
         atomic_json(args.output,result)
         for group, stats in result["groups"].items():
             print(group,[r["residual_ratio_rms"] for r in stats],flush=True)
