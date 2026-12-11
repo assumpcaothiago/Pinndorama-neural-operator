@@ -20,6 +20,7 @@ index = 8
 [case.same_sign_face_calibration]
 coarse = "openface8_60"
 fine = "openface8_72_tol1e10"
+strict_same_resolution = "openface8_72"
 resolution = [72, 72, 24]
 seed_newton_tol = 2e-11
 newton_tol = 1e-10

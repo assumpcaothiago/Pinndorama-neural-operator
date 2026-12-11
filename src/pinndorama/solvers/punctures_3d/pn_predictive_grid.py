@@ -151,7 +151,10 @@ def run(args):
     )
     refs = [(args.inputs, spec["reference"])]
     if args.refined_dir is not None:
-        refs.append((args.refined_dir, spec["refined_reference"]))
+        name = args.refined_name or spec["refined_reference"]
+        if Path(name).name != name or name == spec["reference"]:
+            raise ValueError("invalid or overlapping refinement label")
+        refs.append((args.refined_dir, name))
     prev = None
     for directory, name in refs:
         receipt = directory / (name + ".pn_target.json")
@@ -179,6 +182,8 @@ def run(args):
             dict(
                 source=source,
                 reference_sha256=tp.binary_sha256,
+                reference_spectral=tp.spectral,
+                reference_adm_tol=record["adm_tol"],
                 reference_receipt_sha256=checkpoint.sha256(receipt),
                 reader_max_abs=reader,
                 models=scores,
@@ -201,6 +206,7 @@ def main(argv=None):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--case", choices=("strong_a", "same_sign_face"), required=True)
     parser.add_argument("--refined-dir", type=Path)
+    parser.add_argument("--refined-name", help="explicit evaluation-only label for an alternate continuation")
     run(parser.parse_args(argv))
 
 

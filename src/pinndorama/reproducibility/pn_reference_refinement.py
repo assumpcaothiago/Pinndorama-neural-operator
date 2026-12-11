@@ -8,7 +8,9 @@ import tomllib
 
 import numpy as np
 
-from . import pn_reference
+from dataclasses import replace
+
+from . import pn_reference, pn_reference_defect
 from .compare import atomic_json
 from ..solvers.punctures_3d import checkpoint, config, global_score, pn_campaign_score, pn_inputs
 from ..solvers.punctures_3d import pn_model, pn_native_map, pn_score, pn_signed_spin_orbit
@@ -38,7 +40,8 @@ def score(args):
         record = pn_reference.authenticate_target(
             tp, case, pn_table=table, report=receipt, expected_revision=cfg.nrpypn_revision
         )
-        if tp.spectral["newton_tol"] != spec["newton_tol"] or record["adm_tol"] != settings["adm_tol"]:
+        tolerance = spec.get("seed_newton_tol", spec["newton_tol"]) if tag == "coarse" else spec["newton_tol"]
+        if tp.spectral["newton_tol"] != tolerance or record["adm_tol"] != settings["adm_tol"]:
             raise ValueError("reference controls changed the Newton or ADM tolerance")
         if tag == "coarse":
             if (
@@ -82,6 +85,38 @@ def score(args):
         fields=regional(old, fine),
         relative_bare_change=(masses / np.asarray(sources["coarse"]["bare_masses"]) - 1).tolist(),
     )
+
+    if "audit_step_fractions" in settings:
+        for tag, tp in zip(("coarse", "fine"), refs, strict=True):
+            physics = replace(region.physics, **tp.physics)
+            sources[tag]["off_grid_equation"] = pn_reference_defect.audit(tp, physics, case.targets, settings)
+        if "strict_same_resolution" in spec:
+            name = spec["strict_same_resolution"]
+            path = args.inputs / (name + ".pn_target.json")
+            sibling = pn_score.load_tp_reference_metadata(
+                args.inputs / (name + ".tp_reference.toml"), args.inputs / (name + ".bin")
+            )
+            saved = pn_reference.authenticate_target(
+                sibling, case, pn_table=table, report=path, expected_revision=cfg.nrpypn_revision
+            )
+            expected = next(r for r in coarse_plan if r["name"] == name)
+            if (
+                checkpoint.sha256(path) != expected["report_sha256"]
+                or sibling.spectral["newton_tol"] != spec["seed_newton_tol"]
+                or [sibling.spectral["npoints_" + k] for k in ("A", "B", "phi")] != spec["resolution"]
+                or saved["tp_continuation"]["tp_binary_sha256"] != sources["coarse"]["binary_sha256"]
+                or saved["adm_tol"] != settings["adm_tol"]
+            ):
+                raise ValueError("strict same-grid spectrum does not share the recorded seed or settings")
+            value, _ = pn_campaign_score.reference_rings(sibling.binary_path, grid)
+            comparison["strict_same_resolution"] = dict(
+                sha256=sibling.binary_sha256, receipt_sha256=checkpoint.sha256(path),
+                fields=regional(value, fine),
+                relative_bare_change=(masses / np.asarray(saved["bare_masses"]) - 1).tolist(),
+                off_grid_equation=pn_reference_defect.audit(
+                    sibling, replace(region.physics, **sibling.physics), case.targets, settings
+                ),
+            )
 
     def label(values, focal):
         predmass = pn_model.bare_masses(case.targets, focal, case.inputs[1])
@@ -158,7 +193,7 @@ def main(argv=None):
         "output",
     ):
         p.add_argument("--" + key, type=Path, required=True)
-    p.add_argument("--case", choices=("strong_a", "same_sign_face"), required=True)
+    p.add_argument("--case", choices=("strong_a", "same_sign_face", "same_sign_face_calibration"), required=True)
     score(p.parse_args(argv))
 
 
