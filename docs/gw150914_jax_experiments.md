@@ -1465,6 +1465,21 @@ Check the Cartesian Hessian against the analytic native-coordinate Fourier deriv
 
 The first 128 authenticated third-stage proposals, the stage-two checkpoint, and replay code for the matched comparison are archived as `GWJ-041-f0458b7/gwj040r_resume128_8c80c9d0cf42.tar.gz` in MareNostrum campaign scratch. Local and remote SHA-256 is `8c80c9d0cf42ea3b278351567fd61d6a689ed8ebdc1b516bffce2c5b43f31987`. Production continuation uses revision `55e181c`.
 
+**Completed G16 third stage.** All 283 individually fitted corrections reduced the nonlinear equation on both grids. Their relative RMS norms were .56109/.55258 on the train/shifted grids. The sum of local fitting times was 3,497 s on this Mac during concurrent experiments. Both shared models accepted a unit step. The train/shifted guard was .66900/.66477 with the original frozen-core sensors and .59934/.59039 after refreshing the same sensors on stage two. The respective five-fold conditional correction-field RMS values were .02469 and .01802. Fold-local calibration and independently evaluated prefix mappings passed review.
+
+| Shared G16 S3 | Frozen sensors | Refreshed sensors |
+| --- | ---: | ---: |
+| Mass-ratio/interior panel, equation RMS | .08826 | .08421 |
+| Spin-face panel, equation RMS | .12709 | .10928 |
+| Equal-mass anchor, TP48 inner | .0002225 | .00002527 |
+| q=4 development case, TP48 inner | .0006838 | .001560 |
+| Weak q=10 development row 77, TP48 inner | .007003 | .01448 |
+| Strong q=10 A, TP48 inner | .08548 | .08295 |
+| Strong q=10 B, TP48 inner | .07649 | .07666 |
+| Open strong-spin row 8, TP48 inner | .19092 | .20319 |
+
+At corner A the TP72 inner/full errors were .08443/.08886 for the original sensors and .08191/.08603 for refreshed sensors, and the light bare-mass errors were .1612 and .1569. The real field comparison favors refreshing on only two of six TP48 inputs. Keep the original branch as the control and prioritize improving the frozen spatial field. Frozen and refreshed S3 checkpoint SHA-256s are `ca0a71e0ba84106d18753bd31bd8b8aeea2883f3bdb68bafc92dc8b6e035383c` and `bd02ee31ea25f11d9dc6a2af6a86068c77f3f92a1fbc906f59b3053e9f212cdc`. The 428-file archive at `GWJ-041-f0458b7/gwj040r_s3_g22s1_ba07036bf080.tar.gz` on MareNostrum includes all 283 proposals, both S3 forward operators, full regional scores, the comparison scripts, and the standalone G22 first-stage result. The local and remote archive SHA-256 is `ba07036bf08073f2b26631071154af54d6bde4e1847d6f65c5754639d744b1e8`.
+
 ### GWJ-049, field weighting in the shared Fourier correction
 
 Freeze the verified G16 stage-one core and the 283 physics-trained local Fourier proposals for stage two. Vary only the weights when fitting their Legendre parameter readout. Use 63 common physical field probes including both foci. One fit normalizes each binary by the norm of its proposed total field and another by its Fourier update alone. Both pass the full nonlinear training and shifted guards at unit scale. All TwoPunctures measurements below are forward-only inner relative L2 on the historical grid at TP48. The two q=10 extreme corners and the equal-mass case are training parameter anchors. The q=4 binary and weak-spin q=10 binary (row 77) are development queries outside the training design.
@@ -1588,3 +1603,7 @@ python -m pinndorama.solvers.punctures_3d.pn_spin_orbit_train \
   --resume-checkpoint runs/gwj/GWJ-038/spin_orbit_s1/checkpoint_stage_01.npz \
   --output-dir runs/gwj/GWJ-038/spin_orbit/G22
 ```
+
+**G22 standalone forward checkpoint and signed response.** Revision `db0a536` implements the packaged predictor. Strong-spin A reaches .001618/.000398 inner/full against TP72 and has .000251/.01473 heavy/light bare-mass errors. At strong-spin B against TP60×60×24 the inner/full errors are .002800/.001845 and the bare-mass errors are .0002302/.002118. Production results on both independent 96-case panels and all six open fields are in the [operator guide](solvers/pn_residual_sensor.md).
+
+At fixed q=10, the A and B inputs reverse both signed spins. The entire G22 first stage gives a common field and two common masses for this pair. For two reference fields with weighted norms `a` and `b` and separation `d = ||u_A − u_B||`, the smallest achievable maximum relative error of any common prediction is `d/(a+b)`. Equality is achieved by an interpolant with weights `b/(a+b)` and `a/(a+b)`. The matched TP48×48×24 pair gives minima of .0019052 inside r<15 and .0005643 on the full domain. The minima in the heavy/light cores are .002469/.008093, in their overlaps .002365/.003886, and in the near exterior .001558. The same calculation for the two bare masses gives .00002352/.002688. Azimuthal Parseval decomposition on complete rings assigns 99.9676% of the inner squared spin-reversal signal to m=0 and 0.03122% to m=2. The spin-dependent NRPyPN orbital momenta differ between these binaries. A sign-sensitive interaction must predominantly adjust the azimuth-averaged field. These bounds apply to the specified reference discretization.
