@@ -1222,6 +1222,17 @@ Using the development reference, the new cold core gives inner/full relative err
 
 **GWJ-041 H100 run.** Slurm job 49985481 started on 11 December at 02:16:29 UTC after G16 ended successfully. Verified the source, launcher and 283-row training-table manifests before startup. The two-hour debug allocation runs one H100, JAX float64, 116 cold core features and four Fourier corrections. Checkpoints and complete per-case proposals are transferred together for each stage, with separate remote SHA-256 verification. Both 96-case equation panels and all five open TP48 development fields use the same grids and references as G16. Fine q=4 and q=10 A TP60 checks use independent converged spectra.
 
+**Local core capacity before parameter projection.** The first 32 G17 nodal proposals include all 27 tensor anchors. The transferred partial matched remote SHA-256 `839f0514df148007a816934f87ffb3af3dff84177ea453f006ff7c0a34f73024`. Compare each of these 27 local fits with its G16 counterpart on the same independent 83 × 73 × 43 native grid, including the nonlinear Cartesian source and both inferred masses. G17 reduced the residual in every case. Overall RMS residual divided by the zero-field residual fell from 0.18323 to 0.09571. On the 12 anchors with both absolute spins equal to 0.9, it fell from 0.15868 to 0.01837. On the three zero-spin anchors it moved from 0.29583 to 0.28182. This comparison changes both the core bank and sampling rule.
+
+| Local anchor / reference | G16 inner / full field L2 | G17 inner / full field L2 | G17 heavy / light relative mass error |
+|---|---:|---:|---:|
+| Equal mass, zero spin / TP48 | 0.07167 / 0.07864 | 0.02125 / 0.0007341 | 0.000162 / 0.000162 |
+| q=10 A / TP48 | 0.05799 / 0.05705 | 0.002844 / 0.002040 | 0.00819 / 0.03373 |
+| q=10 B / TP48 | 0.04730 / 0.04713 | 0.003100 / 0.002140 | 0.00849 / 0.03152 |
+| q=10 A / TP60 | 0.05676 / 0.05548 | 0.003663 / 0.003711 | 0.00796 / 0.00679 |
+
+These preliminary field comparisons contract each binary's own equation-trained readout. The first shared G17 forward score requires projection and the complete nonlinear guard over all 283 cases. Retrieve the matched snapshot, all measured regions and replay scripts from `GWJ-041-f0458b7/early_anchors_391d3017cd04.tar.gz` in the campaign scratch directory, SHA-256 `391d3017cd0411bc6b03a654c01d818435022754ecfc509ade4d386f12f07e17`.
+
 **G15 stage three, independent field comparison.** With the saved forward operator the TP48 inner/full errors are 0.15327/0.15003 at q=1, 0.005910/0.006934 at q=4, and 0.33138/0.37245 and 0.33142/0.37195 at the two q=10 corners. Heavy/light bare-mass relative errors for the same four binaries are 0.00261/0.01599, 0.00120/0.00177, 0.40286/1.22557 and 0.40409/1.21666. Corresponding flux/source ratios are 1.1399, 1.0055, 0.7884 and 0.7897. Independently fitted stage-three spatial controls reach inner errors of 2.71e-7, 2.80e-4, 0.3300 and 0.3288. This comparison identifies a parameter-branch limitation at low q and a spatial limitation at the two extreme-spin q=10 anchors.
 
 ### GWJ-043, spatial sampling using forward-predicted bare masses
