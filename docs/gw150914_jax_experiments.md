@@ -2388,3 +2388,16 @@ GWJ-082 found a reproducible coverage benefit across three train sizes, with rem
 ### GWJ-084, a fourth-order defect matched to the learned patch increment
 
 Keep the GWJ-081 H100 prefix, three 160 × 160 × 40 source grids, known Bowen–York forcing, pointwise public predicted field, both focal masses and Schur closure fixed. Change only the Laplacian and Robin action applied to the learned GWJ-074 plus GWJ-078B part. Evaluate its raw modes on the full horizon-adapted grid including the outer ghost, then apply exactly the fourth-order operator that inverts the defect. Keep the analytic GWJ-023 prior differentiation. Score the corrected field with the original TwoPunctures binaries and the same independent continuous automatic-differentiation residual and boundary guards. This isolates the effect of mixing continuous derivatives of the learned field with a discrete correction solve. Qualify the numerical direction before considering any neural distillation.
+
+The matched-stencil control at `5b1bb06` produced the following results on authenticated open TwoPunctures fields. The 160 grids used 160 × 160 × 40 points and the 256 grid 256 × 256 × 48. All numerical corrections were applied to the saved H100 GWJ-078B field.
+
+| Open case and source grid | Corrected inner / full relative field | Heavy / light bare relative error | Flux/source | Shifted continuous residual RMS | Local setup / solve (s) |
+|---|---:|---:|---:|---:|---:|
+| q=4, TP60, 160 | 2.909e-5 / 2.762e-5 | 1.809e-5 / 3.382e-6 | .999944 | .0002131 | 18.65 / 9.13 |
+| Weak q=10, TP60, 160 | 1.746e-5 / 4.459e-6 | 4.256e-7 / 8.639e-7 | 1.000015 | .0002938 | 3.97 / 9.13 |
+| Weak q=10, TP60, 256 | 1.580e-6 / 4.763e-7 | 2.358e-7 / 1.574e-7 | 1.00002 | .0001508 | 30.87 / 32.54 |
+| Strong A, TP96, 160 | 3.943e-5 / 1.830e-5 | 8.037e-5 / .001245 | 1.00013 | .002952 | 4.88 / 18.28 |
+
+The weak-q=10 frozen errors were 9.105e-5 / 6.144e-5. It clears all four thresholds with a 256-grid per-binary numerical correction. At 160 the learned field between native knots contributed 1.733e-5 of inner error; replacing the learned field by its native interpolant gave 2.028e-6 / 1.899e-6. The same effect at q=4 contributed just 2.70e-7 / 3.97e-7. Its heavy core/overlap and near exterior worsened to 3.58e-5 / 3.24e-5 / 2.83e-5 while its light core improved to 9.62e-6. Repeating two native steps from the G23 prior on these exact q=4 knots reproduced the first G71 correction array bit for bit and gave 6.561e-6 / 6.649e-6 after step two. Independent cardinal-function evaluations of the matched operator agreed to 1.52e-13 in the interior and 6.08e-13 on the Robin boundary, relative. No common correction was accepted for neural distillation. Receipts and checks are under `runs/gwj/GWJ-038/newton_recenter/matched/` and `runs/gwj/GWJ-038/review/recentered_operator/matched/`.
+
+Local research jobs were closed at the campaign transition. The strong-B TP60 tolerance calibration completed, with TP60 inner/full and both masses differing by at most 3.24e-11 between Newton tolerances 2e-11 and 1e-10 at fixed 2e-11 ADM tolerance. The initial strict TP72 run stalled near its residual tolerance; the subsequent TP72 1e-10 run was stopped before convergence. Its partial output supplies no reference field.
