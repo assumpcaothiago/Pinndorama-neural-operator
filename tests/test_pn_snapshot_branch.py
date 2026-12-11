@@ -75,3 +75,26 @@ def test_device_qr_preserves_hard_focal_and_outer_conditions():
         np.testing.assert_allclose(columns @ result, columns @ ref, rtol=1e-11, atol=1e-13)
         if args:
             np.testing.assert_allclose(constraints @ result, values, rtol=1e-12, atol=2e-14)
+
+
+def test_retrained_head_uses_physical_rotation_of_identical_subspaces(tmp_path):
+    import json
+    from pinndorama.solvers.punctures_3d import pn_snapshot_device as device
+
+    rng = np.random.default_rng(270)
+    s = rng.normal(size=(16, 8))
+    gram = s @ s.T
+    mix, _ = branch.pod(gram, np.arange(len(s)), rank=5)
+    rotation = np.linalg.qr(rng.normal(size=(5, 5)))[0]
+    head = rng.normal(size=(9, 5))
+    meta = np.frombuffer(json.dumps({"rank": 5}).encode(), np.uint8)
+    data = dict(rows=np.arange(len(s)), metadata_json=meta)
+    for arm in branch.ARMS:
+        data[arm+"_head"] = head
+        data[arm+"_hidden"] = rng.normal(size=(4, 4))
+    np.savez(tmp_path/"src.npz", mix=mix, **data)
+    np.savez(tmp_path/"new.npz", mix=mix @ rotation, **data)
+    np.savez(tmp_path/"metric.npz", gram=gram, metadata_json=meta)
+    result = device.align_branch(tmp_path/"src.npz", tmp_path/"new.npz", tmp_path/"metric.npz")
+    np.testing.assert_allclose(result["learned_head"] @ (mix.T @ s),
+                               head @ ((mix @ rotation).T @ s), rtol=1e-12, atol=2e-14)

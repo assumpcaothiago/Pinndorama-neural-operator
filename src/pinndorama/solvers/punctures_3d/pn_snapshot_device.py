@@ -101,6 +101,28 @@ def verify_modes(cfg, cases, reference, candidate):
     return dict(shifted_mode_relative=np.sqrt(error/energy).tolist(), focal_max_absolute=focus_max)
 
 
+def align_branch(original, retrained, metric_path):
+    """Express a freshly trained branch in the physical basis used by the compact mode tensor."""
+    with (np.load(original, allow_pickle=False) as src, np.load(retrained, allow_pickle=False) as new,
+          np.load(metric_path, allow_pickle=False) as metric):
+        if (bytes(src["metadata_json"]) != bytes(new["metadata_json"])
+                or bytes(src["metadata_json"]) != bytes(metric["metadata_json"])
+                or not np.array_equal(src["rows"], new["rows"])):
+            raise ValueError("retrained branch and fixed-mode tensor require the same full training problem")
+        a, b = src["mix"], new["mix"]
+        gram = metric["gram"]
+        change = b.T @ gram @ a
+        eye = np.eye(a.shape[1])
+        for overlap in (a.T @ gram @ a, b.T @ gram @ b, change.T @ change):
+            np.testing.assert_allclose(overlap, eye, rtol=0, atol=2e-8,
+                                       err_msg="the two POD bases do not span the same physical subspace")
+        heads = {}
+        for arm in branch.ARMS:
+            heads[arm+"_hidden"] = new[arm+"_hidden"]
+            heads[arm+"_head"] = new[arm+"_head"] @ change
+    return heads
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("action", choices=("prepare", "train"))
@@ -109,7 +131,11 @@ def main(argv=None):
     p.add_argument("--trunk-settings", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--reference-decoder", type=Path, help="compare all spatial modes to the matched CPU checkpoint")
+    p.add_argument("--retrained-branch", type=Path, help="use the independently trained parameter branch of this allocation")
+    p.add_argument("--physical-metric", type=Path, help="physical snapshot Gram for aligning two trained POD bases")
     args = p.parse_args(argv)
+    if (args.retrained_branch is None) != (args.physical_metric is None):
+        p.error("--retrained-branch and --physical-metric must be supplied together")
     cfg = pn_model.load_config(args.config)
     cases, _ = pn_model.load_training_table(cfg)
     parent = pn_signed_spin_orbit.read(cfg, args.parent_checkpoint, for_training=True)
@@ -140,6 +166,10 @@ def main(argv=None):
         if any(info[k] != identity[k] for k in ("config_sha256", "parent_sha256", "manifest_sha256", "table_sha256")):
             raise ValueError("incompatible parameter branch source")
         weights = {key: f[key] for arm in branch.ARMS for key in (arm+"_hidden", arm+"_head")}
+    if args.retrained_branch is not None:
+        weights = align_branch(args.branch, args.retrained_branch, args.physical_metric)
+        info["parameter_branch_sha256"] = checkpoint.sha256(args.retrained_branch)
+        info["physical_metric_sha256"] = checkpoint.sha256(args.physical_metric)
     with args.trunk_settings.open("rb") as stream:
         spec = patch.Trunk(**tomllib.load(stream))
     if spec.m_max != 10 or not jax.config.x64_enabled:
