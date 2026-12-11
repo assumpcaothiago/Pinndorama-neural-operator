@@ -131,6 +131,7 @@ def main(argv=None):
     p.add_argument("--amplitude-stage", type=Path)
     p.add_argument("--tail-decoder", type=Path)
     p.add_argument("--tail-head", type=Path)
+    p.add_argument("--second-band-dir", type=Path)
     args = p.parse_args(argv)
     cfg = pn_model.load_config(args.config)
     parent = pn_signed_spin_orbit.read(cfg, args.parent_checkpoint, for_training=True)
@@ -168,6 +169,14 @@ def main(argv=None):
         net, tail = pn_snapshot_rank.load_pair(cfg, parent, net, first_info, args.tail_decoder, args.tail_head)
         provenance.update(tail_decoder_sha256=checkpoint.sha256(args.tail_decoder),
                           tail_head_sha256=checkpoint.sha256(args.tail_head))
+    if args.second_band_dir is not None:
+        from . import pn_snapshot_rank
+        if tail is not None or args.chart_stage is None or amplitude_stage is not None:
+            p.error("the second chart band requires its original chart prefix")
+        net, tail, chart, hashes = pn_snapshot_rank.load_chart_pair(
+            cfg, parent, net, first_info, args.sensor_head, args.chart_stage, stages[0], args.second_band_dir)
+        stages = [chart]
+        provenance.update(hashes)
     base_patch = patch_config.load(cfg.run.source_path.parent/cfg.run.global_operator.patch_config)
     for path, index, name in ((args.excluded_table, 1, "middle"), (args.mass_ratio_panel, 77, "weak77")):
         case = pn_inputs.load_table(path)[0][index]

@@ -46,14 +46,37 @@ def load_pair(cfg, parent, first_net, first_info, tail_path, head_path):
     return replace(first_net, modes=combined), (tail, heads)
 
 
-def prepare(cfg, parent, combined, first_heads, tail_heads, row):
+def load_chart_pair(cfg, parent, net, info, prefix_head, prefix_chart, stage, directory):
+    """Bind a second spatial decoder and readout to the exact frozen first-band field."""
+    from . import pn_snapshot_charts
+    second, head, chart = (directory / name for name in ("checkpoint.npz", "full.npz", "chart.npz"))
+    if stage is None:
+        raise ValueError("the two-band field requires both first-band chart weights and sensor head")
+    combined, tail = load_pair(cfg, parent, net, info, second, head)
+    with np.load(head, allow_pickle=False) as f:
+        meta = json.loads(bytes(f["metadata_json"]))
+    if (meta.get("first_head_sha256") != checkpoint.sha256(prefix_head)
+            or meta.get("first_chart_sha256") != checkpoint.sha256(prefix_chart)):
+        raise ValueError("second band was trained for a different first-band checkpoint")
+    other = pn_snapshot_charts.load(cfg, parent, second, head, chart)
+    if (stage.spec != other.spec or not np.array_equal(stage.units, other.units)
+            or not np.array_equal(stage.radii, other.radii)):
+        raise ValueError("spatial bands use different charts")
+    joint = replace(stage, weights=np.concatenate((stage.weights, other.weights), axis=-1))
+    digests = {k: checkpoint.sha256(path) for k,path in
+               (("tail_decoder",second),("tail_head",head),("tail_chart",chart))}
+    return combined, tail, joint, digests
+
+
+def prepare(cfg, parent, combined, first_heads, tail_heads, row, chart=None):
     row = pn_model.validate_query(cfg, row)
     base = pn_signed_spin_orbit.prepare(cfg, parent, row)
     reading = sensors.sensors.signature(cfg, parent, row, base)
     coeff = jnp.concatenate([sensors.predict_amplitudes("conditioned", h, row, reading)
                              for h in (first_heads, tail_heads)])
     case = pn_signed_spin_orbit.momentum_case(parent, row)
-    return decoder.prepare_amplitudes(cfg, parent, combined, row, coeff, case, base)
+    prediction = decoder.prepare_amplitudes(cfg, parent, combined, row, coeff, case, base)
+    return prediction if chart is None else chart.prepare(prediction, coeff)
 
 
 def run(args):

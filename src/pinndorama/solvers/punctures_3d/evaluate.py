@@ -72,6 +72,7 @@ def evaluate_checkpoint(
     parent_checkpoint: str | Path | None = None,
     sensor_head: str | Path | None = None,
     chart_stage: str | Path | None = None,
+    second_band_dir: str | Path | None = None,
 ) -> Path:
     """Write native and Cartesian points and u; schema 6 also returns both bare masses."""
 
@@ -89,7 +90,7 @@ def evaluate_checkpoint(
         raise ValueError("--mass-ratio is required for a mass-ratio operator and only applies to that family")
     masses = None
     component_hashes = {}
-    snapshot_inputs = (parent_checkpoint, sensor_head, chart_stage)
+    snapshot_inputs = (parent_checkpoint, sensor_head, chart_stage, second_band_dir)
     if not pn_family and any(p is not None for p in snapshot_inputs):
         raise ValueError("the additional snapshot weights require an NRPyPN POD decoder")
     if pn_family:
@@ -106,14 +107,21 @@ def evaluate_checkpoint(
             if parent_checkpoint is None or sensor_head is None:
                 raise ValueError("POD inference requires --parent-checkpoint and --sensor-head")
             parent = pn_signed_spin_orbit.read(run, parent_checkpoint)
-            net, _ = pn_snapshot_patch.load(run, parent, checkpoint_path)
+            net, info = pn_snapshot_patch.load(run, parent, checkpoint_path)
             heads, _ = pn_snapshot_sensors.read(sensor_head, run, parent, checkpoint_path)
             component_hashes.update(parent=parent.sha256, sensor_head=checkpoint.sha256(sensor_head))
             stage = None
             if chart_stage is not None:
                 stage = pn_snapshot_charts.load(run, parent, checkpoint_path, sensor_head, chart_stage)
                 component_hashes["chart_stage"] = checkpoint.sha256(chart_stage)
-            field_at = pn_snapshot_sensors.prepare(run, parent, net, heads, pn_inputs, "conditioned", stage).predict
+            if second_band_dir is None:
+                field_at = pn_snapshot_sensors.prepare(run, parent, net, heads, pn_inputs, "conditioned", stage).predict
+            else:
+                from . import pn_snapshot_rank
+                net, tail, stage, hashes = pn_snapshot_rank.load_chart_pair(
+                    run, parent, net, info, sensor_head, chart_stage, stage, Path(second_band_dir))
+                component_hashes.update(hashes)
+                field_at = pn_snapshot_rank.prepare(run, parent, net, heads, tail[1], pn_inputs, stage).predict
             checkpoint_hash = checkpoint.sha256(checkpoint_path)
         elif kind in (pn_spin_orbit.FORMAT, pn_signed_spin_orbit.FORMAT):
             adapter = pn_signed_spin_orbit if kind == pn_signed_spin_orbit.FORMAT else pn_spin_orbit
@@ -242,6 +250,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--parent-checkpoint", type=Path, help="Frozen first stage for an NRPyPN POD decoder")
     parser.add_argument("--sensor-head", type=Path, help="Conditioned amplitude weights trained for that decoder")
     parser.add_argument("--chart-stage", type=Path, help="Additive three-chart restriction weights")
+    parser.add_argument("--second-band-dir", type=Path, help="Second-band decoder, parameter head and chart weights")
     return parser
 
 
@@ -261,6 +270,7 @@ def main(argv: list[str] | None = None) -> int:
             parent_checkpoint=args.parent_checkpoint,
             sensor_head=args.sensor_head,
             chart_stage=args.chart_stage,
+            second_band_dir=args.second_band_dir,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))

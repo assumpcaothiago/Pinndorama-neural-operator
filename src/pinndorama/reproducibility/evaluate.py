@@ -34,6 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
             subparser.add_argument("--parent-checkpoint", type=Path, help="Frozen NRPyPN POD first stage")
             subparser.add_argument("--sensor-head", type=Path, help="Conditioned POD amplitude weights")
             subparser.add_argument("--chart-stage", type=Path, help="Optional additive chart restriction weights")
+            subparser.add_argument("--second-band-dir", type=Path, help="Second-band decoder, head and chart weights")
         if name == "punctures-2d-parametric":
             subparser.add_argument(
                 "--equal-spin-sz",
@@ -66,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.solver == "punctures-3d" and args.pn_inputs is not None:
         command.extend(("--pn-inputs", *(repr(value) for value in args.pn_inputs)))
     if args.solver == "punctures-3d":
-        for option in ("parent_checkpoint", "sensor_head", "chart_stage"):
+        for option in ("parent_checkpoint", "sensor_head", "chart_stage", "second_band_dir"):
             path = getattr(args, option)
             if path is not None:
                 command.extend(("--" + option.replace("_", "-"), str(path)))

@@ -1,0 +1,3 @@
+# Relative eigenvalue cutoff of the four orthogonalized fold spans in the G74 metric.
+relative_eigenvalue_cutoff = 1e-8
+maximum_projection_uncertainty = 0.05
