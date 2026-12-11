@@ -15,6 +15,11 @@ from . import checkpoint, pn_inputs, pn_model, pn_newton_branch_targets, pn_sign
 def new_inputs(cfg, settings, exclusions):
     extra = replace(cfg.wide, design_count=settings["additional_count"], design_seed=settings["design_seed"],
                     refinement=None)
+    if "parameter_refinement" in settings:
+        extra = pn_wide.settings(dict(q_range=extra.q_range, light_spin_range=extra.light_spin_range,
+                                     heavy_spin_range=extra.heavy_spin_range, separation=extra.separation,
+                                     branch_degree=extra.degree, design_count=extra.design_count,
+                                     design_seed=extra.design_seed, parameter_refinement=settings["parameter_refinement"]))
     if extra.design_count <= 0 or extra.design_seed == cfg.wide.design_seed:
         raise ValueError("coverage expansion requires a separate positive-size design")
     rows = pn_wide.training_inputs(extra)[27:]

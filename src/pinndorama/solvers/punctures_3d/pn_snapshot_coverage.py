@@ -24,6 +24,15 @@ def train_heads(inputs, readings, amplitudes):
     return pack
 
 
+def read_batch(path, identity, count, original_count):
+    with np.load(path, allow_pickle=False) as data:
+        if json.loads(bytes(data["metadata_json"])) != identity:
+            raise ValueError("additional physical projections use different training data")
+        cross = pn_model._float_array(data["cross"], (count, original_count), "cross-Gram")
+        readings = pn_model._float_array(data["sensors"], (count, 96), "additional sensors")
+    return cross, readings
+
+
 def prepare_inputs(cfg, parent, old_cases, extra_cases, meta, old_manifest, extra_manifest, args):
     sample = student._samples(cfg, branch.corner(old_cases, 10.0), branch.UnitRawField(), False)
 
@@ -91,16 +100,20 @@ def main(argv=None):
         "chart-stage",
     ):
         p.add_argument("--" + key, type=Path, required=True)
+    p.add_argument("--previous-batch", nargs=3, type=Path, metavar=("TABLE", "MANIFEST", "INPUTS"),
+                   help="also fit the earlier independently projected expansion in its original order")
     args = p.parse_args(argv)
+    if args.previous_batch and args.action != "train":
+        p.error("prepare builds only the new projections; train may combine two batches")
     cfg = pn_model.load_config(args.config)
     parent = pn_signed_spin_orbit.read(cfg, args.parent_checkpoint, for_training=True)
     old_cases, orbit = pn_model.load_training_table(cfg)
     extra_cases, other = pn_inputs.load_table(args.extra_table)
-    if orbit != other or len(old_cases) != 283 or len(extra_cases) != 256:
-        raise ValueError("coverage comparison requires matched 283 + 256 binary tables")
+    if orbit != other or len(old_cases) != 283 or not len(extra_cases):
+        raise ValueError("coverage comparison requires the original 283 binaries and matching orbital physics")
     old_rows = np.array([c.inputs for c in old_cases])
     extra_rows = np.array([c.inputs for c in extra_cases])
-    if len(np.unique(np.vstack((old_rows, extra_rows)), axis=0)) != 539:
+    if len(np.unique(np.vstack((old_rows, extra_rows)), axis=0)) != len(old_rows) + len(extra_rows):
         raise ValueError("duplicate physical inputs in expanded design")
     old = json.loads(args.original_manifest.read_text())
     extra = json.loads(args.extra_manifest.read_text())
@@ -135,11 +148,30 @@ def main(argv=None):
     if args.action == "prepare":
         prepare_inputs(cfg, parent, old_cases, extra_cases, identity, old, extra, args)
         return
-    with np.load(args.inputs, allow_pickle=False) as data:
-        if json.loads(bytes(data["metadata_json"])) != identity:
-            raise ValueError("additional physical projections use different training data")
-        cross = pn_model._float_array(data["cross"], (256, 283), "cross-Gram")
-        new_read = pn_model._float_array(data["sensors"], (256, 96), "additional sensors")
+    cross, new_read = read_batch(args.inputs, identity, len(extra_rows), len(old_rows))
+    prior = {}
+    if args.previous_batch:
+        table_path, manifest_path, inputs_path = args.previous_batch
+        cases, previous_orbit = pn_inputs.load_table(table_path)
+        previous_rows = np.asarray([c.inputs for c in cases])
+        previous_manifest = json.loads(manifest_path.read_text())
+        previous_identity = dict(identity, extra_table_sha256=checkpoint.sha256(table_path),
+                                 extra_manifest_sha256=checkpoint.sha256(manifest_path))
+        if (previous_orbit != orbit or previous_manifest["format"] != extra["format"]
+                or previous_manifest["table_sha256"] != previous_identity["extra_table_sha256"]
+                or any(previous_manifest[k] != extra[k] for k in ("config_sha256", "parent_sha256",
+                       "target_settings_sha256", "original_table_sha256"))
+                or not np.array_equal([item["inputs"] for item in previous_manifest["cases"]], previous_rows)):
+            raise ValueError("earlier expansion differs from the frozen training problem")
+        older_cross, older_read = read_batch(inputs_path, previous_identity, len(previous_rows), len(old_rows))
+        extra_rows = np.vstack((previous_rows, extra_rows))
+        if len(np.unique(np.vstack((old_rows, extra_rows)), axis=0)) != len(old_rows) + len(extra_rows):
+            raise ValueError("expansion batches share physical inputs")
+        cross = np.vstack((older_cross, cross))
+        new_read = np.vstack((older_read, new_read))
+        prior = dict(previous_inputs_sha256=checkpoint.sha256(inputs_path),
+                     previous_table_sha256=previous_identity["extra_table_sha256"],
+                     previous_manifest_sha256=previous_identity["extra_manifest_sha256"])
     with np.load(old_metric, allow_pickle=False) as data:
         source = json.loads(bytes(data["metadata_json"]))
         if any(provenance.get(k) != v for k, v in source.items()):
@@ -177,6 +209,7 @@ def main(argv=None):
                 )
         meta = dict(
             old_head,
+            **prior,
             fold=fold,
             additional_inputs_sha256=checkpoint.sha256(args.inputs),
             additional_table_sha256=identity["extra_table_sha256"],
@@ -209,7 +242,7 @@ def main(argv=None):
         masses = np.concatenate([v[arm]["bare_relative"] for v in report.values()])
         print(
             arm,
-            "539-binary design, 256 omissions RMS",
+            f"{len(old_rows) + len(extra_rows)}-binary design, 256 omissions RMS",
             np.sqrt(np.mean(errs**2)),
             np.sqrt(np.mean(masses**2, axis=0)),
             flush=True,

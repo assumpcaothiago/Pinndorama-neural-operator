@@ -1,0 +1,16 @@
+# Plus the original 283, giving 10,000 distinct binaries at fixed D/M=10.
+additional_count = 7157
+design_seed = 151085
+
+[parameter_refinement]
+count_per_face = 320
+low_spin_count = 640
+low_spin_abs_max = 0.3
+seed = 251085
+
+[stage_training]
+counts = [283, 9717]
+centers_per_axis = [3, 5]
+sensor_components = 8
+ridge = 0.001
+width_in_grid_spacings = 0.8

@@ -14,6 +14,7 @@ from . import pn_snapshot_patch, pn_signed_spin_orbit, pn_newton_full_train
 
 ARMS = ("linear", "conditioned")
 FORMAT = "pinndorama_pod_residual_readout_v1"
+MULTISTAGE_FORMAT = "pinndorama_pod_local_gain_stages_v1"
 
 
 @jax.jit
@@ -52,17 +53,33 @@ def fit(x, amplitudes):
     return mean, std, target_mean, head
 
 
+@jax.jit
+def local_gain_features(linear, centers, width):
+    """Localized features of log q, signed spins and the leading eight frozen sensors."""
+    delta = (linear[..., None, :3] - centers) / width
+    gates = jax.nn.softmax(-.5 * jnp.sum(delta * delta, axis=-1), axis=-1)
+    modes = jnp.concatenate((jnp.ones_like(linear[..., :1]), linear[..., 3:11]), axis=-1)
+    return (gates[..., :, None] * modes[..., None, :]).reshape((*linear.shape[:-1], -1))
+
+
 def predict_amplitudes(arm, pack, inputs, reading):
     x = design(arm, jnp.asarray(inputs), jnp.asarray(reading), pack["sensor_mean"],
                pack["sensor_std"], pack["basis"])
     mean, std, bias, head = (pack[arm+"_"+key] for key in ("mean", "std", "bias", "head"))
-    return ((x-mean)/std) @ head + bias
+    amplitude = ((x-mean)/std) @ head + bias
+    if arm == "conditioned":
+        for level in (2, 3):
+            key = f"stage{level}_"
+            if key + "weights" in pack:
+                extra = local_gain_features(x, pack[key + "centers"], pack[key + "width"])
+                amplitude = amplitude + (extra @ pack[key + "weights"]) * pack[key + "scale"]
+    return amplitude
 
 
 def read(path, cfg, parent, patch_path):
     with np.load(path, allow_pickle=False) as f:
         meta = json.loads(bytes(f["metadata_json"]))
-        if (meta["format"] != FORMAT or meta["decoder_sha256"] != checkpoint.sha256(patch_path)
+        if (meta["format"] not in (FORMAT, MULTISTAGE_FORMAT) or meta["decoder_sha256"] != checkpoint.sha256(patch_path)
                 or meta["config_sha256"] != checkpoint.sha256(cfg.path) or meta["parent_sha256"] != parent.sha256
                 or meta["rank"] != branch.RANK or meta["ridge"] != sensors.RIDGE or meta["fold"] != -1
                 or f["metadata_json"].dtype != np.uint8):
@@ -72,11 +89,21 @@ def read(path, cfg, parent, patch_path):
             n = 3+branch.RANK*(4 if arm == "conditioned" else 1)
             shapes.update({arm+"_"+k: s for k, s in dict(mean=(n,), std=(n,), bias=(branch.RANK,),
                                                           head=(n, branch.RANK)).items()})
+        if meta["format"] == MULTISTAGE_FORMAT:
+            stages = meta["stage_count"]
+            if type(stages) != int or stages not in (2, 3):
+                raise ValueError("invalid number of saved additive branch stages")
+            for level in range(2, stages + 1):
+                count = (3 if level == 2 else 5) ** 3
+                shapes.update({f"stage{level}_" + k: s for k, s in dict(
+                    centers=(count, 3), width=(1,), scale=(branch.RANK,), weights=(9 * count, branch.RANK)).items()})
         if set(f.files) != {*shapes, "metadata_json"}:
             raise ValueError("unexpected residual readout layout")
         pack = {k: pn_model._float_array(f[k], s, k) for k, s in shapes.items()}
         if any(np.any(pack[k] <= 0) for k in ("sensor_std", "linear_std", "conditioned_std")):
             raise ValueError("residual branch normalization must be positive")
+        if any(np.any(v <= 0) for k, v in pack.items() if k.endswith(("_width", "_scale"))):
+            raise ValueError("additive branch widths and output scales must be positive")
     return pack, meta
 
 
