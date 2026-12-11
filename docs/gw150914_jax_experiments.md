@@ -1306,3 +1306,15 @@ G19 uses the same 116 core features and 283 training parameters as G17/G18. Set 
 | q=10, weak-spin row 77 | 0.14892 | 0.15363 | 3.97e-7 / 4.87e-6 |
 
 Flux/source at the two extreme corners was 0.99459 and 1.01161. The core improves the extreme-spin fields over all four G15 stages, while its first-stage field error on weak-spin row 77 exceeds the learned Fourier branch's 0.02666. The per-binary proposal audit compared degree-six and degree-eight branches at fixed core size. Raising the degree lowered the training-case independent equation RMS from 0.2143 to 0.1989, but increased it from 0.2435 to 0.2861 when each case's own training proposal was omitted. Retain degree six for the G16 corrections. Field and equation audit files are under `runs/gwj/GWJ-038/review/g16s01*`.
+
+**GWJ-040, first shared Fourier correction.** Job 49984032 accepted the full correction from the frozen 40-channel core. The stage-two and proposal archives verified against MareNostrum SHA-256 `6a5f95418a2ce3e3f9b1ac69d19e7e613b4900dee68a7b09894a8df89719ea5a` and `b21e1527d14e397d541560c3ea4b3fdabeb87de2858e5c72124ae9bb7c9f6ba9`. On the independent interior and mass-ratio panel the stage-one/two RMS equation ratios were 0.25938/0.21367. On the 96 signed-spin boundary inputs they were 0.26587/0.19522. All 192 stage-two evaluations had finite, positive conformal factors and bare masses. Eight interior/mass-ratio inputs had negative samples of the predicted regular field.
+
+| Binary | TP48 inner field L2 | Full field L2 | Heavy / light relative mass error | Flux / source |
+|---|---:|---:|---:|---:|
+| Equal mass, zero spin | 0.11185 | 0.11420 | 2.69e-5 / 0.00167 | 1.1151 |
+| q=4 | 0.003608 | 0.0003873 | 0.00231 / 0.00325 | 0.99784 |
+| q=10, corner A | 0.08159 | 0.08420 | 0.13368 / 0.18413 | 0.98029 |
+| q=10, corner B | 0.08336 | 0.09007 | 0.10155 / 0.16985 | 0.95456 |
+| q=10, weak-spin row 77 | 0.27258 | 0.29671 | 0.00207 / 0.00264 | 1.30196 |
+
+Only q=4 improved its inner field error among these five development comparisons. On weak-spin row 77 the flux changed from a 15.5% deficit to a 30.2% excess. Compare a per-query correction from this same frozen core with the shared projection. Regional errors, table identities, point-versus-ring checks and nonlinear metrics are in `runs/gwj/GWJ-038/review/g16s02_*.json`.
