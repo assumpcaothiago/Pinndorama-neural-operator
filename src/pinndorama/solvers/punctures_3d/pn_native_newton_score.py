@@ -1,5 +1,6 @@
 """Score independently stored one- and two-step native targets against an authenticated reference."""
 import argparse
+from dataclasses import asdict
 from functools import partial
 import json
 from pathlib import Path
@@ -27,7 +28,13 @@ def score(args):
     with args.settings.open("rb") as f:
         settings = tomllib.load(f)
     order_comparison = settings.get("comparison") == "stencil_order"
-    if order_comparison:
+    sampling_comparison = settings.get("comparison") == "horizon_sampling"
+    layout = {"xx0", "xx1", "raw_modes", "metadata_json"}
+    if sampling_comparison:
+        from . import pn_native_map, pn_native_sampling
+        layout.update(("native_xx0", "native_xx1"))
+        identity["format"] = pn_native_sampling.FORMAT
+    elif order_comparison:
         from .pn_native_order import FORMAT
         identity["format"] = FORMAT
     else:
@@ -36,11 +43,17 @@ def score(args):
     previous = None
     for step, path in enumerate(args.fields, start=1):
         with np.load(path, allow_pickle=False) as f:
-            if set(f.files) != {"xx0", "xx1", "raw_modes", "metadata_json"} or f["metadata_json"].dtype != np.uint8:
+            if set(f.files) != layout or f["metadata_json"].dtype != np.uint8:
                 raise ValueError("invalid native target archive layout")
             meta = json.loads(bytes(f["metadata_json"]))
             expected = dict(**identity, steps=step, previous_output_sha256=previous)
-            if order_comparison:
+            if sampling_comparison:
+                sampling = ("uniform", "horizon")[step-1]
+                maps = pn_native_map.maps_for_arm(case, settings, sampling)
+                expected.update(spatial_order=4, steps=1, sampling=sampling, coordinate_map=[asdict(f) for f in maps])
+                for axis, name in zip(maps, ("xx0", "xx1"), strict=True):
+                    np.testing.assert_array_equal(f["native_"+name], axis.evaluate(f[name])[0])
+            elif order_comparison:
                 expected.update(spatial_order=2*step, steps=1)
             if any(meta.get(k) != v for k, v in expected.items()):
                 raise ValueError("native target source, order or lineage mismatch")
@@ -53,7 +66,8 @@ def score(args):
             np.testing.assert_allclose(f["xx0"], (np.arange(shape[0])+.5)/shape[0], atol=1e-15, rtol=0)
             np.testing.assert_allclose(f["xx1"], (np.arange(shape[1])+.5)*np.pi/shape[1], atol=2e-15, rtol=0)
             previous = checkpoint.sha256(path)
-            pilots.append((previous, PilotInterpolator(f), meta))
+            pilot = pn_native_map.MappedPilot(f, maps) if sampling_comparison else PilotInterpolator(f)
+            pilots.append((previous, pilot, meta))
 
     tp = pn_score.load_tp_reference_metadata(args.tp_reference_config, args.tp_binary)
     reference = pn_reference.authenticate_target(tp, case, pn_table=args.pn_table, report=args.reference_report,
@@ -86,7 +100,12 @@ def score(args):
         flux = global_score._measure_flux(run.geometry, audit_grid, counts, field=rings, surface_field=frozen.rings,
                                          surface_increment=partial(_surface_increment, pilot))
         flux["flux_over_source"] = flux["minus_outward_flux_over_4pi"]/flux["source_integral_over_4pi"]
-        results.append(dict(sha256=digest, fields=fields, **mass, flux=flux, **({"spatial_order": meta["spatial_order"]} if order_comparison else {})))
+        record = dict(sha256=digest, fields=fields, **mass, flux=flux)
+        if order_comparison or sampling_comparison:
+            record["spatial_order"] = meta["spatial_order"]
+        if sampling_comparison:
+            record["sampling"] = meta["sampling"]
+        results.append(record)
     return dict(source=identity, tp_sha256=tp.binary_sha256, historical_grid=[256,256,64], steps=results)
 
 
