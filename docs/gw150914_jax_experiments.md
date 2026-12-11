@@ -1732,3 +1732,26 @@ The independent exactly matched TP60×60×24 sign-flip comparison also confirms 
 ### GWJ-059, spin coordinates of the shared parameter head
 
 Started 03:29 UTC on 11 December 2026. Freeze the authenticated G17 cold 116-channel spatial readouts for all 283 binaries (SHA-256 `da3d175153139b1f33f563d0135a3209c6ddb23dfe9a78d60ca68e5fb10df797`), 27 anchor inputs, logarithmic mass ratio, degree-six 84-column Legendre head, relative-field weighted coefficient objective, rank and unit amplitude. Vary just the two signed spin coordinates. Compare raw spin with signed square roots of two normalized quantities, `τ = χ²/(1+sqrt(1−χ²))` and the bare-mass deficit of the frozen 41-node isolated-spin equation model. Both maps preserve zero and the two endpoints. Each five-fold fit includes all 27 anchors. Each of the 256 non-anchor cases appears in exactly one evaluation fold, stratified by log mass ratio and maximum absolute spin (weak up to .3, high from .7). At omitted inputs compare against the original per-binary equation-trained readout on physical shells around both holes, the interior and the exterior. The primary cross-validation statistic is the RMS of the four regional relative field errors over the 256 omitted cases. Compare the complete 283-input fits on both prescribed disjoint 96-case equation panels. To qualify for a six-binary development comparison a transformed head must improve the pooled omitted-field RMS and both panel RMS values over the raw head. Send only qualifying maps to the same-proposals G22/G23 interaction-stage control. All three G17 fits run locally. Reproduction uses `PYTHONPATH=src:runs/gwj/GWJ-038/review .venv/bin/python runs/gwj/GWJ-038/spin_coordinates/compare.py all`.
+
+All 256 omitted binaries were scored once, including 27 weak, 124 intermediate and 105 high-spin cases. The target in this test is the local G17 equation-trained field at the omitted binary. Its residual and field approximation errors are carried into that target. The common 84-column head fitted to all 283 proposals reproduces the original raw-spin head at full amplitude. The initial complete local comparison took 87.5 s.
+
+| Spin coordinate | Omitted field RMS, all | Weak | High | Interior and q-face PDE RMS | Signed-spin-face PDE RMS |
+|---|---:|---:|---:|---:|---:|
+| Raw χ | .0257752 | .0313088 | .0295813 | .252225 | .276990 |
+| Signed square root of τ | .0101147 | .0091177 | .0121201 | .171260 | .300653 |
+| Signed square root of isolated bare-mass deficit | .000419583 | .000309582 | .000547386 | .124131 | .306163 |
+
+For the isolated mass coordinate the omitted physical field discrepancy fell by a factor of 61.43. The largest absolute reduction was in the heavy core, from .0378949 to .0006486 in regional RMS. Its equation defect improved on 88 of the 96 interior and mass-ratio-face cases. On the four exact signed-spin faces the RMS changed from .2919/.2712/.2872/.2563 to .3198/.2928/.3193/.2916. On these faces only 37 of 96 individual defects improved. The 256 omitted Latin-hypercube cases contain no exact spin-face inputs. Both transformed heads missed the registered requirement on that independent panel. Keep G17's original shared head. This comparison ends before opening any TwoPunctures fields or scheduling further training.
+
+An independent pivoted-QR refit on 15 omitted binaries reproduced each of the four regional errors within 5.18e-14 absolute, and a direct isolated-field calculation at five spins verified the focal coefficient in the mass map. Revision `b3ab182` packages the reference-free audit with a differentiable zero-spin limit. Its fresh full replay reproduced every RMS in the table within 5e-15 absolute. Five focused mapping, fold and isolated-field tests passed. The complete per-case results and input hashes are in `runs/gwj/GWJ-038/spin_coordinates/replay/`. The independent reconstruction is in `runs/gwj/GWJ-038/spin_coordinates/independent/review_cv.json`.
+
+```bash
+run=runs/gwj/GWJ-038
+PYTHONPATH=src .venv/bin/python -m pinndorama.solvers.punctures_3d.pn_spin_coordinate_audit \
+  --config configs/punctures_3d/G17_wide_short_scale_core.toml \
+  --checkpoint "$run/h100_g17/checkpoint_stage_01.npz" \
+  --proposals "$run/h100_g17/checkpoint_stage_01_proposals.npz" \
+  --isolated-checkpoint "$run/review/isolated_refinement/tanh_factored41.npz" \
+  --mass-ratio-panel "$run/pn_validation96.json" --spin-panel "$run/pn_spin_faces96.json" \
+  --excluded-table "$run/pn_eval.json" --output-dir "$run/spin_coordinates/replay"
+```
