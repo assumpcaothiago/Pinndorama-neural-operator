@@ -1,5 +1,6 @@
 """Validate the Fourier contraction used when differentiating the complete frozen spatial network."""
 
+from collections import namedtuple
 from types import SimpleNamespace
 
 import jax
@@ -8,6 +9,7 @@ import numpy as np
 
 from pinndorama.solvers.punctures_3d import (
     config,
+    pn_native_map,
     pn_patch_student as patch,
     pn_recentered_newton as stage,
     pn_snapshot_charts as charts,
@@ -16,6 +18,7 @@ from pinndorama.solvers.punctures_3d import (
 
 def test_nonlinear_source_uses_public_prediction_and_records_differentiated_primal():
     field = stage.CombinedField.__new__(stage.CombinedField)
+    field.prior_only_jets = False
     field.core = SimpleNamespace(spec=SimpleNamespace(m_max=0))
     field.boundary_cache = {}
     field.max_differentiated_field_difference = 0.0
@@ -31,6 +34,43 @@ def test_nonlinear_source_uses_public_prediction_and_records_differentiated_prim
     np.testing.assert_allclose(lap, [[6, 6], [10, 10]], atol=0.0, rtol=0.0)
     np.testing.assert_allclose(robin, [[6, 6], [6, 6]], atol=0.0, rtol=0.0)
     np.testing.assert_allclose(field.max_differentiated_field_difference, 8e-11, atol=3e-16, rtol=0.0)
+
+
+def test_discrete_learned_increment_includes_native_map_raw_envelope_two_quadratures_and_robin_ghost():
+    n = 12
+    x, t = (np.arange(n) + 0.5) / n, (np.arange(n) + 0.5) * np.pi / n
+    phi = np.linspace(-2.7, 2.4, 7)
+    grid = dict(
+        xx0_1d=x,
+        xx1_1d=t,
+        pde={
+            k: np.full(n * n, 1.0 if k == "k00" else 0.0)
+            for k in ("k00", "k11", "k0", "k1", "k22", "k_f", "inv_s")
+        },
+        rob=dict(rob_cf=np.ones(n), rob_c0=np.full(n, 2.0), rob_c1=np.zeros(n)),
+    )
+    state = namedtuple("State", "x t phi grid lap boundary")(
+        x, t, phi, grid, np.full((n * n, len(phi)), 4.0), np.full((n, len(phi)), 3.0)
+    )
+    maps = (pn_native_map.AxisMap(1.0, 0.5, 1.0, 8), pn_native_map.AxisMap(np.pi, 1.0, 0.7, 8))
+    geometry = SimpleNamespace(AMAX=8.0, SINHWAA=0.5, bScale=5.0)
+
+    def modes(x, t):
+        xyz = patch._xyz(x, t, geometry)
+        env = np.sqrt(1.0 + np.sum(xyz**2, axis=1))
+        r, a = maps[0].inverse(x), maps[1].inverse(t)
+        odd = r * np.sin(a)
+        return np.stack([1 + r**2, odd, -0.4 * odd], axis=1) / env[:, None]
+
+    field = SimpleNamespace(
+        geometry=geometry,
+        core=SimpleNamespace(spec=SimpleNamespace(m_max=1)),
+        forward=SimpleNamespace(patch=SimpleNamespace(modes=modes)),
+    )
+    result = stage.apply_learned_stencil(state, field, maps)
+    np.testing.assert_allclose(result.lap, 6.0, rtol=0.0, atol=2e-12)
+    expected = 3.0 + 6.0 + 3.0 * np.sin(t[:, None]) * (np.cos(phi) - 0.4 * np.sin(phi))
+    np.testing.assert_allclose(result.boundary, expected, rtol=0.0, atol=2e-12)
 
 
 def test_contracted_trunk_and_chart_jets_match_cartesian_pointwise_replay():

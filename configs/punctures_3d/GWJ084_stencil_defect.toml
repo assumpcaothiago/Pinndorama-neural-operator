@@ -1,0 +1,9 @@
+schema_version = 1
+identity_spin = 0.9
+endpoint_power = 8
+m_max = 10
+fine = [160, 160, 40]
+refined = [256, 256, 48]
+audit_shape = [117, 113, 37]
+audit_offsets = [0.37, 0.68, 0.19]
+learned_derivatives = "matched_fourth_order"

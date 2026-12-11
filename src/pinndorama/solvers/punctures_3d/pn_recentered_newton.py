@@ -52,8 +52,9 @@ def spatial_kernel(spec, chart_spec):
 class CombinedField:
     """The deployed branch prediction with a bounded-memory differential evaluator."""
 
-    def __init__(self, forward):
+    def __init__(self, forward, *, prior_only_jets=False):
         self.forward = forward
+        self.prior_only_jets = prior_only_jets
         chart = forward.patch
         self.core = chart.previous
         self.geometry = self.core.geometry
@@ -89,14 +90,16 @@ class CombinedField:
         return tuple(np.concatenate(items) for items in zip(*values, strict=True))
 
     def grid_state(self, grid):
+        a, b, c = map(np.asarray, self.forward.frozen.grid_state(grid))
+        direct = np.asarray(self.rings(grid["pde"]["xx0"], grid["pde"]["xx1"], grid["xx2_1d"]))
+        if self.prior_only_jets:
+            return direct, b, c
         phase = real_fourier_basis(grid["xx2_1d"], self.core.spec.m_max)
         u, lap, _ = self._differentials(grid["pde"])
         rob = grid["rob"]
         key = (np.asarray(rob["xx0"]).tobytes(), np.asarray(rob["xx1"]).tobytes())
         if key not in self.boundary_cache:
             self.boundary_cache[key] = self._differentials(rob)[2]
-        a, b, c = map(np.asarray, self.forward.frozen.grid_state(grid))
-        direct = np.asarray(self.rings(grid["pde"]["xx0"], grid["pde"]["xx1"], grid["xx2_1d"]))
         mismatch = np.max(np.abs(direct - (a + u @ phase)))
         if not np.isfinite(mismatch):
             raise ValueError("nonfinite forward or differentiated field on the equation grid")
@@ -108,6 +111,35 @@ class CombinedField:
             b + (grid["pde"]["J"][:, None] * lap) @ phase,
             c + self.boundary_cache[key] @ phase,
         )
+
+
+def apply_learned_stencil(initial, field, maps):
+    """Add only the learned three-patch increment's discrete JΔ and outer Robin action."""
+    x, t = initial.x, initial.t
+    dx, dt = x[1] - x[0], t[1] - t[0]
+    radial = maps[0].evaluate(np.r_[x, x[-1] + dx])[0]
+    polar = maps[1].evaluate(t)[0]
+    modes = []
+    for slab in np.array_split(radial, (len(radial) + 7) // 8):
+        xx, tt = np.meshgrid(slab, polar, indexing="ij")
+        xx, tt = xx.ravel(), tt.ravel()
+        xyz = patch._xyz(xx, tt, field.geometry)
+        envelope = np.sqrt(1.0 + np.sum(xyz**2, axis=1))
+        modes.append(envelope[:, None] * np.asarray(field.forward.patch.modes(xx, tt)))
+    raw = np.concatenate(modes)
+    m_max = field.core.spec.m_max
+    if raw.shape != ((len(x) + 1) * len(t), 2 * m_max + 1) or not np.isfinite(raw).all():
+        raise ValueError("invalid public spatial modes on the mapped cells and outer ghost")
+    differentiated = np.empty_like(raw)
+    for m in range(m_max + 1):
+        sl = slice(0, 1) if m == 0 else slice(2 * m - 1, 2 * m + 1)
+        operator = pn_native_stencil.matrix(initial.grid, dx, dt, 0.0, m)
+        differentiated[:, sl] = operator @ raw[:, sl]
+    phase = real_fourier_basis(initial.phi, m_max)
+    return initial._replace(
+        lap=initial.lap + differentiated[: -len(t)] @ phase,
+        boundary=initial.boundary + differentiated[-len(t) :] @ phase,
+    )
 
 
 def prepare(cfg, parent, net, head, stage, case):
@@ -122,14 +154,20 @@ def prepare(cfg, parent, net, head, stage, case):
 def solve(args, cfg, parent, case, field, maps, settings, source):
     shape = source["grid_shape"]
     start = perf_counter()
-    initial, native, sample = pn_native_sampling.mapped_state(cfg, parent, case, shape, maps, prepared=field)
+    matched = source.get("learned_derivatives") == "matched_fourth_order"
+    mesh_field = CombinedField(field.forward, prior_only_jets=True) if matched else field
+    initial, native, sample = pn_native_sampling.mapped_state(
+        cfg, parent, case, shape, maps, prepared=mesh_field
+    )
+    if matched:
+        initial = apply_learned_stencil(initial, field, maps)
     setup = perf_counter() - start
     indices = np.linspace(0, shape[0] * shape[1] - 1, 61, dtype=int)
     ix, it = np.divmod(indices, shape[1])
     direct = np.asarray(field.rings(native[0][ix], native[1][it], initial.phi))
     error = float(np.max(abs(direct - initial.u[indices])))
     np.testing.assert_allclose(direct, initial.u[indices], atol=3e-12, rtol=2e-13)
-    primal_difference = field.max_differentiated_field_difference
+    primal_difference = None if matched else field.max_differentiated_field_difference
     np.testing.assert_allclose(np.asarray(field.masses()), initial.masses, rtol=0, atol=1e-15)
     start = perf_counter()
     x, t, raw, diag = next(
@@ -229,6 +267,10 @@ def main(argv=None):
         settings_sha256=checkpoint.sha256(args.settings),
         pn_table_sha256=checkpoint.sha256(args.pn_table),
     )
+    if "learned_derivatives" in settings:
+        if settings["learned_derivatives"] != "matched_fourth_order":
+            raise ValueError("unsupported learned-field derivative convention")
+        source["learned_derivatives"] = settings["learned_derivatives"]
     if args.action == "solve":
         solve(args, cfg, parent, case, field, maps, settings, source)
         return
