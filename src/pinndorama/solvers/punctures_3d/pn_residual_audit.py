@@ -94,10 +94,11 @@ def _interior_distribution(weighted, greens, targets):
 def _measure(cfg, stages, case, axes):
     effective = pn_model.effective_stages(cfg, stages, case.inputs)
     direct = pn_model.predict(cfg, stages, case.inputs, np.asarray(pn_model.FOCI))
-    return _measure_effective(cfg, effective, case, axes, direct)
+    core = pn_model.effective_core(cfg, stages[0], case.inputs) if cfg.core is not None else None
+    return _measure_effective(cfg, effective, case, axes, direct, core=core)
 
 
-def _measure_effective(cfg, effective, case, axes, direct):
+def _measure_effective(cfg, effective, case, axes, direct, *, core=None):
     run = replace(cfg.run, geometry=replace(cfg.run.geometry, bScale=case.inputs[1]/2),
                   physics=replace(cfg.run.physics, **case.source_parameters()))
     grid = multistage._precompute_3d_grid_system(
@@ -111,9 +112,16 @@ def _measure_effective(cfg, effective, case, axes, direct):
     focus = np.zeros(2)
     foci = np.asarray(pn_model.FOCI)
     rows = []
-    for n in range(len(effective) + 1):
-        if n:
-            stage = effective[n - 1]
+    core_count = int(core is not None)
+    for n in range(len(effective) + core_count + 1):
+        if n == 1 and core is not None:
+            field, linear, boundary = core.grid_state(grid)
+            u += np.asarray(field)
+            lap += np.asarray(linear)
+            robin += np.asarray(boundary)
+            focus += np.asarray(core.focus())
+        elif n:
+            stage = effective[n - 1 - core_count]
             state = multistage._base_state_for_grid([stage], grid)
             u += state["u_base"]
             lap += state["lin_base"]
@@ -157,6 +165,8 @@ def verified_config_hashes(cfg, meta):
         ("config_sha256", cfg.path), ("base_config_sha256", base),
         ("science_config_sha256", base.parent / opts.science_config),
         ("patch_config_sha256", base.parent / opts.patch_config))}
+    if cfg.core is not None:
+        hashes["core_config_sha256"] = checkpoint.sha256(cfg.core_path)
     if any(value != meta[key] for key, value in hashes.items()):
         raise ValueError("audit requires the four recorded checkpoint configuration files")
     return hashes

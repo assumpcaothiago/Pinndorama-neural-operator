@@ -1,0 +1,13 @@
+schema_version = 8
+name = "Mass-scaled core and Fourier corrections over the wide aligned target-ADM family"
+core_config = "GWJ038_core_profiles.toml"
+base_config = "G12_four_spatial_stages.toml"
+nrpypn_revision = "b65359b06c09a0843cfff3ca1738b12dd8ca206f"
+pn_table = "../../runs/gwj/GWJ-038/pn_train.json"
+q_range = [1.0, 10.0]
+light_spin_range = [-0.9, 0.9]
+heavy_spin_range = [-0.9, 0.9]
+separation = 10.0
+branch_degree = 6
+design_count = 256
+design_seed = 150938

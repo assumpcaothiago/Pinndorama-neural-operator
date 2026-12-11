@@ -15,13 +15,16 @@ import json
 from pathlib import Path
 import re
 import tomllib
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
 from . import checkpoint, config, coordinates, model, pn_inputs, pn_wide
+
+if TYPE_CHECKING:
+    from . import pn_core
 
 
 PARAMETER_NAMES = pn_inputs.INPUT_ORDER
@@ -47,10 +50,16 @@ class PNConfig:
     nrpypn_revision: str
     table_path: Path
     wide: pn_wide.WideBranch | None = None
+    core: "pn_core.CoreSpec | None" = None
+    core_path: Path | None = None
 
     @property
     def rank(self):
         return self.wide.rank if self.wide else 1 + 2*N_INPUTS + len(self.mixed_pairs)
+
+    @property
+    def stage_count(self):
+        return len(self.run.architecture.stages) + int(self.core is not None)
 
 
 def _digest(value, length):
@@ -78,14 +87,22 @@ def load_config(path):
     common = {"schema_version", "base_config", "name", "nrpypn_revision", "pn_table"}
     wide = None
     slope, pairs = 0., ()
-    if raw.get("schema_version") == 7:
+    core, core_path = None, None
+    if raw.get("schema_version") in (7, 8):
+        hybrid = raw["schema_version"] == 8
         config._exact_keys(raw, section="wide PN operator", required=common | {
             "q_range", "light_spin_range", "heavy_spin_range", "separation", "branch_degree",
-            "design_count", "design_seed"}, optional=set())
+            "design_count", "design_seed"} | ({"core_config"} if hybrid else set()), optional=set())
         wide = pn_wide.settings(raw)
         center = pn_wide.expand(wide, wide.bounds.mean(axis=1))
         width = np.zeros(N_INPUTS)
         width[list(pn_wide.ACTIVE)] = np.diff(wide.bounds, axis=1)[:, 0]/2
+        if hybrid:
+            from . import pn_core
+            if not isinstance(raw["core_config"], str) or not raw["core_config"].strip():
+                raise ValueError("core_config must identify the spatial profile configuration")
+            core_path = (path.parent / raw["core_config"]).resolve()
+            core = pn_core.load_config(core_path)
     elif raw.get("schema_version") == 6:
         config._exact_keys(raw, section="PN operator",
                            required=common | {"center", "half_width", "branch_slope"}, optional={"mixed_pairs"})
@@ -101,7 +118,7 @@ def load_config(path):
             raise ValueError("the whole configured rectangle must have q>=1, D>0 and both spin norms<=1")
         slope, pairs = config._positive(raw["branch_slope"], "branch_slope"), _pairs(raw.get("mixed_pairs", []))
     else:
-        raise ValueError("expected a schema-6 or schema-7 target-mass operator config")
+        raise ValueError("expected a schema-6, -7 or -8 target-mass operator config")
     if not isinstance(raw["name"], str) or not raw["name"].strip():
         raise ValueError("expected a named target-mass operator config")
     if not _digest(raw["nrpypn_revision"], 40):
@@ -114,7 +131,8 @@ def load_config(path):
                    for s in run.architecture.stages)):
         raise ValueError("the PN target operator requires three-patch sampling and frozen spatial Fourier trunks")
     return PNConfig(path, run, raw["name"], tuple(center.tolist()), tuple(width.tolist()),
-                    slope, pairs, raw["nrpypn_revision"], (path.parent / raw["pn_table"]).resolve(), wide)
+                    slope, pairs, raw["nrpypn_revision"], (path.parent / raw["pn_table"]).resolve(),
+                    wide, core, core_path)
 
 
 def training_inputs(cfg):
@@ -253,6 +271,93 @@ def _float_array(array, shape, key):
     return value
 
 
+def projection_probes():
+    """Deterministic native field probes used for parameter-projection diagnostics."""
+    rng = np.random.default_rng(15517)
+    return np.vstack((FOCI, rng.uniform([0., 0., -np.pi], [1., np.pi, np.pi], (61, 3))))
+
+
+def core_field_norms(cfg, case_inputs, case_weights):
+    """Measure local physical updates with each binary's own mass-scaled bank at shared probes."""
+    from . import pn_core
+    if cfg.core is None:
+        raise ValueError("the operator configuration has no spatial core")
+    rows = np.stack([validate_query(cfg, row) for row in case_inputs])
+    weights = _float_array(case_weights, (len(rows), cfg.core.size), "core spatial proposals")
+    geometry = replace(cfg.run.geometry, bScale=cfg.wide.separation/2)
+    x0, x1, phi = jnp.asarray(projection_probes()).T
+
+    def norm(case, local_weights):
+        values = pn_core.field(cfg.core, local_weights, case[0], case[1], geometry, x0, x1, phi)
+        return jnp.linalg.norm(values)
+
+    return np.asarray(jax.jit(jax.vmap(norm))(jnp.asarray(rows), jnp.asarray(weights)))
+
+
+def pack_core(cfg, case_weights, *, design, field_norms=None):
+    """Regress the local mass-scaled profile amplitudes on the authenticated case design."""
+    if cfg.core is None:
+        raise ValueError("the operator configuration has no spatial core")
+    count = cfg.wide.design_count + 27
+    weights = _float_array(case_weights, (count, cfg.core.size), "core spatial proposals")
+    design = _float_array(design, (count, cfg.rank), "core parameter design")
+    if field_norms is not None:
+        norms = _float_array(field_norms, (count,), "core field norms")
+        if np.any(norms < 0):
+            raise ValueError("core field norms must be nonnegative")
+        nonzero = norms[norms > 0]
+        if nonzero.size:
+            # A zero proposal carries the weight of the weakest measured update.
+            # Common scaling of the LS objective has no effect on its solution.
+            factors = nonzero.min() / np.maximum(norms, nonzero.min())
+            design, weights = factors[:, None]*design, factors[:, None]*weights
+    return {"head": pn_wide.project(cfg.wide, weights, design=design), "eps": np.array(1.)}
+
+
+def core_candidates(cfg, case_inputs, case_weights, *, design):
+    """Compute reference-free shared heads to compare on the original nonlinear equation."""
+    uniform = pack_core(cfg, case_weights, design=design)
+    norms = core_field_norms(cfg, case_inputs, case_weights)
+    relative = pack_core(cfg, case_weights, design=design, field_norms=norms)
+    candidates = {"uniform": uniform, "relative_field": relative}
+    # The runtime checks the authenticated parameter design before calling this
+    # routine. Its leading 3^3 rows are the parameter box's tensor anchors.
+    anchor_count = 27
+    if cfg.rank < anchor_count:
+        return candidates
+    design = jnp.asarray(design)
+    target = jnp.asarray(case_weights)
+    u, s, vt = jnp.linalg.svd(design[:anchor_count], full_matrices=True)
+    if float(s[-1]) <= float(s[0]) * max(design.shape) * np.finfo(np.float64).eps:
+        return candidates
+    # Particular solution at anchors plus an unconstrained fit in their null
+    # space. Consequently every accepted full-scale anchor head reproduces its
+    # original local fit even if the mass-scaled basis changes between binaries.
+    head = vt[:anchor_count].T @ ((u.T @ target[:anchor_count]) / s[:, None])
+    if cfg.rank > anchor_count:
+        free = vt[anchor_count:].T
+        interior = design[anchor_count:]
+        delta, _, rank, _ = jnp.linalg.lstsq(interior @ free, target[anchor_count:] - interior @ head)
+        if int(rank) != free.shape[1]:
+            raise ValueError("rank-deficient core parameter design subject to the anchor constraints")
+        head = head + free @ delta
+    if not np.allclose(design[:anchor_count] @ head, target[:anchor_count],
+                       atol=1e-10*max(1., float(jnp.max(jnp.abs(target)))), rtol=1e-10):
+        raise ValueError("anchor-constrained core projection failed to reproduce its physical coefficients")
+    candidates["exact_anchors"] = {"head": np.asarray(head), "eps": np.array(1.)}
+    return candidates
+
+
+def effective_core(cfg, packed_core, inputs):
+    """Contract the shared bank using the geometry and masses of the requested binary."""
+    from . import pn_core
+    if cfg.core is None:
+        raise ValueError("the operator configuration has no spatial core")
+    values = validate_query(cfg, inputs)
+    weights = packed_core["eps"] * (branch_values(cfg, values) @ packed_core["head"])
+    return pn_core.Prefix(cfg.core, weights, values[0], values[1], geometry_for_input(cfg, values))
+
+
 def pack_stage(cfg, index, node_stages, *, design=None):
     """Form a shared readout; nodal variable-projection scales are absorbed in its rows."""
     if len(node_stages) != len(training_inputs(cfg)):
@@ -295,21 +400,30 @@ def _effective(specs, stages, branch):
 
 
 def effective_stages(cfg, stages, inputs):
-    """Physical readouts for one binary, suitable for an independent residual audit."""
-    return _effective(cfg.run.architecture.stages[:len(stages)], stages,
+    """Contract all Fourier corrections; the optional mass-scaled bank uses effective_core."""
+    corrections = stages[1:] if cfg.core is not None else stages
+    return _effective(cfg.run.architecture.stages[:len(corrections)], corrections,
                       branch_values(cfg, validate_query(cfg, inputs)))
 
 
 @lru_cache(maxsize=32)
-def _kernel(base_geometry, descriptors, rings):
+def _kernel(base_geometry, descriptors, rings, core=None):
     specs = tuple(dict(items) for items in descriptors)
+    if core is not None:
+        from . import pn_core
 
     @jax.jit
     def forward(stages, branch, q, d, x0, x1, x2):
         geometry = replace(base_geometry, bScale=0.5*d)
+        if core is not None:
+            packed, stages = stages[0], stages[1:]
+            core_weights = packed["eps"] * (branch @ packed["head"])
         effective = _effective(specs, stages, branch)
         if rings:
-            return model._multistage_meridian({"stages": effective}, x0, x1, x2, geometry, xp=jnp)
+            field = model._multistage_meridian({"stages": effective}, x0, x1, x2, geometry, xp=jnp)
+            if core is not None:
+                field += pn_core.field(core, core_weights, q, d, base_geometry, x0, x1, x2, rings=True)
+            return field
         # Include both foci in the same trunk call as the requested points.
         x0 = jnp.concatenate((x0, jnp.array([0., 0.])))
         x1 = jnp.concatenate((x1, jnp.array([0., jnp.pi])))
@@ -320,20 +434,24 @@ def _kernel(base_geometry, descriptors, rings):
                                                stage["theta"], stage, geometry, xp=jnp)
         r = coordinates.spherical_radius_from_xx(x0, x1, geometry, xp=jnp)
         u = raw / jnp.sqrt(1. + r*r)
+        if core is not None:
+            u += pn_core.field(core, core_weights, q, d, base_geometry, x0, x1, x2)
         return Prediction(u[:-2], bare_masses(target_masses(q), u[-2:], d))
     return forward
 
 
 def _predict(cfg, stages, inputs, x0, x1, phi, rings):
     values = validate_query(cfg, inputs)
-    if not 0 < len(stages) <= len(cfg.run.architecture.stages):
+    if not 0 < len(stages) <= cfg.stage_count:
         raise ValueError("prediction requires at least one saved PN stage")
-    specs = cfg.run.architecture.stages[:len(stages)]
+    specs = cfg.run.architecture.stages[:len(stages) - int(cfg.core is not None)]
     descriptors = tuple(tuple(sorted(spec.items())) for spec in specs)
     x0, x1, phi = [jnp.asarray(x, dtype=config.jax_dtype()) for x in (x0, x1, phi)]
     if x0.ndim != 1 or x0.shape != x1.shape or phi.ndim != 1:
         raise ValueError("expected radial and polar vectors of equal length and a vector of azimuths")
-    return _kernel(cfg.run.geometry, descriptors, rings)(
+    geometry = (replace(cfg.run.geometry, bScale=cfg.wide.separation/2)
+                if cfg.core is not None else cfg.run.geometry)
+    return _kernel(geometry, descriptors, rings, cfg.core)(
         stages, branch_values(cfg, values), values[0], values[1], x0, x1, phi)
 
 
@@ -375,6 +493,8 @@ def _family(cfg):
                       heavy_spin_range=list(br.heavy_spin_range), fixed_separation=br.separation,
                       degree=br.degree, joint_design="27_tensor_anchors_plus_pcg64_latin_hypercube_v1",
                       design_count=br.design_count, design_seed=br.design_seed)
+    if cfg.core is not None:
+        family.update(spatial_prefix="mass_scaled_puncture_profiles_v1", core_readout_size=cfg.core.size)
     return family
 
 
@@ -387,7 +507,9 @@ def _scientific_settings(cfg):
 
 
 def _stage_shapes(cfg, index):
-    spec = cfg.run.architecture.stages[index]
+    if cfg.core is not None and index == 0:
+        return {"head": (cfg.rank, cfg.core.size), "eps": ()}
+    spec = cfg.run.architecture.stages[index - int(cfg.core is not None)]
     return {"head": (cfg.rank, model.readout_param_size(spec)),
             "theta": (model.trunk_param_size(spec),), "eps": ()}
 
@@ -401,7 +523,7 @@ def _check_provenance(cfg, provenance):
 
 def save(cfg, path, stages, history, parent, *, source_provenance=None):
     """Save a completed shared prefix with the exact nodal design and source provenance."""
-    if not 0 < len(stages) <= len(cfg.run.architecture.stages) or len(history) != len(stages):
+    if not 0 < len(stages) <= cfg.stage_count or len(history) != len(stages):
         raise ValueError("PN checkpoint history must describe each completed stage")
     _check_provenance(cfg, source_provenance)
     if parent is not None and not _digest(parent, 64):
@@ -414,6 +536,8 @@ def save(cfg, path, stages, history, parent, *, source_provenance=None):
             "config_sha256": checkpoint.sha256(cfg.path), "base_config_sha256": checkpoint.sha256(base),
             "science_config_sha256": checkpoint.sha256(base.parent / global_opts.science_config),
             "patch_config_sha256": checkpoint.sha256(base.parent / global_opts.patch_config)}
+    if cfg.core is not None:
+        meta["core_config_sha256"] = checkpoint.sha256(cfg.core_path)
     arrays = {"metadata_json": np.frombuffer(checkpoint._json_bytes(meta), dtype=np.uint8)}
     for i, stage in enumerate(jax.device_get(stages)):
         shapes = _stage_shapes(cfg, i)
@@ -441,19 +565,23 @@ def load(cfg, path, *, for_resume=False):
                 or any(meta.get(k) != current[k] for k in ("dtype", "geometry", "template_physics", "ansatz"))):
             raise ValueError("incompatible PN domain, geometry or ansatz")
         _check_provenance(cfg, meta.get("source_provenance"))
+        if cfg.core is not None and meta.get("core_config_sha256") != checkpoint.sha256(cfg.core_path):
+            raise ValueError("incompatible mass-scaled core profile configuration")
         if for_resume and checkpoint.sha256(cfg.table_path) != meta["source_provenance"]["pn_table_sha256"]:
             raise ValueError("incompatible training momentum table for PN restart")
         count = meta.get("stage_count")
-        if (type(count) is not int or not 1 <= count <= len(cfg.run.architecture.stages)
+        if (type(count) is not int or not 1 <= count <= cfg.stage_count
                 or not isinstance(meta.get("history"), list) or len(meta["history"]) != count
                 or meta.get("parent_checkpoint_sha256") is not None and not _digest(meta["parent_checkpoint_sha256"], 64)):
             raise ValueError("invalid PN checkpoint progress or lineage")
         old = meta.get("architecture", {}).get("stages", [])
-        if len(old) < count:
+        core_count = int(cfg.core is not None)
+        if len(old) < count - core_count:
             raise ValueError("missing PN spatial architecture")
         stages, expected = [], {"metadata_json"}
         for i in range(count):
-            if not checkpoint._stage_immutable_match(old[i], cfg.run.architecture.stages[i]):
+            j = i - core_count
+            if j >= 0 and not checkpoint._stage_immutable_match(old[j], cfg.run.architecture.stages[j]):
                 raise ValueError("incompatible PN spatial architecture")
             stage = {}
             for key, shape in _stage_shapes(cfg, i).items():

@@ -76,20 +76,39 @@ def _trial_grid(base, delta, focus, focus_delta, eq):
     return jax.lax.map(score, jnp.asarray(FRACTIONS))
 
 
-def guard(cfg, index, stages, candidate, design, cases, grids):
+def guard(cfg, index, stages, candidate, design, cases, grids, *, core_stage=False):
     """Evaluate the projected update on *all* physical cases, on both nonlinear three-patch grids."""
     metrics = []
-    counts = cfg.run.global_operator.patch_counts[index]
+    grid_index = cfg.core.grid_stage - 1 if core_stage else index
+    counts = cfg.run.global_operator.patch_counts[grid_index]
+    offset = int(cfg.core is not None)
     for row, case, (run, patch) in zip(design, cases, grids, strict=True):
-        prefix = pn_model._effective(run.architecture.stages[:index], stages, row)
-        addition = pn_model._effective([run.architecture.stages[index]], [candidate], row)
-        _, grid_pair, equations = pn_fit._setup(run, patch, counts, index, case.targets, (False, True))
-        focus = pn_fit._focus_values(prefix, run.physics.zPunc)
-        extra = pn_fit._focus_values(addition, run.physics.zPunc)
-        trial = [_trial_grid(global_jax_fit._base_state(prefix, grid), global_jax_fit._base_state(addition, grid),
-                             focus, extra, eq) for grid, eq in zip(grid_pair, equations, strict=True)]
+        _, grid_pair, equations = pn_fit._setup(run, patch, counts, grid_index, case.targets, (False, True))
+        if core_stage:
+            core = pn_model.effective_core(cfg, candidate, case.inputs)
+            extra, deltas = pn_fit._core_state(core, grid_pair)
+            focus = jnp.zeros_like(extra)
+            bases = [tuple(jnp.zeros_like(a) for a in delta) for delta in deltas]
+        else:
+            prefix = pn_model._effective(run.architecture.stages[:index], stages[offset:], row)
+            addition = pn_model._effective([run.architecture.stages[index]], [candidate], row)
+            focus = pn_fit._focus_values(prefix, run.physics.zPunc)
+            bases = [global_jax_fit._base_state(prefix, grid) for grid in grid_pair]
+            if offset:
+                core = pn_model.effective_core(cfg, stages[0], case.inputs)
+                focus = focus + core.focus()
+                bases = [tuple(a + b for a, b in zip(base, core.grid_state(grid), strict=True))
+                         for base, grid in zip(bases, grid_pair, strict=True)]
+            extra = pn_fit._focus_values(addition, run.physics.zPunc)
+            deltas = [global_jax_fit._base_state(addition, grid) for grid in grid_pair]
+        trial = [_trial_grid(base, delta, focus, extra, eq)
+                 for base, delta, eq in zip(bases, deltas, equations, strict=True)]
         metrics.append(np.asarray(jax.device_get(trial)))
-    values = np.array(metrics)  # (case, train/shifted, fraction, norm/min_psi)
+    return select_fraction(candidate, np.array(metrics), protect_anchors=core_stage)
+
+
+def select_fraction(candidate, values, *, protect_anchors):
+    """Choose one shared scale from actual nonlinear train/shifted norms and minimum ψ per case."""
     norms, minimum = values[..., 0], values[..., 1]
     if not np.isfinite(norms[:, :, 0]).all() or np.any(minimum[:, :, 0] <= 0):
         raise FloatingPointError("frozen prefix fails nonlinear train/guard check")
@@ -98,12 +117,15 @@ def guard(cfg, index, stages, candidate, design, cases, grids):
     # Each binary contributes equally after division by its own initial combined norm.
     relative = norms / np.maximum(norms[:, :, :1], 1e-30)
     rms = np.sqrt(np.mean(relative**2, axis=0))
+    if protect_anchors:
+        # Protect the 27 tensor anchors, including the weak-field nonspinning binary.
+        good &= np.all(relative[:27] <= 1., axis=(0, 1))
     eligible = np.where(good & np.all(rms < 1., axis=0))[0]
     chosen = int(eligible[np.argmin(rms[0, eligible])]) if len(eligible) else 0
     candidate = {**candidate, "eps": np.array(FRACTIONS[chosen])}
     diagnostics = dict(fraction=float(FRACTIONS[chosen]), normalized_rms=rms[:, chosen].tolist(),
                        relative_worst=relative[:, :, chosen].max(axis=0).tolist(),
-                       min_psi=float(np.min(minimum[:, :, chosen])), case_count=len(cases),
+                       min_psi=float(np.min(minimum[:, :, chosen])), case_count=len(values),
                        start_norms=norms[:, :, 0].tolist(), end_norms=norms[:, :, chosen].tolist())
     return candidate, diagnostics
 
@@ -111,9 +133,12 @@ def guard(cfg, index, stages, candidate, design, cases, grids):
 def identity(cfg, table_sha):
     base = cfg.run.source_path
     opts = cfg.run.global_operator
-    return {"cfg": checkpoint.sha256(cfg.path), "base": checkpoint.sha256(base),
+    result = {"cfg": checkpoint.sha256(cfg.path), "base": checkpoint.sha256(base),
             "science": checkpoint.sha256(base.parent/opts.science_config),
             "patch": checkpoint.sha256(base.parent/opts.patch_config), "pn_table": table_sha}
+    if cfg.core_path:
+        result["core"] = checkpoint.sha256(cfg.core_path)
+    return result
 
 
 def save_partial(path, index, records, diagnostics, parent_bytes, run_identity, elapsed):
@@ -151,13 +176,14 @@ def resume_partial(cfg, path, run_identity):
         if parent_data.dtype != np.uint8 or parent_data.ndim != 1:
             raise ValueError("invalid embedded parent checkpoint")
         parent_bytes = parent_data.tobytes()
-    if index == 0:
+    prefix_count = index + int(cfg.core is not None)
+    if prefix_count == 0:
         if parent_bytes or meta["parent_sha256"] is not None:
             raise ValueError("stage one partial cannot have a previous checkpoint")
         stages, history, parent = [], [], None
     else:
         stages, previous, parent = pn_model.load(cfg, io.BytesIO(parent_bytes), for_resume=True)
-        if parent != meta["parent_sha256"] or len(stages) != index:
+        if parent != meta["parent_sha256"] or len(stages) != prefix_count:
             raise ValueError("partial training checkpoint does not match its frozen parent")
         history = previous["history"]
     return stages, history, parent, parent_bytes, records, nodes, float(meta["elapsed_seconds"])
