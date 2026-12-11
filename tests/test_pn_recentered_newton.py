@@ -16,6 +16,24 @@ from pinndorama.solvers.punctures_3d import (
 )
 
 
+def test_matched_stencil_predictor_accepts_nested_chart_bands():
+    angles = np.array([0.2, 1.3])
+    part = dict(xx0=np.array([0.2, 0.7]), xx1=np.array([0.3, 1.2]))
+    grid = dict(xx2_1d=angles, pde=part)
+    prior = np.ones((2, 2))
+    first = SimpleNamespace(geometry="same geometry", spec=SimpleNamespace(m_max=1))
+    model = SimpleNamespace(
+        patch=SimpleNamespace(previous=first),
+        frozen=SimpleNamespace(grid_state=lambda grid: (prior, 2 * prior, 3 * prior)),
+        rings=lambda x, t, phi: prior + x[:, None] + t[:, None] * np.cos(phi),
+    )
+    prepared = stage.CombinedField(model, prior_only_jets=True)
+    u, lap, boundary = prepared.grid_state(grid)
+    np.testing.assert_array_equal(u, model.rings(part["xx0"], part["xx1"], angles))
+    np.testing.assert_array_equal(lap, 2 * prior)
+    np.testing.assert_array_equal(boundary, 3 * prior)
+
+
 def test_nonlinear_source_uses_public_prediction_and_records_differentiated_primal():
     field = stage.CombinedField.__new__(stage.CombinedField)
     field.prior_only_jets = False

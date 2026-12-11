@@ -1,0 +1,12 @@
+# Strong A. Run each meridional count in a fresh local process.
+case_index = 2
+inputs = [10.0, 10.0, 0.0, 0.0, 0.9, 0.0, 0.0, -0.9]
+identity_spin = 0.9
+endpoint_power = 8
+m_max = 10
+azimuth_count = 40
+meridional_counts = [160, 256, 384, 512]
+newton_steps = 2
+evaluation_shape = [256, 256, 64]
+radius = 1e6
+reference_sha256 = "a65f202e707c7d318ee0343055d5cb8f6cf00244605f7764e4f136a94f7137d8"

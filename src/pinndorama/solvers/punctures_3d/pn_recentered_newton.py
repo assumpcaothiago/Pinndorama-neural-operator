@@ -58,6 +58,9 @@ class CombinedField:
         chart = forward.patch
         self.core = chart.previous
         self.geometry = self.core.geometry
+        if prior_only_jets:
+            # The matched stencil operates on the public sum of all trained chart bands.
+            return
         self.kernel = spatial_kernel(self.core.spec, chart.stage.spec)
         self.parameters = (
             self.core.slopes,
