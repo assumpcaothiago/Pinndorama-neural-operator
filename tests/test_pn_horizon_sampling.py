@@ -50,3 +50,15 @@ def test_per_hole_spin_order_and_quadrature():
         np.testing.assert_allclose(focused['J'], new**2 * focused['dr_ds'] * focused['sin_local'])
         neutral = coordinates.build_patch_meridian_grid(*args, shifted=shifted,inner_horizon=(light,light/2))
         np.testing.assert_array_equal(neutral['J'],baseline['J'])
+
+
+def test_core_and_fourier_stages_use_their_configured_grids():
+    directory = solver_config_dir('punctures_3d')
+    cfg = pn_model.load_config(directory/'G19_wide_horizon_core_mass_corrections.toml')
+    mass_cfg = pn_model.load_config(directory/'G17_wide_short_scale_core.toml')
+    horizon_cfg = pn_model.load_config(directory/'G18_wide_horizon_sampling.toml')
+    patch = patch_config.load(cfg.run.source_path.parent/cfg.run.global_operator.patch_config)
+    case = pn_inputs.PNCase((10.,10.,0.,0.,.9,0.,0.,-.9),.034,.001)
+    assert pn_train._case_grid(cfg, patch, case) == pn_train._case_grid(horizon_cfg, patch, case)
+    assert pn_train._case_grid(cfg, patch, case, fourier=True) == pn_train._case_grid(mass_cfg, patch, case)
+    assert pn_train._case_grid(horizon_cfg, patch, case, fourier=True) == pn_train._case_grid(horizon_cfg, patch, case)

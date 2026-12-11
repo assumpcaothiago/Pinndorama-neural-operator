@@ -11,12 +11,12 @@ from ..punctures_3d_multipatch import config as patch_config
 from . import checkpoint, config, pn_fit, pn_inputs, pn_model, pn_wide_fit
 
 
-def _case_grid(cfg, patch, case):
-    """Use the core's sampling contract for its shared guard and all subsequent corrections."""
+def _case_grid(cfg, patch, case, *, fourier=False):
+    """Use the grid selected for the active stage's fit and shared guard."""
     run, patch = pn_inputs.case_configs(cfg.run, patch, case)
     if cfg.core is not None:
         from . import pn_core
-        patch = pn_core.sampling_patch(cfg.core, patch, case)
+        patch = pn_core.sampling_patch(cfg.core, patch, case, fourier=fourier)
     return run, patch
 
 
@@ -83,6 +83,8 @@ def train(cfg, *, output_dir, resume_checkpoint=None, stop_after_stage=None):
         parent = pn_model.save(cfg, path, stages, history, None, source_provenance=provenance)
         parent_bytes = path.read_bytes()
         print(f"completed_stage=1 sha256={parent}", flush=True)
+    if cfg.core and cfg.core.fourier_sampling is not None:
+        case_grids = [_case_grid(cfg, patch, case, fourier=True) for case in cases]
     for index in range(len(stages) - offset, limit - offset):
         stage_number = index + offset + 1
         started = perf_counter()

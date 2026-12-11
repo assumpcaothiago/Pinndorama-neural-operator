@@ -1,0 +1,14 @@
+# Five near-puncture solid harmonics plus shorter scales for the monopole and spin quadrupole.
+schema_version = 2
+axis = "orbital_angular_momentum_y"
+multipoles = [0, 2, 1, 4]
+dipole_axes = ["x", "z"]
+width_min_over_target_mass = 0.03
+width_max_over_target_mass = 3.0
+width_count = 10
+short_widths_over_target_mass = [0.012, 0.025, 0.075, 0.20]
+sampling = "single_hole_horizon"
+fourier_sampling = "mass_scaled"
+reference_target_mass_ratio = 1.2413793103448276
+grid_stage = 4
+max_iterations = 50

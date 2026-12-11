@@ -29,6 +29,7 @@ class CoreSpec:
     short_widths_over_mass: tuple[float, ...] = ()
     reference_target_mass_ratio: float | None = None
     sample_horizon: bool = False
+    fourier_sampling: str | None = None
 
     @property
     def size(self):
@@ -47,13 +48,16 @@ def load_config(path):
                 "width_max_over_target_mass", "width_count", "grid_stage", "max_iterations"}
     if version == 2:
         required.update({"short_widths_over_target_mass", "dipole_axes", "sampling", "reference_target_mass_ratio"})
-    config._exact_keys(raw, section="aligned PN core bank", required=required)
+    config._exact_keys(raw, section="aligned PN core bank", required=required,
+                       optional={"fourier_sampling"} if version == 2 else set())
     degrees = [0, 2] if version == 1 else [0, 2, 1, 4]
     if raw["axis"] != "orbital_angular_momentum_y" or raw["multipoles"] != degrees:
         raise ValueError("unexpected core axis or multipole layout")
     extra, qref = (), None
     if version == 2:
-        if raw["dipole_axes"] != ["x", "z"] or raw["sampling"] not in ("mass_scaled", "single_hole_horizon"):
+        samplings = ("mass_scaled", "single_hole_horizon")
+        if (raw["dipole_axes"] != ["x", "z"] or raw["sampling"] not in samplings
+                or raw.get("fourier_sampling", raw["sampling"]) not in samplings):
             raise ValueError("expected orbital-plane x,z dipoles and an explicit puncture sampling rule")
         widths = raw["short_widths_over_target_mass"]
         if (not isinstance(widths, list) or not widths or any(type(w) not in (int, float) for w in widths)
@@ -70,7 +74,8 @@ def load_config(path):
         if type(raw[key]) is not int or raw[key] < 1:
             raise ValueError(f"{key} must be a positive integer")
     return CoreSpec(tuple(np.geomspace(lo, hi, raw["width_count"])), raw["grid_stage"],
-                    raw["max_iterations"], extra, qref, raw.get("sampling") == "single_hole_horizon")
+                    raw["max_iterations"], extra, qref, raw.get("sampling") == "single_hole_horizon",
+                    raw.get("fourier_sampling"))
 
 
 def single_hole_horizon_radius(mass, chi):
@@ -80,13 +85,16 @@ def single_hole_horizon_radius(mass, chi):
     return .5*mass*np.sqrt((1-abs(chi))*(1+abs(chi)))
 
 
-def sampling_patch(spec, patch, case):
-    """Apply the core configuration's three-patch sampling rule to this binary."""
+def sampling_patch(spec, patch, case, *, fourier=False):
+    """Apply the configured core or Fourier quadrature to this binary."""
     if spec.reference_target_mass_ratio is None:
         return patch
     from . import global_sampling, pn_spatial_control
     scaled = pn_spatial_control.sampling_patch(patch, case, spec.reference_target_mass_ratio, "mass_scaled")
-    if not spec.sample_horizon:
+    use_horizon = spec.sample_horizon
+    if fourier and spec.fourier_sampling is not None:
+        use_horizon = spec.fourier_sampling == "single_hole_horizon"
+    if not use_horizon:
         return scaled
     # NRPyPN inputs list the light spin first, while the positive-z chart is heavy.
     heavy, light = case.targets
