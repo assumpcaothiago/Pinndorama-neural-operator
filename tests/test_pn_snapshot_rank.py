@@ -1,7 +1,12 @@
+from dataclasses import dataclass, replace
+from types import SimpleNamespace
+
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from pinndorama.solvers.punctures_3d import pn_snapshot_branch as branch, pn_snapshot_rank as rank
+from pinndorama.solvers.punctures_3d import config, pn_patch_student as patch, pn_snapshot_charts as charts
 
 
 def test_additional_band_extends_the_frozen_span_and_uses_only_training_rows():
@@ -23,3 +28,30 @@ def test_additional_band_extends_the_frozen_span_and_uses_only_training_rows():
     np.testing.assert_array_equal(rank.next_band(gram,train,first), extra)
     with pytest.raises(AssertionError):
         rank.next_band(gram,train,first*1.05)
+
+
+def test_unequal_chart_resolutions_preserve_both_readouts_and_their_shared_azimuth():
+    config.enable_jax_x64()
+    rng = np.random.default_rng(94)
+    spec = charts.Spec(8, 6, 2, 16, 12, .1, .025, 1e-6)
+    fine = replace(spec, radial_count=12, polar_count=9, outer_taper_count=8)
+    units, radii = np.array([.01, .002, .25]), np.array([2., 2., 1000.])
+    first, second = (charts.Stage(s, radii, units, rng.normal(size=s.shape)) for s in (fine, spec))
+    joint = rank.join_charts(first, second)
+    amp = rng.normal(size=48)
+    scales = (None, None, None, jnp.array([5., -5., 0.]), patch.Windows(1., 2., 1., 2.))
+    geo = config.Geometry(1000., 5., .2)
+    x, t = np.array([.001, .01, .2]), np.array([0., .9, 1.5])
+    base = SimpleNamespace(spec=None, geometry=geo, scales=scales, modes=lambda x, t: jnp.zeros((len(x), 5)))
+
+    @dataclass
+    class Query:
+        patch: object
+
+    got = joint.prepare(Query(base), amp).patch.modes(x, t)
+    for i, xyz in enumerate(patch._xyz(x, t, geo)):
+        expected = first.raw(xyz, scales) @ amp[:24] + second.raw(xyz, scales) @ amp[24:]
+        np.testing.assert_allclose(joint.raw(xyz, scales) @ amp, expected, atol=1e-13)
+        np.testing.assert_allclose(got[i], expected / np.sqrt(1 + xyz @ xyz), atol=1e-13)
+    with pytest.raises(ValueError, match="tapers"):
+        rank.join_charts(first, replace(second, spec=replace(spec, outer_taper_count=7)))

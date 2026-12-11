@@ -1,6 +1,7 @@
 """Score the three saved 10,000-binary forward stages on authenticated open fields and equations."""
 
 import argparse
+import json
 from pathlib import Path
 import tomllib
 
@@ -129,9 +130,10 @@ def run(args):
     if args.fourth_stage_dir is not None:
         stages = {k: stages[k] for k in ("stage_03", "stage_04")}
         history = {k: history[k] for k in stages}
-    joint = None
+    from . import pn_snapshot_rank
+    pairs = {}
+    pair_dirs = {}
     if args.second_band_dir is not None:
-        from . import pn_snapshot_rank
         if args.fourth_stage_dir is not None:
             raise ValueError("evaluate each candidate against its trained prefix separately")
         name = "stage_03"
@@ -139,9 +141,35 @@ def run(args):
         pack, spatial = stages[name]
         combined, tail, charts, hashes = pn_snapshot_rank.load_chart_pair(
             cfg, parent, net, net_meta, directory/"full.npz", directory/"chart.npz", spatial, args.second_band_dir)
-        joint = combined, tail[1], charts
+        pairs["second_band"] = name, combined, tail[1], charts
+        pair_dirs["second_band"] = args.second_band_dir
         stages = {name: (pack, spatial)}
         history = {name: history[name], "second_band": dict(history[name], **hashes)}
+    for directory in args.composition_dir:
+        name = directory.name
+        pair_name = name + "_48"
+        if name in history or pair_name in history:
+            raise ValueError("duplicate composition name")
+        record = json.loads((directory / "composition.json").read_text())
+        weights = ("full.npz", "chart.npz", "second/checkpoint.npz", "second/full.npz", "second/chart.npz")
+        if (record["sources"]["trained_head"] != history["stage_03"]["head_sha256"]
+                or record["sources"]["trained_chart"] != history["stage_03"]["chart_sha256"]
+                or set(record["weights"]) != set(weights)
+                or any(checkpoint.sha256(directory / fil) != record["weights"][fil] for fil in weights)):
+            raise ValueError("composition weights or training prefix mismatch")
+        head, chart = directory / "full.npz", directory / "chart.npz"
+        pack, stage_meta = pn_snapshot_sensors.read(head, cfg, parent, args.decoder)
+        if stage_meta["target_sha256"] != target_sha or stage_meta["extra_table_sha256"] != extra_sha:
+            raise ValueError("composed first head uses different equation data")
+        spatial = pn_snapshot_charts.load(cfg, parent, args.decoder, head, chart)
+        combined, tail, charts, hashes = pn_snapshot_rank.load_chart_pair(
+            cfg, parent, net, net_meta, head, chart, spatial, directory / "second")
+        stages[name] = pack, spatial
+        stage_directories[name] = directory
+        history[name] = dict(head_sha256=record["weights"]["full.npz"], chart_sha256=record["weights"]["chart.npz"])
+        pairs[pair_name] = name, combined, tail[1], charts
+        pair_dirs[pair_name] = directory / "second"
+        history[pair_name] = dict(history[name], **hashes)
     patch = patch_config.load(cfg.run.source_path.parent / cfg.run.global_operator.patch_config)
     scores = {}
     for rec in plan["reference"]:
@@ -158,10 +186,9 @@ def run(args):
         run_cfg, region = pn_inputs.case_configs(cfg.run, patch, case, bare)
         predictions = {k: pn_snapshot_sensors.prepare(cfg, parent, net, pack, case.inputs, "conditioned", spatial)
                        for k, (pack, spatial) in stages.items()}
-        if joint is not None:
-            combined, tail_head, joint_chart = joint
-            predictions["second_band"] = pn_snapshot_rank.prepare(
-                cfg, parent, combined, stages["stage_03"][0], tail_head, case.inputs, joint_chart)
+        for label, (name_first, combined, tail_head, joint_chart) in pairs.items():
+            predictions[label] = pn_snapshot_rank.prepare(
+                cfg, parent, combined, stages[name_first][0], tail_head, case.inputs, joint_chart)
         for dims in [plan["grid"]] + ([plan["fine_grid"]] if rec["refined_grid"] else []):
             native = pn_score.build_evaluation_grid_3d(*dims, run_cfg, plan["radius"])
             grid = jax_c06_control._regional_grid(native, run_cfg.geometry)
@@ -189,10 +216,10 @@ def run(args):
                 "--spin-panel", args.inputs / "pn_spin_faces96.json", "--excluded-table", args.inputs / "pn_eval.json",
                 "--output-dir", args.output_dir / stage]
         pn_snapshot_audit.main(list(map(str, opts)))
-        if joint is not None:
-            opts[-1] = args.output_dir / "second_band"
-            opts.extend(("--second-band-dir", args.second_band_dir))
-            pn_snapshot_audit.main(list(map(str, opts)))
+        for label, (name_first, _, _, _) in pairs.items():
+            if name_first == stage:
+                opts_pair = opts[:-1] + [args.output_dir / label, "--second-band-dir", pair_dirs[label]]
+                pn_snapshot_audit.main(list(map(str, opts_pair)))
     atomic_json(args.output_dir / "summary.json", dict(stages=history, scores=scores,
         original_table_sha256=checkpoint.sha256(cfg.table_path), extra_table_sha256=checkpoint.sha256(args.extra_table),
         frozen_parent_sha256=parent.sha256, decoder_sha256=checkpoint.sha256(args.decoder),
@@ -207,6 +234,8 @@ def main(argv=None):
         p.add_argument("--" + key, type=Path, required=True)
     p.add_argument("--fourth-stage-dir", type=Path, help="score the fourth stage against the frozen third stage")
     p.add_argument("--second-band-dir", type=Path, help="score the additional 24 spatial modes against stage three")
+    p.add_argument("--composition-dir", type=Path, action="append", default=[],
+                   help="score both the 24- and 48-mode forward fields in an authenticated composition")
     args = p.parse_args(argv)
     config.enable_jax_x64()
     run(args)

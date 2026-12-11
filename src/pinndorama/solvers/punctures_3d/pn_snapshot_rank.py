@@ -1,7 +1,7 @@
 """Train and combine a second 24-mode POD correction while preserving the first band."""
 
 import argparse
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 
@@ -46,6 +46,30 @@ def load_pair(cfg, parent, first_net, first_info, tail_path, head_path):
     return replace(first_net, modes=combined), (tail, heads)
 
 
+@dataclass(frozen=True)
+class SeparateChartBands:
+    """Two shared-azimuth chart restrictions with independent meridional spline grids."""
+    first: object
+    second: object
+
+    def raw(self, xyz, scales):
+        return jnp.concatenate((self.first.raw(xyz, scales), self.second.raw(xyz, scales)), axis=-1)
+
+    def prepare(self, predictor, amplitudes):
+        a, b = jnp.split(amplitudes, 2)
+        return self.second.prepare(self.first.prepare(predictor, a), b)
+
+
+def join_charts(first, second):
+    if (not np.array_equal(first.units, second.units) or not np.array_equal(first.radii, second.radii)
+            or first.spec.taper_count != second.spec.taper_count
+            or first.spec.azimuthal_degree != second.spec.azimuthal_degree):
+        raise ValueError("spatial bands use different physical charts, tapers or Fourier orders")
+    if first.spec == second.spec:
+        return replace(first, weights=np.concatenate((first.weights, second.weights), axis=-1))
+    return SeparateChartBands(first, second)
+
+
 def load_chart_pair(cfg, parent, net, info, prefix_head, prefix_chart, stage, directory):
     """Bind a second spatial decoder and readout to the exact frozen first-band field."""
     from . import pn_snapshot_charts
@@ -59,10 +83,7 @@ def load_chart_pair(cfg, parent, net, info, prefix_head, prefix_chart, stage, di
             or meta.get("first_chart_sha256") != checkpoint.sha256(prefix_chart)):
         raise ValueError("second band was trained for a different first-band checkpoint")
     other = pn_snapshot_charts.load(cfg, parent, second, head, chart)
-    if (stage.spec != other.spec or not np.array_equal(stage.units, other.units)
-            or not np.array_equal(stage.radii, other.radii)):
-        raise ValueError("spatial bands use different charts")
-    joint = replace(stage, weights=np.concatenate((stage.weights, other.weights), axis=-1))
+    joint = join_charts(stage, other)
     digests = {k: checkpoint.sha256(path) for k,path in
                (("tail_decoder",second),("tail_head",head),("tail_chart",chart))}
     return combined, tail, joint, digests
