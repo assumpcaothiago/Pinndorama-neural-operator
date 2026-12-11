@@ -1,0 +1,20 @@
+identity_spin = 0.9
+endpoint_power = 8
+m_max = 10
+meridional_counts = [160, 256, 384]
+azimuth_count = 40
+newton_steps = 2
+audit_shape = [117, 113, 37]
+audit_offsets = [0.37, 0.68, 0.19]
+evaluation_shape = [256, 256, 64]
+radius = 1e6
+
+[case.strong_a]
+table = "pn_eval.json"
+index = 2
+references = ["cornerA84_tol1e9", "cornerA96_tol1e9"]
+
+[case.same_sign_face]
+table = "pn_spin_faces96.json"
+index = 8
+references = ["openface8_60", "openface8_72"]
