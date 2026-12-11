@@ -1,0 +1,4 @@
+# Offline field corrections to a frozen PN operator on native cell centers.
+m_max = 10
+base = [96, 96, 32]
+fine = [160, 160, 40]
