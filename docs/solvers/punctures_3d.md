@@ -305,3 +305,24 @@ python -m pinndorama.solvers.punctures_3d.pn_aligned_head \
 ```
 
 During training the scalar target for each binary equates the outer flux to the integrated Hamiltonian source, recomputing both bare masses as the scale varies. The validation table contains 32 independent parameter tuples and uses a finer spatial integration rule. The checkpoint evaluates the learned scale directly. Add `--aligned-head "$aligned/output/checkpoint_final.npz"` to the `pn_score` command above to compare both the frozen parent and the four-input model to a matching aligned-spin reference. The independent `pn_flux_audit` module also accepts the G13 config, parent checkpoint, PN table, case index and output path as in the residual audit, with a single case index per call.
+
+### Wide aligned-spin field operator
+
+G15 takes target mass ratio, signed light-hole spin and signed heavy-hole spin. The spins are parallel or antiparallel to the orbital angular momentum. The training domain is `1 ≤ q ≤ 10` and `−0.9 ≤ χ ≤ 0.9` independently for each hole, with full separation fixed at 10 total target masses. The trainer projects per-binary nonlinear equation updates into a shared branch and checks its predicted field against the equation on all 283 training binaries before freezing each stage. Independent TwoPunctures runs provide field and bare-mass evaluation data.
+
+From the repository root, set `pn_checkout` to the local checkout of the pinned NRPyPN revision and `coords` to a three-column native-coordinate text file. The output includes the regular field and both derived bare masses, heavy first.
+
+```bash
+export PYTHONPATH=src JAX_ENABLE_X64=true
+cfg=configs/punctures_3d/G15_wide_aligned.toml
+run=runs/gwj/GWJ-038
+python -m pinndorama.solvers.punctures_3d.pn_inputs \
+  --config "$cfg" --nrpypn-checkout "$pn_checkout" --output "$run/pn_train.json"
+python -m pinndorama.solvers.punctures_3d.train \
+  --config "$cfg" --output-dir "$run/wide_output"
+python -m pinndorama.reproducibility.evaluate punctures-3d \
+  --config "$cfg" --checkpoint "$run/wide_output/checkpoint_final.npz" \
+  --pn-inputs 4 0.45 -0.6 --coords "$coords" --output "$run/wide_field.txt"
+```
+
+For a partial allocation, pass `--resume-checkpoint "$run/wide_output/checkpoint_partial.npz"` to the same training command. This archive contains the accepted prefix and the completed proposals of the active stage. For a per-stage accuracy comparison, select `checkpoint_stage_NN.npz`. The files ending in `_proposals.npz` are training archives.
