@@ -134,3 +134,43 @@ def test_coupled_modes_and_mass_schur_match_one_augmented_dense_solve():
     assert np.linalg.norm(field-expected[:-2])/np.linalg.norm(field) < 3e-9
     np.testing.assert_allclose(condition, np.linalg.cond(np.eye(2)-dm_du@focus_columns[:, 1:]), rtol=3e-12)
     np.testing.assert_allclose(d_target_dm@dm+d_target_du@focal@field, 0., rtol=0, atol=3e-13)
+
+
+def test_second_native_step_uses_accumulated_stencil_and_closed_masses(monkeypatch):
+    from types import SimpleNamespace
+
+    from pinndorama._paths import solver_config_dir
+    from pinndorama.solvers.punctures_3d import pn_inputs, pn_model, pn_newton_teacher as teacher
+
+    cfg = pn_model.load_config(solver_config_dir("punctures_3d")/"G23_wide_signed_spin_orbit.toml")
+    case = pn_inputs.PNCase((4., 10., 0., 0., .21, 0., 0., -.36), .08, .001)
+    separation = case.inputs[1]
+    grid, h0, h1, _ = _fixture()
+    phi = -np.pi + 2*np.pi*(np.arange(9)+.5)/9
+    grid["xx2_1d"] = phi
+    n = len(grid["pde"]["k00"])
+    rng = np.random.default_rng(150969)
+    green = rng.uniform(.15, .7, (n, 2))
+    source = (.4+rng.uniform(.01, .2, (n, 1)))*(1+.2*np.sin(phi)+.1*np.cos(2*phi))
+    grid["src_3d"] = source
+    u = np.zeros_like(source)
+    base_focus = np.array([.05, .03])
+    base_mass = np.asarray(pn_model.bare_masses(case.targets, base_focus, separation))
+    prepared = SimpleNamespace(geometry=cfg.run.geometry, focus=lambda:base_focus, masses=lambda:base_mass)
+    monkeypatch.setattr(teacher.pn_signed_spin_orbit, "prepare", lambda *args: prepared)
+    boundary = np.zeros((5, len(phi)))
+    monkeypatch.setattr(teacher, "_parent_data", lambda *args: (grid, u, u.copy(), boundary, source, green))
+    args = (cfg, None, case, [4, 5, 9], 2)
+    stages = list(teacher.iterates(*args, 2))
+    np.testing.assert_array_equal(teacher.solve(*args)[2], stages[0][2])
+    for k, (x, t, raw, record) in enumerate(stages):
+        lap, bc, du = _stencil(grid, h0, h1, raw)
+        focus = base_focus + teacher.focal_response(raw[None], x, t, cfg.run.geometry)[:, 0]
+        m = np.asarray(pn_model.bare_masses(case.targets, focus, separation))
+        residual = lap + source/(1+du+(green@m)[:, None])**7
+        np.testing.assert_allclose(record["bare_after"], m, rtol=2e-14)
+        np.testing.assert_allclose(record["nonlinear_JR_H_rms_after"], np.sqrt(np.mean(residual**2)), atol=5e-14)
+        np.testing.assert_allclose(record["robin_rms_after"], np.sqrt(np.mean(bc**2)), atol=2e-14)
+        if k:
+            np.testing.assert_allclose(record["bare_before"], stages[0][3]["bare_after"], rtol=0., atol=0.)
+            np.testing.assert_allclose(record["nonlinear_JR_H_rms_before"], stages[0][3]["nonlinear_JR_H_rms_after"], atol=1e-15)

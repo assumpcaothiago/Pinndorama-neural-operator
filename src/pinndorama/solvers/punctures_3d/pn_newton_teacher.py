@@ -57,7 +57,10 @@ def mass_response(closure_jacobian, focus_columns):
     return dm, float(np.linalg.cond(schur))
 
 
-def solve(cfg, state, case, shape, m_max):
+def iterates(cfg, state, case, shape, m_max, count):
+    """Yield cumulative native fields while carrying the exact discrete actions of accepted increments."""
+    if count not in (1, 2):
+        raise ValueError("expected one or two native Newton steps")
     col = cfg.run.collocation
     bounds = [(col.xx0_min, col.xx0_max), (col.xx1_min, col.xx1_max), (col.xx2_min, col.xx2_max)]
     if not np.allclose(bounds, [(0., 1.), (0., np.pi), (-np.pi, np.pi)], rtol=0, atol=1e-14):
@@ -67,10 +70,27 @@ def solve(cfg, state, case, shape, m_max):
     base_focus = np.asarray(prepared.focus())
     masses = np.asarray(prepared.masses())
     targets, separation = np.asarray(case.targets), case.inputs[1]
-    jac = np.asarray(jax.jacfwd(pn_model.bare_masses, 1)(targets, base_focus, separation))
     run = replace(cfg.run, geometry=prepared.geometry,
                   physics=replace(cfg.run.physics, **case.source_parameters(masses)))
     grid, u, lap, boundary, coefficient, green = _parent_data(run, prepared, (x, t, phi))
+    total_raw = None
+    for step in range(count):
+        raw, du, delta_lap, final_robin, delta_focus, corrected_masses, diagnostics = _step(
+            x, t, phi, run.geometry, grid, u, lap, boundary, coefficient, green,
+            targets, separation, base_focus, masses, m_max)
+        total_raw = raw if total_raw is None else total_raw + raw
+        yield x, t, total_raw, diagnostics
+        if step + 1 < count:
+            u = u + du
+            lap = lap + delta_lap
+            boundary = final_robin
+            base_focus = base_focus + delta_focus
+            masses = corrected_masses
+
+
+def _step(x, t, phi, geometry, grid, u, lap, boundary, coefficient, green,
+          targets, separation, base_focus, masses, m_max):
+    jac = np.asarray(jax.jacfwd(pn_model.bare_masses, 1)(targets, base_focus, separation))
     psi = 1.0 + (green @ masses)[:, None] + u
     if not np.isfinite(psi).all() or np.min(psi) <= 0:
         raise ValueError("nonphysical initial conformal factor")
@@ -86,7 +106,7 @@ def solve(cfg, state, case, shape, m_max):
     modes, linear_columns, robin_columns, history = solve_modes(
         grid, x[1]-x[0], t[1]-t[0], reaction, rhs, robin_rhs, m_max,
     )
-    focal = focal_response(modes, x, t, run.geometry)
+    focal = focal_response(modes, x, t, geometry)
     dm, condition = mass_response(jac, focal)
     combination = np.r_[1., dm]
     raw = np.einsum("c,cmij->mij", combination, modes)
@@ -114,7 +134,12 @@ def solve(cfg, state, case, shape, m_max):
         linear_JR_H_rms_after=rms(linear_residual), robin_rms_before=rms(boundary),
         robin_rms_after=rms(final_robin), min_corrected_psi=float(np.min(psi + dpsi)),
     )
-    return x, t, raw, diagnostics
+    return raw, du, delta_lap, final_robin, delta_focus, corrected_masses, diagnostics
+
+
+def solve(cfg, state, case, shape, m_max):
+    """Preserve the single-step GWJ-058 interface and checkpoint schema."""
+    return next(iterates(cfg, state, case, shape, m_max, 1))
 
 
 def main(argv=None):
