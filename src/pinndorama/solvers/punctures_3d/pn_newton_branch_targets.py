@@ -1,7 +1,10 @@
-"""Generate the prescribed GWJ-060 equation-derived targets with one frozen G23 process."""
+"""Generate equation-derived targets on the selected or complete G23 training design."""
 import argparse
 import json
+import os
 from pathlib import Path
+import shutil
+import tempfile
 from time import monotonic
 import tomllib
 
@@ -20,10 +23,15 @@ def _generate(cfg, parent, case, index, settings_path, settings, size, path):
                     stage_count=1, grid_shape=shape, m_max=m_max)
     if path.exists():
         with np.load(path, allow_pickle=False) as f:
+            if set(f.files) != {"metadata_json", "xx0", "xx1", "raw_modes"} or f["metadata_json"].dtype != np.uint8:
+                raise ValueError(f"invalid cached teacher arrays at {path}")
             info = json.loads(bytes(f["metadata_json"]))
             if any(info.get(k) != v for k, v in expected.items()):
                 raise ValueError(f"cached teacher has incompatible identity at {path}")
             n0, n1, _ = shape
+            for key, count, extent in (("xx0", n0, 1.), ("xx1", n1, np.pi)):
+                axis = pn_model._float_array(f[key], (count,), key)
+                np.testing.assert_allclose(axis, (np.arange(count)+.5)*extent/count, rtol=0, atol=2e-15)
             pn_model._float_array(f["raw_modes"], (2*m_max+1, n0+1, n1), "raw_modes")
         return checkpoint.sha256(path)
     start = monotonic()
@@ -36,6 +44,39 @@ def _generate(cfg, parent, case, index, settings_path, settings, size, path):
     return digest
 
 
+def _complete_design(cfg, parent, cases, args, settings):
+    if len(cases) != 283:
+        raise ValueError("the complete G23 design requires 283 training binaries")
+    if args.reuse_dir is not None and not args.reuse_dir.is_dir():
+        raise ValueError(f"missing reuse directory {args.reuse_dir}")
+    start = monotonic()
+    records = []
+    for index, case in enumerate(cases):
+        destination = args.output_dir/f"node_{index:04d}.npz"
+        source = args.reuse_dir/destination.name if args.reuse_dir is not None else None
+        source_hash = None
+        if source is not None and source.is_file():
+            source_hash = _generate(cfg, parent, case, index, args.settings, settings, "base", source)
+            if not destination.exists():
+                with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as stream:
+                    temporary = Path(stream.name)
+                try:
+                    shutil.copyfile(source, temporary)
+                    if checkpoint.sha256(temporary) != source_hash:
+                        raise ValueError(f"teacher changed while copying {source}")
+                    os.replace(temporary, destination)
+                finally:
+                    temporary.unlink(missing_ok=True)
+        digest = _generate(cfg, parent, case, index, args.settings, settings, "base", destination)
+        if source_hash is not None and source_hash != digest:
+            raise ValueError(f"two distinct teachers at index {index}")
+        records.append(dict(index=index, inputs=case.inputs, sha256=digest, reused=source_hash is not None))
+        print(f"verified {index+1}/{len(cases)} elapsed={monotonic()-start:.2f}s", flush=True)
+    atomic_json(args.output_dir/"manifest.json", dict(config_sha256=checkpoint.sha256(cfg.path),
+                parent_sha256=parent.sha256, pn_table_sha256=checkpoint.sha256(cfg.table_path),
+                settings_sha256=checkpoint.sha256(args.settings), cases=records, elapsed_seconds=monotonic()-start))
+
+
 def generate(args):
     cfg = pn_model.load_config(args.config)
     parent = pn_signed_spin_orbit.read(cfg, args.parent_checkpoint, for_training=True)
@@ -46,9 +87,14 @@ def generate(args):
     if settings != dict(m_max=10, base=[96, 96, 32], fine=[160, 160, 40]):
         raise ValueError("unexpected diagnostic teacher resolution or azimuthal bandwidth")
     cases, _ = pn_model.load_training_table(cfg)
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    if args.all_training:
+        _complete_design(cfg, parent, cases, args, settings)
+        return
+    if args.reuse_dir is not None:
+        raise ValueError("--reuse-dir requires --all-training")
     plan = pn_newton_branch_train._plan(cfg)
     indices = [r["index"] for r in plan]
-    args.output_dir.mkdir(parents=True, exist_ok=True)
     extras = args.output_dir/"resolution"
     extras.mkdir(exist_ok=True)
     # A spinning, independent weak training row checks resolution where maximin omits low spins.
@@ -93,6 +139,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("config", "parent-checkpoint", "settings", "output-dir"):
         parser.add_argument("--"+key, type=Path, required=True)
+    parser.add_argument("--all-training", action="store_true", help="generate a base target at each original training row")
+    parser.add_argument("--reuse-dir", type=Path, help="verify and copy matching base targets from an earlier fit")
     generate(parser.parse_args(argv))
 
 
