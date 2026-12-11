@@ -98,3 +98,27 @@ def test_retrained_head_uses_physical_rotation_of_identical_subspaces(tmp_path):
     result = device.align_branch(tmp_path/"src.npz", tmp_path/"new.npz", tmp_path/"metric.npz")
     np.testing.assert_allclose(result["learned_head"] @ (mix.T @ s),
                                head @ ((mix @ rotation).T @ s), rtol=1e-12, atol=2e-14)
+
+
+def test_additive_radial_layout_preserves_each_original_chart_and_polar_block():
+    from dataclasses import replace
+    from pinndorama.solvers.punctures_3d import pn_patch_student as patch, pn_snapshot_radial as radial
+
+    rng = np.random.default_rng(272)
+    old = patch.Trunk(1, 3, 2, 6, 4, 6, .22, 36.)
+    add = replace(old, n_core=4, n_outer=0)
+    for m in range(old.m_max+1):
+        dims = [radial.layout(spec, m) for spec in (old, add)]
+        x, y = [rng.normal(size=(3*sum(k*n for k, n in parts), 2, 5)) for parts in dims]
+        y[~radial.active_columns(dims[1])] = 0.
+        combined = radial.joined(x,y,old,add,m).reshape(3,-1,2,5)
+        i = j = k = 0
+        for (nk,nr), (_,nb) in zip(*dims, strict=True):
+            shape = (3,nk,-1,2,5)
+            block = combined[:,k:k+nk*(nr+nb-1)].reshape(shape)
+            preserved = np.concatenate((block[:,:,:old.n_core+1],block[:,:,old.n_core+nb:]),axis=2)
+            assert np.array_equal(preserved, x.reshape(3,-1,2,5)[:,i:i+nk*nr].reshape(shape))
+            assert np.array_equal(block[:,:,old.n_core+1:old.n_core+nb],y.reshape(3,-1,2,5)[:,j:j+nk*nb].reshape(shape)[:,:,1:])
+            i += nk*nr
+            j += nk*nb
+            k += nk*(nr+nb-1)
