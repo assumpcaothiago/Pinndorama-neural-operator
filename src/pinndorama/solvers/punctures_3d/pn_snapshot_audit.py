@@ -31,7 +31,7 @@ def cylindrical_ops(raw, rz, harmonic):
     return val*inv, lap, robin
 
 
-def spatial(net, cfg, case, grid):
+def spatial(net, cfg, case, grid, extra_stage=None):
     scales = patch.chart_scales(cfg, case, "stock")
     template = patch._template(net.spec)
     params = {**template, "c06_w": net.slopes, "c06_b": net.offsets}
@@ -40,8 +40,12 @@ def spatial(net, cfg, case, grid):
     def raw(rz):
         xyz = jnp.array([rz[0], 0., rz[1]])
         f = patch._features(params, xyz, scales, nk, net.spec.m_max)
-        return jnp.concatenate([jnp.tensordot(patch.basis._columns(params, m, "cos", f, 1.), jnp.asarray(w),
+        value = jnp.concatenate([jnp.tensordot(patch.basis._columns(params, m, "cos", f, 1.), jnp.asarray(w),
                                               axes=1) for m, w in enumerate(net.modes)])
+        if extra_stage is not None:
+            delta = extra_stage.raw(xyz, scales)
+            value = value.at[:delta.shape[0]].add(delta)
+        return value
     kernel = jax.jit(jax.vmap(lambda rz: cylindrical_ops(raw, rz, harmonic)))
     geometry = pn_model.geometry_for_input(cfg, case.inputs)
     def evaluate(part):
@@ -68,7 +72,7 @@ def amplitudes(cfg, parent, net, heads, row, base):
     return result
 
 
-def evaluate_panel(cfg, parent, net, heads, table, excluded, kind, operators=None):
+def evaluate_panel(cfg, parent, net, heads, table, excluded, kind, operators=None, extra_stage=None):
     cases, source = pn_inputs.load_table(table)
     rows = np.array([c.inputs for c in cases])
     panel._verify_design(cfg, rows, kind)
@@ -84,7 +88,7 @@ def evaluate_panel(cfg, parent, net, heads, table, excluded, kind, operators=Non
         grid = multistage._precompute_3d_grid_system(*axes, xx0_max=1., geometry=run.geometry,
                                                      physics=run.physics, loss_cfg=run.loss)
         if operators is None:
-            operators = spatial(net, cfg, c, grid)
+            operators = spatial(net, cfg, c, grid, extra_stage)
         frozen = tuple(np.asarray(v) for v in base.grid_state(grid))
         src, green = audit._cartesian_source(grid, run)
         def norm(state, focus):
@@ -110,6 +114,7 @@ def main(argv=None):
     for key in ("config", "parent-checkpoint", "decoder", "sensor-head", "mass-ratio-panel", "spin-panel",
                 "excluded-table", "output-dir"):
         p.add_argument("--"+key, type=Path, required=True)
+    p.add_argument("--overlap-stage", type=Path)
     args = p.parse_args(argv)
     cfg = pn_model.load_config(args.config)
     parent = pn_signed_spin_orbit.read(cfg, args.parent_checkpoint, for_training=True)
@@ -117,6 +122,11 @@ def main(argv=None):
     heads, _ = sensors.read(args.sensor_head, cfg, parent, args.decoder)
     provenance = dict(parent_sha256=parent.sha256, decoder_sha256=checkpoint.sha256(args.decoder),
                       sensor_head_sha256=checkpoint.sha256(args.sensor_head))
+    extra_stage = None
+    if args.overlap_stage is not None:
+        from . import pn_snapshot_overlap
+        extra_stage = pn_snapshot_overlap.load(cfg, parent, args.decoder, args.sensor_head, args.overlap_stage)
+        provenance["overlap_sha256"] = checkpoint.sha256(args.overlap_stage)
     base_patch = patch_config.load(cfg.run.source_path.parent/cfg.run.global_operator.patch_config)
     for path, index, name in ((args.excluded_table, 1, "middle"), (args.mass_ratio_panel, 77, "weak77")):
         case = pn_inputs.load_table(path)[0][index]
@@ -124,12 +134,14 @@ def main(argv=None):
         scores = {}
         for arm, amp in amplitudes(cfg, parent, net, heads, case.inputs, base).items():
             prediction = pn_snapshot_patch.prepare_amplitudes(cfg, parent, net, case.inputs, amp, case, base)
+            if extra_stage is not None:
+                prediction = extra_stage.prepare(prediction, amp)
             run, region = pn_inputs.case_configs(cfg.run, base_patch, case, prediction.masses())
             scores[arm] = pn_score._flux(run.geometry, region, prediction.rings)
         atomic_json(args.output_dir/(name+"_flux.json"), dict(provenance=provenance, flux=scores))
     operators = None
     for kind, path in (("mass-ratio", args.mass_ratio_panel), ("spin-faces", args.spin_panel)):
-        out, operators = evaluate_panel(cfg, parent, net, heads, path, args.excluded_table, kind, operators)
+        out, operators = evaluate_panel(cfg, parent, net, heads, path, args.excluded_table, kind, operators, extra_stage)
         atomic_json(args.output_dir/(kind+".json"), dict(provenance=provenance, **out))
         print(kind, out["rms"], flush=True)
 

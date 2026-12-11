@@ -1,0 +1,4 @@
+radial_count = 8
+polar_degree = 4
+azimuthal_degree = 2
+ridge = 1e-5
