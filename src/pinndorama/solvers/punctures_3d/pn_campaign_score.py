@@ -99,9 +99,10 @@ def run(args):
     prior_sha = None
     target_sha = None
     extra_sha = checkpoint.sha256(args.extra_table)
-    for i in range(1, 4):
-        name = f"stage_{i:02d}"
-        directory = args.training_dir / name
+    stage_directories = {f"stage_{i:02d}": args.training_dir / f"stage_{i:02d}" for i in (1, 2, 3)}
+    if args.fourth_stage_dir is not None:
+        stage_directories["stage_04"] = args.fourth_stage_dir
+    for i, (name, directory) in enumerate(stage_directories.items(), start=1):
         head, chart = directory / "full.npz", directory / "chart.npz"
         pack, stage_meta = pn_snapshot_sensors.read(head, cfg, parent, args.decoder)
         if (stage_meta["training_count"] != 10000 or stage_meta["stage_count"] != i
@@ -116,7 +117,7 @@ def run(args):
         for key, old in previous.items():
             np.testing.assert_array_equal(pack[key], old)
         expected = set(range(2, i + 1))
-        if {level for level in (2, 3) if f"stage{level}_weights" in pack} != expected:
+        if {level for level in (2, 3, 4) if f"stage{level}_weights" in pack} != expected:
             raise ValueError("invalid cumulative stage head")
         if stages:
             prior_spatial = next(iter(stages.values()))[1]
@@ -125,6 +126,9 @@ def run(args):
         previous = pack
         stages[name] = pack, spatial
         history[name] = {"head_sha256": checkpoint.sha256(head), "chart_sha256": checkpoint.sha256(chart)}
+    if args.fourth_stage_dir is not None:
+        stages = {k: stages[k] for k in ("stage_03", "stage_04")}
+        history = {k: history[k] for k in stages}
     patch = patch_config.load(cfg.run.source_path.parent / cfg.run.global_operator.patch_config)
     scores = {}
     for rec in plan["reference"]:
@@ -161,7 +165,7 @@ def run(args):
                                *m["bare_relative_errors"]] for k, m in record["stages"].items()}
             print(key, scores[key], flush=True)
     for stage in stages:
-        directory = args.training_dir / stage
+        directory = stage_directories[stage]
         opts = ["--config", args.config, "--parent-checkpoint", args.parent_checkpoint,
                 "--decoder", args.decoder, "--sensor-head", directory / "full.npz",
                 "--chart-stage", directory / "chart.npz", "--mass-ratio-panel", args.inputs / "pn_validation96.json",
@@ -180,6 +184,7 @@ def main(argv=None):
     for key in ("config", "parent-checkpoint", "decoder", "training-dir", "inputs", "reference-plan",
                 "extra-table", "output-dir"):
         p.add_argument("--" + key, type=Path, required=True)
+    p.add_argument("--fourth-stage-dir", type=Path, help="score the fourth stage against the frozen third stage")
     args = p.parse_args(argv)
     config.enable_jax_x64()
     run(args)

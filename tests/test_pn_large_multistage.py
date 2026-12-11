@@ -55,3 +55,20 @@ def test_compact_projection_checks_input_shapes_and_provenance(tmp_path):
     assert coverage.read_batch(path, info, 3, 4)[0].shape == (3, 4)
     with pytest.raises(ValueError, match="different training data"):
         coverage.read_batch(path, dict(format="other"), 3, 4)
+
+
+def test_cubic_stage_reproduces_affine_target_and_keeps_frozen_prefix():
+    rng = np.random.default_rng(259088)
+    with jax.experimental.enable_x64():
+        centers = rng.uniform(-1, 1, (67, 3))
+        affine_target = rng.normal(size=(4, 24))
+        target = centers @ affine_target[1:] + affine_target[0]
+        weights, affine, defect = large.fit_cubic(centers, target, 1.e-8)
+        assert float(defect) < 1.e-12
+        probe = rng.normal(size=(11, 3))
+        prefix = rng.normal(size=(11, 24))
+        increment = sensors.cubic_increment(probe, prefix, centers, weights, affine, np.array([1.e-12]))
+        expected = np.linalg.norm(prefix, axis=1, keepdims=True) * (probe @ affine_target[1:] + affine_target[0])
+        np.testing.assert_allclose(increment, expected, rtol=1.e-11, atol=1.e-11)
+        single = sensors.cubic_increment(probe[4], prefix[4], centers, weights, affine, np.array([1.e-12]))
+        np.testing.assert_allclose(single, increment[4], rtol=1.e-12, atol=1.e-12)

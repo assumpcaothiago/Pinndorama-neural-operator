@@ -54,6 +54,38 @@ def add_stage(pack, rows, readings, target, level, settings):
     }
 
 
+@jax.jit
+def fit_cubic(centers, normalized_delta, ridge):
+    """A conditionally positive cubic radial kernel with affine reproduction in three dimensions."""
+    count = len(centers)
+    kernel = sensors.cubic_kernel(centers, centers)
+    kernel = kernel.at[jnp.diag_indices(count)].set(ridge)
+    polynomial = jnp.column_stack((jnp.ones(count), centers))
+    system = jnp.block([[kernel, polynomial], [polynomial.T, jnp.zeros((4, 4))]])
+    target = jnp.vstack((normalized_delta, jnp.zeros((4, normalized_delta.shape[1]))))
+    solution = jnp.linalg.solve(system, target)
+    relative_defect = jnp.linalg.norm(system @ solution - target) / jnp.maximum(jnp.linalg.norm(target), 1.e-30)
+    return solution[:-4], solution[-4:], relative_defect
+
+
+def add_cubic_stage(pack, rows, readings, target, settings):
+    linear = sensors.design("linear", rows, readings, pack["sensor_mean"], pack["sensor_std"], pack["basis"])
+    centers = linear[:, :3]
+    prefix = sensors.predict_amplitudes("conditioned", pack, rows, readings)
+    norms = jnp.linalg.norm(prefix, axis=1, keepdims=True)
+    floor = jnp.maximum(1.e-30, jnp.median(norms) * settings["amplitude_floor_fraction"]).reshape(1)
+    correction = (target-prefix) / jnp.maximum(norms, floor)
+    # Parameter box volume is eight after the transform to [-1,1]^3.
+    ridge = (8. / len(rows)) * settings["ridge_in_spacing_cubes"]
+    weights, affine, defect = fit_cubic(centers, correction, ridge)
+    defect = float(defect)
+    if not np.isfinite(defect) or defect > 2.e-7:
+        raise ValueError(f"cubic system exceeds the normalized training-defect tolerance: {defect}")
+    return dict(pack, stage4_centers=centers, stage4_weights=weights,
+                stage4_affine=affine, stage4_floor=floor), dict(
+                    cubic_ridge=ridge, cubic_relative_system_defect=defect)
+
+
 def encode(meta):
     return np.frombuffer(checkpoint._json_bytes(meta), np.uint8)
 
@@ -150,6 +182,14 @@ def train(args):
         extra_table_sha256=expected["extra_table_sha256"],
         frozen_sensor_head_sha256=checkpoint.sha256(args.sensor_head),
     )
+    levels = (1, 2, 3)
+    if args.continuation_dir is not None:
+        levels = (4,)
+        cubic_settings = tomllib.loads(args.cubic_settings.read_text())
+        if set(cubic_settings) != {"ridge_in_spacing_cubes", "amplitude_floor_fraction"} or not all(
+            0 < value < 1 for value in cubic_settings.values()
+        ):
+            raise ValueError("invalid cubic correction settings")
     results = {}
     for fold, file in enumerate(fold_files):
         full = fold == 4
@@ -165,29 +205,44 @@ def train(args):
             mix = pn_model._float_array(f["mix"], (len(original_indices), 24), "training spatial modes")
         target = np.vstack((gram[:, original_indices] @ mix, amps[:, fold]))
         prefix_hash = sources["frozen_sensor_head_sha256"]
-        for stage in (1, 2, 3):
+        if levels == (4,):
+            previous_path = args.continuation_dir / ("full.npz" if full else f"fold_{fold}.npz")
+            pack, previous_info = sensors.read(previous_path, cfg, parent, args.decoder, fold=-1 if full else fold)
+            if (previous_info["stage_count"] != 3 or previous_info["training_count"] != len(train_rows)
+                    or any(previous_info.get(k) != v for k,v in sources.items())):
+                raise ValueError("original stage three was trained on different cases, equation targets or settings")
+            if full:
+                charts.load(cfg, parent, args.decoder, previous_path, args.continuation_dir / "chart.npz")
+            prefix_hash = checkpoint.sha256(previous_path)
+        for stage in levels:
             start = monotonic()
+            additional = {}
             if stage == 1:
                 pack = pn_snapshot_coverage.train_heads(
                     rows[train_rows], readings[train_rows], target[train_rows]
                 )
-            else:
+            elif stage < 4:
                 pack = add_stage(
                     pack, rows[train_rows], readings[train_rows], target[train_rows], stage, settings
                 )
+            else:
+                pack, additional = add_cubic_stage(pack, rows[train_rows], readings[train_rows],
+                                                  target[train_rows], cubic_settings)
+                additional["cubic_settings_sha256"] = checkpoint.sha256(args.cubic_settings)
             directory = args.output_dir / f"stage_{stage:02d}"
             directory.mkdir(parents=True, exist_ok=True)
             head = directory / ("full.npz" if full else f"fold_{fold}.npz")
             info = dict(
                 old_head,
                 **sources,
+                **additional,
                 stage_count=stage,
                 stage_parent_sha256=prefix_hash,
                 training_count=len(train_rows),
                 fold=(-1 if full else fold),
             )
             if stage > 1:
-                info["format"] = sensors.MULTISTAGE_FORMAT
+                info["format"] = sensors.CUBIC_FORMAT if stage == 4 else sensors.MULTISTAGE_FORMAT
             prefix_hash = checkpoint._atomic_write_npz(head, dict(**pack, metadata_json=encode(info)))
             if full:
                 loaded, _ = sensors.read(head, cfg, parent, args.decoder)
@@ -232,7 +287,7 @@ def train(args):
         if not full:
             atomic_json(args.output_dir / "cross_validation.json", results)
     summary = {}
-    for stage in (1, 2, 3):
+    for stage in levels:
         records = [results[f"stage_{stage:02d}_fold_{fold}"] for fold in range(4)]
         omitted = np.concatenate([part["rows"] for part in records])
         if not np.array_equal(np.sort(omitted), np.flatnonzero(labels >= 0)):
@@ -257,7 +312,7 @@ def train(args):
         args.output_dir / "training_report.json",
         dict(sources=sources, training_count=len(rows), device=str(jax.devices()[0]), stage_scores=summary),
     )
-    print("Completed three stages on 10,000 binaries", flush=True)
+    print("Completed stages", levels, "on 10,000 binaries", flush=True)
 
 
 def main(argv=None):
@@ -276,7 +331,12 @@ def main(argv=None):
         "output-dir",
     ):
         parser.add_argument("--" + key, type=Path, required=True)
-    train(parser.parse_args(argv))
+    parser.add_argument("--continuation-dir", type=Path, help="frozen stage_03 head directory for a fourth stage")
+    parser.add_argument("--cubic-settings", type=Path)
+    args = parser.parse_args(argv)
+    if (args.cubic_settings is None) != (args.continuation_dir is None):
+        parser.error("the cubic correction needs both its settings and its frozen stage directory")
+    train(args)
 
 
 if __name__ == "__main__":

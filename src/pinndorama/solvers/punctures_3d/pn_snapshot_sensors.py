@@ -15,6 +15,7 @@ from . import pn_snapshot_patch, pn_signed_spin_orbit, pn_newton_full_train
 ARMS = ("linear", "conditioned")
 FORMAT = "pinndorama_pod_residual_readout_v1"
 MULTISTAGE_FORMAT = "pinndorama_pod_local_gain_stages_v1"
+CUBIC_FORMAT = "pinndorama_pod_cubic_amplitude_stage_v1"
 
 
 @jax.jit
@@ -62,6 +63,21 @@ def local_gain_features(linear, centers, width):
     return (gates[..., :, None] * modes[..., None, :]).reshape((*linear.shape[:-1], -1))
 
 
+@jax.jit
+def cubic_kernel(points, centers):
+    distances = (jnp.sum(points * points, axis=-1, keepdims=True) + jnp.sum(centers * centers, axis=-1)
+                 - 2 * points @ centers.T)
+    return jnp.maximum(distances, 0.) ** 1.5
+
+
+@jax.jit
+def cubic_increment(points, prefix, centers, weights, affine, floor):
+    """One forward pass through the cubic radial basis branch and its affine polynomial."""
+    normalized = cubic_kernel(points, centers) @ weights + points @ affine[1:] + affine[0]
+    scale = jnp.maximum(jnp.linalg.norm(prefix, axis=-1, keepdims=True), floor)
+    return scale * normalized
+
+
 def predict_amplitudes(arm, pack, inputs, reading):
     x = design(arm, jnp.asarray(inputs), jnp.asarray(reading), pack["sensor_mean"],
                pack["sensor_std"], pack["basis"])
@@ -73,15 +89,18 @@ def predict_amplitudes(arm, pack, inputs, reading):
             if key + "weights" in pack:
                 extra = local_gain_features(x, pack[key + "centers"], pack[key + "width"])
                 amplitude = amplitude + (extra @ pack[key + "weights"]) * pack[key + "scale"]
+        if "stage4_weights" in pack:
+            amplitude = amplitude + cubic_increment(x[..., :3], amplitude, pack["stage4_centers"],
+                                                     pack["stage4_weights"], pack["stage4_affine"], pack["stage4_floor"])
     return amplitude
 
 
-def read(path, cfg, parent, patch_path):
+def read(path, cfg, parent, patch_path, *, fold=-1):
     with np.load(path, allow_pickle=False) as f:
         meta = json.loads(bytes(f["metadata_json"]))
-        if (meta["format"] not in (FORMAT, MULTISTAGE_FORMAT) or meta["decoder_sha256"] != checkpoint.sha256(patch_path)
+        if (meta["format"] not in (FORMAT, MULTISTAGE_FORMAT, CUBIC_FORMAT) or meta["decoder_sha256"] != checkpoint.sha256(patch_path)
                 or meta["config_sha256"] != checkpoint.sha256(cfg.path) or meta["parent_sha256"] != parent.sha256
-                or meta["rank"] != branch.RANK or meta["ridge"] != sensors.RIDGE or meta["fold"] != -1
+                or meta["rank"] != branch.RANK or meta["ridge"] != sensors.RIDGE or meta["fold"] != fold
                 or f["metadata_json"].dtype != np.uint8):
             raise ValueError("incompatible residual branch or three-patch decoder")
         shapes = dict(sensor_mean=(96,), sensor_std=(96,), basis=(96, branch.RANK))
@@ -89,20 +108,26 @@ def read(path, cfg, parent, patch_path):
             n = 3+branch.RANK*(4 if arm == "conditioned" else 1)
             shapes.update({arm+"_"+k: s for k, s in dict(mean=(n,), std=(n,), bias=(branch.RANK,),
                                                           head=(n, branch.RANK)).items()})
-        if meta["format"] == MULTISTAGE_FORMAT:
+        if meta["format"] in (MULTISTAGE_FORMAT, CUBIC_FORMAT):
             stages = meta["stage_count"]
-            if type(stages) != int or stages not in (2, 3):
+            if type(stages) != int or stages not in ((4,) if meta["format"] == CUBIC_FORMAT else (2, 3)):
                 raise ValueError("invalid number of saved additive branch stages")
-            for level in range(2, stages + 1):
+            for level in range(2, min(stages, 3) + 1):
                 count = (3 if level == 2 else 5) ** 3
                 shapes.update({f"stage{level}_" + k: s for k, s in dict(
                     centers=(count, 3), width=(1,), scale=(branch.RANK,), weights=(9 * count, branch.RANK)).items()})
+            if stages == 4:
+                count = meta["training_count"]
+                if type(count) != int or count not in (7506, 7507, 10000):
+                    raise ValueError("unexpected cubic branch training count")
+                shapes.update(stage4_centers=(count, 3), stage4_weights=(count, branch.RANK),
+                              stage4_affine=(4, branch.RANK), stage4_floor=(1,))
         if set(f.files) != {*shapes, "metadata_json"}:
             raise ValueError("unexpected residual readout layout")
         pack = {k: pn_model._float_array(f[k], s, k) for k, s in shapes.items()}
         if any(np.any(pack[k] <= 0) for k in ("sensor_std", "linear_std", "conditioned_std")):
             raise ValueError("residual branch normalization must be positive")
-        if any(np.any(v <= 0) for k, v in pack.items() if k.endswith(("_width", "_scale"))):
+        if any(np.any(v <= 0) for k, v in pack.items() if k.endswith(("_width", "_scale", "_floor"))):
             raise ValueError("additive branch widths and output scales must be positive")
     return pack, meta
 
