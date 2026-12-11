@@ -4,7 +4,27 @@ import numpy as np
 import pytest
 
 from pinndorama._paths import solver_config_dir
-from pinndorama.solvers.punctures_3d import checkpoint, config, model, multistage, pn_core, pn_inputs, pn_model, pn_residual_audit
+from pinndorama.solvers.punctures_3d import checkpoint, config, model, multistage, pn_core, pn_inputs, pn_model, pn_residual_audit, pn_train
+from pinndorama.solvers.punctures_3d_multipatch import config as patch_config
+
+
+def test_short_scale_guard_and_fourier_grids_follow_the_core_sampling_rule():
+    configs = solver_config_dir("punctures_3d")
+    old = config.load(configs / "G16_wide_core.toml")
+    short = config.load(configs / "G17_wide_short_scale_core.toml")
+    assert old.core.size == 40 and short.core.size == 116
+    assert pn_model._family(old)["spatial_prefix"] == "mass_scaled_puncture_profiles_v1"
+    assert pn_model._family(short)["spatial_prefix"] == "mass_scaled_short_scale_multipoles_v2"
+    source_patch = patch_config.load(configs / short.run.global_operator.patch_config)
+    case = pn_inputs.PNCase(tuple(pn_model.validate_query(short, [10., .9, -.9])), .03, .0001)
+    base_run, base_patch = pn_inputs.case_configs(short.run, source_patch, case)
+    old_run, old_patch = pn_train._case_grid(old, source_patch, case)
+    run, patch = pn_train._case_grid(short, source_patch, case)
+    assert run == old_run == base_run
+    assert old_patch == base_patch
+    assert patch == pn_core.sampling_patch(short.core, base_patch, case)
+    assert patch.geometry.sinhw_1 < base_patch.geometry.sinhw_1
+    assert patch.geometry.sinhw_0 > base_patch.geometry.sinhw_0
 
 
 def test_core_branches_reproduce_constraints_and_weight_by_physical_field():

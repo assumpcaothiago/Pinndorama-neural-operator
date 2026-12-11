@@ -7,7 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from ..punctures_3d_multipatch import config as patch_config
-from . import config, global_sampling, pn_core, pn_inputs, pn_model
+from . import config, global_jax_sweep, global_sampling, pn_core, pn_inputs, pn_model
 
 
 def _equation(spec, run, patch, counts, stage, case, shifted):
@@ -16,22 +16,21 @@ def _equation(spec, run, patch, counts, stage, case, shifted):
         spec, case.inputs[0], case.inputs[1], run.geometry, grid["pde"]["xx0"], grid["pde"]["xx1"],
         grid["rob"]["xx0"], grid["rob"]["xx1"])
     return dict(green=green, source=grid["src_3d"], wi=grid["w_int_2d"], wb=grid["w_bc_1d"],
-                value=value, lap=lap, robin=robin, cosine=jnp.cos(2*grid["xx2_1d"]))
+                value=value, lap=lap, robin=robin, phase=pn_core._phase(spec, grid["xx2_1d"]))
 
 
-def _expand(columns, weights, cosine):
-    a = columns @ weights
-    return a[:, :1] + a[:, 1:2]*cosine[None, :]
+def _expand(columns, weights, phase):
+    return pn_core._apply(columns, weights, phase, True)
 
 
 def _values(weights, equation, foci, targets, separation):
     focus = foci @ weights
     masses = pn_model.bare_masses(targets, focus, separation)
-    cosine = equation["cosine"]
-    psi = 1 + (equation["green"] @ masses)[:, None] + _expand(equation["value"], weights, cosine)
+    phase = equation["phase"]
+    psi = 1 + (equation["green"] @ masses)[:, None] + _expand(equation["value"], weights, phase)
     force = equation["source"] * psi**-7
-    residual = _expand(equation["lap"], weights, cosine) + force
-    boundary = _expand(equation["robin"], weights, cosine)
+    residual = _expand(equation["lap"], weights, phase) + force
+    boundary = _expand(equation["robin"], weights, phase)
     square = (jnp.sum((residual*equation["wi"][:,None])**2)
               + jnp.sum((boundary*equation["wb"][:,None])**2))
     valid = jnp.all(psi > 0) & jnp.all(1 + focus > 0) & jnp.isfinite(square)
@@ -39,19 +38,19 @@ def _values(weights, equation, foci, targets, separation):
 
 
 def _projected_system(weights, eq, foci, targets, separation):
-    """Exact full-φ Gauss–Newton projected onto its four tangent directions per ring."""
+    """Exact full-φ Gauss–Newton projected onto the field and source tangent directions per ring."""
     _, residual, derivative, boundary = _values(weights, eq, foci, targets, separation)
     mass_derivative = jax.jacfwd(pn_model.bare_masses, 1)(targets, foci @ weights, separation)
     tangent = eq["value"].at[:, 0].add(eq["green"] @ (mass_derivative @ foci))
     scale = jnp.maximum(jnp.max(jnp.abs(derivative), axis=1), jnp.finfo(derivative.dtype).tiny)
     d = derivative / scale[:, None]
-    cosine = jnp.broadcast_to(eq["cosine"], d.shape)
-    modes = jnp.stack((jnp.ones_like(d), cosine, d, d*cosine), axis=2)
+    phase = eq["phase"]
+    trig = jnp.broadcast_to(phase, (*d.shape, phase.shape[1]))
+    modes = jnp.concatenate((trig, d[:, :, None]*trig), axis=2)
     q, r = jnp.linalg.qr(modes, mode="reduced")
     columns = jnp.concatenate((eq["lap"], scale[:, None, None]*tangent), axis=1)
     jac = eq["wi"][:, None, None] * (r @ columns)
     rhs = eq["wi"][:, None] * jnp.einsum("bpk,bp->bk", q, residual)
-    phase = jnp.stack((jnp.ones_like(eq["cosine"]), eq["cosine"]), axis=1)
     qb, rb = jnp.linalg.qr(phase, mode="reduced")
     bc_jac = eq["wb"][:, None, None] * (rb @ eq["robin"])
     bc_rhs = eq["wb"][:, None] * (boundary @ qb)
@@ -63,10 +62,16 @@ def _projected_system(weights, eq, foci, targets, separation):
 def _directions(weights, eq, foci, targets, separation):
     jac, rhs = _projected_system(weights, eq, foci, targets, separation)
     scales = jnp.maximum(jnp.linalg.norm(jac, axis=0), 1e-15)
-    q, r = jnp.linalg.qr(jac/scales, mode="reduced")
+    if eq["phase"].shape[1] > 2:
+        # Bound work memory for the 116-column bank without materializing the tall Q.
+        r, projected = global_jax_sweep.blocked_qr(jac/scales, rhs[:, None])
+        projected = projected[:, 0]
+    else:
+        q, r = jnp.linalg.qr(jac/scales, mode="reduced")
+        projected = q.T @ rhs
     left, singular, vt = jnp.linalg.svd(r, full_matrices=False)
     damping = jnp.array([1e-9, 1e-6, 1e-4, 1e-2, .1])*singular[0]
-    projections = left.T @ (q.T @ rhs)
+    projections = left.T @ projected
     filtered = (singular*projections)[:,None] / (singular[:,None]**2 + damping**2)
     return -((vt.T @ filtered) / scales[:,None]).T
 
@@ -103,6 +108,7 @@ def fit(spec, cfg, case):
     geometries = cfg.run.global_operator
     patch = patch_config.load(cfg.run.source_path.parent / geometries.patch_config)
     run, patch = pn_inputs.case_configs(cfg.run, patch, case)
+    patch = pn_core.sampling_patch(spec, patch, case)
     index = spec.grid_stage - 1
     stage, counts = run.architecture.stages[index], geometries.patch_counts[index]
     train, guard = (_equation(spec, run, patch, counts, stage, case, s) for s in (False, True))

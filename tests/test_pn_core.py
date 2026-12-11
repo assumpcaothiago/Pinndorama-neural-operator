@@ -3,6 +3,7 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 from pinndorama._paths import solver_config_dir
 from pinndorama.solvers.punctures_3d import config, coordinates, pn_core, pn_core_fit, pn_inputs, pn_model
@@ -13,9 +14,10 @@ CONFIG = solver_config_dir("punctures_3d")
 config.enable_jax_x64()
 
 
-def test_core_regular_jets_and_foci_match_cartesian_automatic_differentiation():
-    spec = pn_core.load_config(CONFIG / "GWJ038_core_profiles.toml")
-    assert spec.size == 40
+@pytest.mark.parametrize("filename,size", [("GWJ038_core_profiles.toml", 40), ("GWJ038_short_scale_core.toml", 116)])
+def test_core_regular_jets_and_foci_match_cartesian_automatic_differentiation(filename, size):
+    spec = pn_core.load_config(CONFIG / filename)
+    assert spec.size == size
     geometry = pn_model.load_config(CONFIG / "G13_pn_target.toml").run.geometry
     # Use a separation different from the template; the inference graph must follow the input.
     q, sep = 9., 12.
@@ -27,8 +29,18 @@ def test_core_regular_jets_and_foci_match_cartesian_automatic_differentiation():
     def cartesian(pos):
         d2 = pos[0]**2 + pos[1]**2 + (pos[2]-centers)**2
         den = jnp.sqrt(widths**2+d2)
-        channels = jnp.concatenate((widths/den, .5*widths**3*(3*pos[1]**2-d2)/den**5))
-        return channels @ weights
+        polar2 = (3*pos[1]**2-d2)/2
+        channels = [widths/den, widths**3*polar2/den**5]
+        if spec.short_widths_over_mass:
+            polar4 = (35*pos[1]**4 - 30*pos[1]**2*d2 + 3*d2**2)/8
+            channels.extend((pos[0]*widths**2/den**3, (pos[2]-centers)*widths**2/den**3,
+                             polar4*widths**5/den**9))
+            short = (pn_model.target_masses(q)[:,None]*jnp.asarray(spec.short_widths_over_mass)).ravel()
+            short_centers = jnp.repeat(jnp.array([b,-b]),len(spec.short_widths_over_mass))
+            short_r2 = pos[0]**2 + pos[1]**2 + (pos[2]-short_centers)**2
+            soft = jnp.sqrt(short**2+short_r2)
+            channels.extend((short/soft, .5*short**3*(3*pos[1]**2-short_r2)/soft**5))
+        return jnp.concatenate(channels) @ weights
 
     x = np.array([0., .004, .21, 1.])
     t = np.array([0., np.pi-.015, 1.83, .85])
@@ -55,8 +67,9 @@ def test_core_regular_jets_and_foci_match_cartesian_automatic_differentiation():
     np.testing.assert_allclose((1+focus)*bare+np.prod(bare)/(2*sep),pn_model.target_masses(q),atol=1e-13)
 
 
-def test_coupled_full_azimuth_projection_and_guarded_fit():
-    spec = pn_core.CoreSpec((.18,.65,2.),1,3)
+@pytest.mark.parametrize("short,qref", [((), None), ((.06,.12), 36/29)])
+def test_coupled_full_azimuth_projection_and_guarded_fit(short, qref):
+    spec = pn_core.CoreSpec((.18,.65,2.),1,3,short,qref)
     cfg = pn_model.load_config(CONFIG / "G13_pn_target.toml")
     opt = replace(cfg.run.global_operator,patch_counts=((15,12,27,17),))
     cfg = replace(cfg,run=replace(cfg.run,global_operator=opt))
@@ -67,7 +80,12 @@ def test_coupled_full_azimuth_projection_and_guarded_fit():
     assert np.all(np.diff(history,axis=0) < 0)
     assert weights.dtype == np.float64
     run, patch = pn_inputs.case_configs(cfg.run,patch_config.load(cfg.run.source_path.parent/opt.patch_config),case)
-    train = pn_core_fit._equation(spec,run,patch,opt.patch_counts[0],run.architecture.stages[0],case,False)
+    adapted = pn_core.sampling_patch(spec,patch,case)
+    if short:
+        assert adapted.geometry.sinhw_1 < patch.geometry.sinhw_1
+    else:
+        assert adapted is patch
+    train = pn_core_fit._equation(spec,run,adapted,opt.patch_counts[0],run.architecture.stages[0],case,False)
     q,sep = case.inputs[:2]
     args = (train,pn_core._focus_basis(spec,q,sep),pn_model.target_masses(q),sep)
     delta = .02*jnp.cos(jnp.arange(spec.size))

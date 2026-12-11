@@ -10,6 +10,15 @@ from ..punctures_3d_multipatch import config as patch_config
 from . import checkpoint, config, pn_fit, pn_inputs, pn_model, pn_wide_fit
 
 
+def _case_grid(cfg, patch, case):
+    """Use the core's sampling contract for its shared guard and all subsequent corrections."""
+    run, patch = pn_inputs.case_configs(cfg.run, patch, case)
+    if cfg.core is not None:
+        from . import pn_core
+        patch = pn_core.sampling_patch(cfg.core, patch, case)
+    return run, patch
+
+
 def train(cfg, *, output_dir, resume_checkpoint=None):
     """Fit new shared heads, freezing completed additive stages.
 
@@ -44,7 +53,7 @@ def train(cfg, *, output_dir, resume_checkpoint=None):
                     parent_bytes = Path(resume_checkpoint).read_bytes()
     settings = cfg.run.global_operator
     patch = patch_config.load(cfg.run.source_path.parent / settings.patch_config)
-    case_grids = [pn_inputs.case_configs(cfg.run, patch, case) for case in cases]
+    case_grids = [_case_grid(cfg, patch, case) for case in cases]
     design = np.asarray(pn_model.branch_values(cfg, [case.inputs for case in cases])) if cfg.wide else None
     print(f"backend={jax.default_backend()} x64={jax.config.x64_enabled} "
           f"parameter_nodes={len(cases)} rank={cfg.rank} frozen_stages={len(stages)}", flush=True)

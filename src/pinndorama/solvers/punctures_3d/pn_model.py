@@ -494,7 +494,9 @@ def _family(cfg):
                       degree=br.degree, joint_design="27_tensor_anchors_plus_pcg64_latin_hypercube_v1",
                       design_count=br.design_count, design_seed=br.design_seed)
     if cfg.core is not None:
-        family.update(spatial_prefix="mass_scaled_puncture_profiles_v1", core_readout_size=cfg.core.size)
+        layout = ("mass_scaled_short_scale_multipoles_v2" if cfg.core.short_widths_over_mass
+                  else "mass_scaled_puncture_profiles_v1")
+        family.update(spatial_prefix=layout, core_readout_size=cfg.core.size)
     return family
 
 
