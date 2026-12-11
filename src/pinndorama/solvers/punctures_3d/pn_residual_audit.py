@@ -98,7 +98,7 @@ def _measure(cfg, stages, case, axes):
     return _measure_effective(cfg, effective, case, axes, direct, core=core)
 
 
-def _measure_effective(cfg, effective, case, axes, direct, *, core=None):
+def _measure_effective(cfg, effective, case, axes, direct, *, core=None, extra_cores=()):
     run = replace(cfg.run, geometry=replace(cfg.run.geometry, bScale=case.inputs[1]/2),
                   physics=replace(cfg.run.physics, **case.source_parameters()))
     grid = multistage._precompute_3d_grid_system(
@@ -112,14 +112,16 @@ def _measure_effective(cfg, effective, case, axes, direct, *, core=None):
     focus = np.zeros(2)
     foci = np.asarray(pn_model.FOCI)
     rows = []
-    core_count = int(core is not None)
+    cores = (() if core is None else (core,)) + tuple(extra_cores)
+    core_count = len(cores)
     for n in range(len(effective) + core_count + 1):
-        if n == 1 and core is not None:
-            field, linear, boundary = core.grid_state(grid)
+        if 0 < n <= core_count:
+            component = cores[n - 1]
+            field, linear, boundary = component.grid_state(grid)
             u += np.asarray(field)
             lap += np.asarray(linear)
             robin += np.asarray(boundary)
-            focus += np.asarray(core.focus())
+            focus += np.asarray(component.focus())
         elif n:
             stage = effective[n - 1 - core_count]
             state = multistage._base_state_for_grid([stage], grid)

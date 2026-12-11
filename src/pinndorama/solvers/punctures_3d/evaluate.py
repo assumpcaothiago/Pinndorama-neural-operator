@@ -88,11 +88,15 @@ def evaluate_checkpoint(
     if pn_family:
         import jax
         import json
-        from . import pn_model, pn_sensor_branch
+        from . import pn_model, pn_sensor_branch, pn_spin_orbit
 
         with np.load(checkpoint_path, allow_pickle=False) as archive:
-            sensed = json.loads(archive["metadata_json"].tobytes()).get("format") == pn_sensor_branch.FORMAT
-        if sensed:
+            kind = json.loads(archive["metadata_json"].tobytes()).get("format")
+        if kind == pn_spin_orbit.FORMAT:
+            snapshot = pn_spin_orbit.read(run, checkpoint_path)
+            checkpoint_hash = snapshot.sha256
+            field_at = pn_spin_orbit.prepare(run, snapshot, pn_inputs).predict
+        elif kind == pn_sensor_branch.FORMAT:
             branch, stages, _, checkpoint_hash = pn_sensor_branch.read(run, checkpoint_path)
             prepared = pn_sensor_branch.prepare(run, branch, stages, pn_inputs)
             def field_at(batch):

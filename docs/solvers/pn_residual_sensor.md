@@ -32,3 +32,35 @@ python -m pinndorama.reproducibility.evaluate punctures-3d \
 For the authenticated TwoPunctures and independent equation comparisons, use the existing `pn_score` or `pn_validation_panel score` commands with `--sensor-branch`. The `pn_score --time-forward` measurement includes the defect samples, branch contraction, field and bare masses. The 60 sensor samples are computed once per binary and reused for every batch of field points.
 
 The development comparison at the positive-light-spin q=10 corner changed appreciably between TP48 and TP60. The dedicated local fits also showed a field-error regression after the first Fourier correction at both reference resolutions. The residual-conditioned checkpoint improved the independent weak-spin query and both equation panels. The broad held-out `1e-5` field and mass acceptance test remains open. [Experiment measurements](../gw150914_jax_experiments.md)
+
+## Isolated spin, orbital field and trainable interaction corrections
+
+G22 takes mass ratio and the two signed aligned spins at fixed separation. Its first stage embeds an isolated-spin field around each puncture using a companion background and adds the G16 stage-two orbital predictor evaluated at the same mass ratio and zero spins. Each interaction correction freezes this prefix. The first correction uses the 116 mass-scaled spatial channels. Later corrections use the shared-azimuth Fourier trunks. The orbital and interaction branches can have different polynomial degrees. For every prefix the operator sums the regular field at both punctures before solving the two coupled mass identities.
+
+Set `orbital` to the accepted G16 residual-conditioned stage-two checkpoint and `isolated` to the authenticated isolated-spin tanh checkpoint. Set `run` to the output directory and `coords` to the native-coordinate file.
+
+```bash
+cfg=configs/punctures_3d/G22_wide_spin_orbit_interactions.toml
+python -m pinndorama.solvers.punctures_3d.pn_spin_orbit \
+  --config "$cfg" --orbital-config configs/punctures_3d/G16_wide_core.toml \
+  --orbital-checkpoint "$orbital" --isolated-checkpoint "$isolated" \
+  --output "$run/checkpoint_stage_01.npz"
+python -m pinndorama.reproducibility.evaluate punctures-3d \
+  --config "$cfg" --checkpoint "$run/checkpoint_stage_01.npz" \
+  --pn-inputs 4 0.45 -0.6 --coords "$coords" --output "$run/field.txt"
+```
+
+The snapshot carries the isolated tanh weights and radial centers, orbital sensor and trunk, prior source hashes, and all accepted interaction heads. Forward inference needs the snapshot, the matching configuration and the requested coordinates. The TwoPunctures evaluator and independent equation-panel scorer accept `--spin-orbit` and report every saved prefix, starting with the combined prior.
+
+The first standalone G22 checkpoint has SHA-256 `57127c0a34b0c7409dd5bd270c5e2c2bb88bf82088dfa8a8f143b226b82dd2d3`. Its mass-ratio/interior and spin-face panels have RMS equation ratios 0.19488 and 0.14817 on 96 held-out binaries each. The following forward-only field scores use the historical inner volume and the full domain separately.
+
+| Development binary | TP48 inner | TP48 full |
+| --- | ---: | ---: |
+| Equal masses, zero spin | 1.492e-4 | 1.755e-4 |
+| q=4 | 8.519e-3 | 2.374e-3 |
+| q=10, weak spins (row 77) | 6.989e-3 | 3.611e-4 |
+| q=10, strong-spin A | 2.329e-3 | 9.093e-4 |
+| q=10, strong-spin B | 1.571e-3 | 2.190e-4 |
+| q=6.78, light spin −0.9 (spin-face row 8) | 4.955e-3 | 1.080e-3 |
+
+At strong-spin A the inner/full discrepancies are 1.587e-3/7.570e-4 at TP60 and 1.618e-3/3.982e-4 at TP72. The TP72 heavy/light bare-mass errors are 2.510e-4 and 1.473e-2. The resolution dependence precludes a 1e-5 accuracy claim. The interaction corrections need to capture the signed-spin response which the isolated-spin prior omits.

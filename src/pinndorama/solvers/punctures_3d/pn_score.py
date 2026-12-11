@@ -82,6 +82,7 @@ def score(args):
     config.enable_jax_x64()
     cfg = pn_model.load_config(args.config)
     sensed = getattr(args, "sensor_branch", False)
+    composite = getattr(args, "spin_orbit", False)
     if args.spatial_control:
         from . import pn_spatial_control
         stages, meta, sha = pn_spatial_control.load(cfg, args.checkpoint, args.pn_table, args.case_index)
@@ -89,9 +90,12 @@ def score(args):
         is_training = True
         predictor, ring_predictor, query = pn_spatial_control.predict, pn_spatial_control.predict_rings, case
     else:
-        if sensed:
-            from . import pn_sensor_branch
-            stages, meta, sha = pn_sensor_branch.load_for_scoring(cfg, args.checkpoint)
+        if sensed or composite:
+            if composite:
+                from . import pn_spin_orbit as adapter
+            else:
+                from . import pn_sensor_branch as adapter
+            stages, meta, sha = adapter.load_for_scoring(cfg, args.checkpoint)
         else:
             stages, meta, sha = pn_model.load(cfg, args.checkpoint)
             predictor, ring_predictor = pn_model.predict, pn_model.predict_rings
@@ -136,8 +140,8 @@ def score(args):
         prefixes.append((scaled, {**aligned, "prediction_sha256": head_sha}))
     sampled, points = _point_samples(native)
     def evaluators(prefix):
-        if sensed:
-            return pn_sensor_branch.score_functions(cfg, prefix, query)
+        if sensed or composite:
+            return adapter.score_functions(cfg, prefix, query)
         return partial(predictor, cfg, prefix, query), partial(ring_predictor, cfg, prefix, query)
 
     for n, (prefix, variant) in enumerate(prefixes, start=1):
@@ -202,6 +206,7 @@ def main(argv=None):
     parser.add_argument("--radius", type=comparison._positive_float, default=1e6)
     parser.add_argument("--time-forward", action="store_true", help="Repeat and time warmed field and mass evaluation")
     variant = parser.add_mutually_exclusive_group()
+    variant.add_argument("--spin-orbit", action="store_true", help="Score a frozen spin-orbit prior and its corrections")
     variant.add_argument("--sensor-branch", action="store_true", help="Score a saved residual-conditioned PN operator")
     variant.add_argument("--aligned-head", type=Path, help="Also score a saved four-input correction to this parent")
     variant.add_argument("--spatial-control", action="store_true", help="Score an independently fitted single binary")

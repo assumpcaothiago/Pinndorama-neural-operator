@@ -97,13 +97,16 @@ def _summarize(rows):
                     and all(np.isfinite([r["min_u"], r["max_u"], r["min_psi"]]).all() for r in rows)))
 
 
-def score(cfg, checkpoint_path, panel, excluded, kind="mass-ratio", *, sensor_branch=False):
-    if sensor_branch:
-        from . import pn_sensor_branch
-        stages, meta, sha = pn_sensor_branch.load_for_scoring(cfg,checkpoint_path)
+def score(cfg, checkpoint_path, panel, excluded, kind="mass-ratio", *, sensor_branch=False, spin_orbit=False):
+    if sensor_branch or spin_orbit:
+        if spin_orbit:
+            from . import pn_spin_orbit as adapter
+        else:
+            from . import pn_sensor_branch as adapter
+        stages, meta, sha = adapter.load_for_scoring(cfg,checkpoint_path)
         if meta["source_provenance"]["pn_table_sha256"] != checkpoint.sha256(cfg.table_path):
-            raise ValueError("panel requires the original residual-branch training design")
-        measure = pn_sensor_branch.audit_case
+            raise ValueError("panel requires the original training design")
+        measure = adapter.audit_case
     else:
         stages, meta, sha = pn_model.load(cfg, checkpoint_path, for_resume=True)
         measure = pn_residual_audit._measure
@@ -151,7 +154,9 @@ def main(argv=None):
     prepare.add_argument("--nrpypn-checkout",type=Path,required=True)
     evaluate.add_argument("--panel-table",type=Path,required=True)
     evaluate.add_argument("--checkpoint",type=Path,required=True)
-    evaluate.add_argument("--sensor-branch",action="store_true",help="Score a residual-conditioned wide operator")
+    model_type = evaluate.add_mutually_exclusive_group()
+    model_type.add_argument("--spin-orbit", action="store_true", help="Score a frozen spin-orbit prior and its corrections")
+    model_type.add_argument("--sensor-branch",action="store_true",help="Score a residual-conditioned wide operator")
     args = parser.parse_args(argv)
     cfg = pn_model.load_config(args.config)
     if args.action == "prepare":
@@ -167,7 +172,7 @@ def main(argv=None):
         print(f"Prepared {len(rows)} independent binaries in {args.output}",flush=True)
     else:
         result = score(cfg,args.checkpoint,args.panel_table,args.exclude_pn_table,args.panel_type,
-                       sensor_branch=args.sensor_branch)
+                       sensor_branch=args.sensor_branch, spin_orbit=args.spin_orbit)
         atomic_json(args.output,result)
         for group, stats in result["groups"].items():
             print(group,[r["residual_ratio_rms"] for r in stats],flush=True)
