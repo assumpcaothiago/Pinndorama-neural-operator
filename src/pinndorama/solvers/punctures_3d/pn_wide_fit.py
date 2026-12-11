@@ -36,6 +36,33 @@ def _leave_one_case_out(design, fields, fitted):
             "max_leverage": float(leverage.max()), "excluded_rank_sensitive": int((~valid).sum())}
 
 
+def relative_total_projection_rows(cfg, index, stages, records, design, inputs):
+    """Weight a Fourier proposal by the inverse norm of its proposed total field.
+
+    The geometry depends on the case for the core. Fourier trunks share the
+    separation and coordinates. Apply the same case weights to both sides of
+    the parameter least-squares fit, after absorbing each local residual scale.
+    """
+    core, *fourier = stages
+    if len(fourier) != index:
+        raise ValueError("relative projection needs the full frozen Fourier prefix")
+    core_weights = core["eps"] * (design @ core["head"])
+    total = np.array(pn_model.core_field_probes(cfg, inputs, core_weights))
+    for i, stage in enumerate(fourier):
+        weights = stage["eps"] * (design @ stage["head"])
+        total += pn_model.fourier_field_probes(cfg, i, stage["theta"], weights)
+    update = np.stack([r["eps"] * r["W"] for r in records])
+    total += pn_model.fourier_field_probes(cfg, index, records[0]["theta"], update)
+    norms = np.linalg.norm(total, axis=1)
+    if not np.isfinite(norms).all():
+        raise ValueError("nonfinite proposed total field in relative Fourier projection")
+    positive = norms[norms > 0.]
+    scales = (np.median(positive) / np.maximum(norms, positive.min())
+              if positive.size else np.ones_like(norms))
+    scaled = [{**r, "eps": r["eps"] * scale} for r, scale in zip(records, scales, strict=True)]
+    return scaled, design * scales[:, None], scales
+
+
 def projection_check(cfg, index, packed, records, design):
     """Check coefficient-space projection against independent physical field fits on common points."""
     spec, geo = cfg.run.architecture.stages[index], pn_model.geometry_for_input(cfg, cfg.center)

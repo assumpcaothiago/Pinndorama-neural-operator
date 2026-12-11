@@ -14,7 +14,8 @@ import numpy as np
 from scipy.optimize import minimize
 
 from ..punctures_3d_multipatch import config as patch_config
-from . import checkpoint, config, coordinates, model, pn_inputs, pn_model, pn_wide, pn_wide_fit
+from . import checkpoint, config, model, pn_inputs, pn_model, pn_wide, pn_wide_fit
+from .pn_model import fourier_field_probes as _field_probes
 
 FORMAT = pn_model.LEARNED_STAGE_FORMAT
 BRANCH = "total_degree_legendre_and_learned_affine_tanh_v1"
@@ -193,18 +194,6 @@ def _proposals(cfg, source_checkpoint, proposals, rows):
     if np.any(np.linalg.norm(head - parent[0]["head"], axis=0) > tolerance):
         raise ValueError("archived readouts do not reconstruct the source parameter head")
     return parent[0]["theta"], weights, meta, sha
-
-
-def _field_probes(cfg, index, theta, weights):
-    geo = pn_model.geometry_for_input(cfg, cfg.center)
-    x0, x1, phi = jnp.asarray(pn_model.projection_probes()).T
-    env = 1 / jnp.hypot(1.0, coordinates.spherical_radius_from_xx(x0, x1, geo, xp=jnp))
-    spatial = cfg.run.architecture.stages[index]
-
-    def physical(w):
-        return env * model.eval_stage_contracted(x0, x1, phi, w, theta, spatial, geo, xp=jnp)
-
-    return np.asarray(jax.jit(jax.vmap(physical))(weights))
 
 
 def project_correction(cfg, stages, records, design, ridge):

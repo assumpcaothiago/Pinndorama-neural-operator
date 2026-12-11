@@ -53,6 +53,7 @@ class PNConfig:
     wide: pn_wide.WideBranch | None = None
     core: "pn_core.CoreSpec | None" = None
     core_path: Path | None = None
+    fourier_projection: str = "uniform"
 
     @property
     def rank(self):
@@ -93,7 +94,10 @@ def load_config(path):
         hybrid = raw["schema_version"] == 8
         config._exact_keys(raw, section="wide PN operator", required=common | {
             "q_range", "light_spin_range", "heavy_spin_range", "separation", "branch_degree",
-            "design_count", "design_seed"} | ({"core_config"} if hybrid else set()), optional=set())
+            "design_count", "design_seed"} | ({"core_config"} if hybrid else set()),
+            optional={"fourier_projection"} if hybrid else set())
+        if raw.get("fourier_projection", "uniform") not in ("uniform", "relative_total_field"):
+            raise ValueError("unknown wide Fourier readout projection")
         wide = pn_wide.settings(raw)
         center = pn_wide.expand(wide, wide.bounds.mean(axis=1))
         width = np.zeros(N_INPUTS)
@@ -133,7 +137,7 @@ def load_config(path):
         raise ValueError("the PN target operator requires three-patch sampling and frozen spatial Fourier trunks")
     return PNConfig(path, run, raw["name"], tuple(center.tolist()), tuple(width.tolist()),
                     slope, pairs, raw["nrpypn_revision"], (path.parent / raw["pn_table"]).resolve(),
-                    wide, core, core_path)
+                    wide, core, core_path, raw.get("fourier_projection", "uniform"))
 
 
 def training_inputs(cfg):
@@ -278,8 +282,21 @@ def projection_probes():
     return np.vstack((FOCI, rng.uniform([0., 0., -np.pi], [1., np.pi, np.pi], (61, 3))))
 
 
-def core_field_norms(cfg, case_inputs, case_weights):
-    """Measure local physical updates with each binary's own mass-scaled bank at shared probes."""
+def fourier_field_probes(cfg, index, theta, weights):
+    """Evaluate common Fourier readouts, including the physical output transform."""
+    geo = geometry_for_input(cfg, cfg.center)
+    x0, x1, phi = jnp.asarray(projection_probes()).T
+    env = 1 / jnp.hypot(1.0, coordinates.spherical_radius_from_xx(x0, x1, geo, xp=jnp))
+    spatial = cfg.run.architecture.stages[index]
+
+    def physical(w):
+        return env * model.eval_stage_contracted(x0, x1, phi, w, theta, spatial, geo, xp=jnp)
+
+    return np.asarray(jax.jit(jax.vmap(physical))(weights))
+
+
+def core_field_probes(cfg, case_inputs, case_weights):
+    """Evaluate the physical field using each binary's own mass-scaled bank at shared probes."""
     from . import pn_core
     if cfg.core is None:
         raise ValueError("the operator configuration has no spatial core")
@@ -288,11 +305,14 @@ def core_field_norms(cfg, case_inputs, case_weights):
     geometry = replace(cfg.run.geometry, bScale=cfg.wide.separation/2)
     x0, x1, phi = jnp.asarray(projection_probes()).T
 
-    def norm(case, local_weights):
-        values = pn_core.field(cfg.core, local_weights, case[0], case[1], geometry, x0, x1, phi)
-        return jnp.linalg.norm(values)
+    def evaluate(case, local_weights):
+        return pn_core.field(cfg.core, local_weights, case[0], case[1], geometry, x0, x1, phi)
 
-    return np.asarray(jax.jit(jax.vmap(norm))(jnp.asarray(rows), jnp.asarray(weights)))
+    return jax.jit(jax.vmap(evaluate))(jnp.asarray(rows), jnp.asarray(weights))
+
+
+def core_field_norms(cfg, case_inputs, case_weights):
+    return np.asarray(jnp.linalg.norm(core_field_probes(cfg, case_inputs, case_weights), axis=1))
 
 
 def pack_core(cfg, case_weights, *, design, field_norms=None):

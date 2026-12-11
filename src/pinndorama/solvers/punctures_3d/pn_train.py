@@ -119,10 +119,18 @@ def train(cfg, *, output_dir, resume_checkpoint=None, stop_after_stage=None):
                 cfg, stages, records, design, learned_meta["parameter_settings"]["ridge"])
             stage_log["proposal_sha256"] = proposal_sha
         else:
-            next_stage = pn_model.pack_stage(cfg, index, records, design=design)
+            projection_records, projection_design = records, design
+            if cfg.fourier_projection == "relative_total_field":
+                projection_records, projection_design, scales = pn_wide_fit.relative_total_projection_rows(
+                    cfg, index, stages, records, design, rows)
+                stage_log.update(fourier_projection=cfg.fourier_projection,
+                                 projection_scale_range=[float(scales.min()), float(scales.max())],
+                                 proposal_sha256=proposal_sha)
+            next_stage = pn_model.pack_stage(cfg, index, projection_records, design=projection_design)
         if cfg.wide:
             if learned_meta is None:
-                stage_log["projection"] = pn_wide_fit.projection_check(cfg, index, next_stage, records, design)
+                stage_log["projection"] = pn_wide_fit.projection_check(
+                    cfg, index, next_stage, projection_records, projection_design)
             next_stage, stage_log["shared_guard"] = pn_wide_fit.guard(
                 cfg, index, stages, next_stage, design, cases, case_grids)
             print(f"projected_stage={stage_number} fraction={next_stage['eps']} "
