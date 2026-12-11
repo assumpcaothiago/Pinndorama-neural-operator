@@ -49,8 +49,8 @@ def _forward_error(run, stages, native, values):
     return discrepancy
 
 
-def _surface(field, geometry, xx0, xx1, phi, radius, angular_weight):
-    """Evaluate R<u> and -R²<du/dr> using a fixed-angle radial directional derivative."""
+def _surface_data(field, geometry, xx0, xx1, phi, radius, angular_weight):
+    """Evaluate outer flux and retain the finite-sphere field and radial derivative."""
     dr0, dr1, dth0, dth1 = coordinates.spherical_jacobian_from_xx(xx0, xx1, geometry)
     determinant = dr0 * dth1 - dr1 * dth0
     tangent = (radius * dth1 / determinant, -radius * dth0 / determinant)
@@ -59,8 +59,14 @@ def _surface(field, geometry, xx0, xx1, phi, radius, angular_weight):
         (jnp.asarray(xx0), jnp.asarray(xx1)),
         tuple(jnp.asarray(component) for component in tangent),
     )
-    amp = radius * np.sum(angular_weight[:, None] * np.asarray(values))
-    flux = -radius * np.sum(angular_weight[:, None] * np.asarray(r_du_dr))
+    values, r_du_dr = np.asarray(values), np.asarray(r_du_dr)
+    amp = radius * np.sum(angular_weight[:, None] * values)
+    flux = -radius * np.sum(angular_weight[:, None] * r_du_dr)
+    return float(amp), float(flux), values, r_du_dr
+
+
+def _surface(field, geometry, xx0, xx1, phi, radius, angular_weight):
+    amp, flux, _, _ = _surface_data(field, geometry, xx0, xx1, phi, radius, angular_weight)
     return float(amp), float(flux)
 
 

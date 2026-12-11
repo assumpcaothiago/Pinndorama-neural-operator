@@ -36,3 +36,9 @@ def test_prolate_sphere_integral_and_analytic_outer_flux():
     np.testing.assert_array_equal(data.targets, case.targets)
     assert data.u.shape == data.weighted_source.shape == (rule[0]*rule[1], rule[2])
     assert data.greens.shape == (rule[0]*rule[1], 2)
+    # Install the manufactured regular field's physical RHS to evaluate the
+    # complete Green identity at the displaced foci, including the finite sphere.
+    rhs = (weights*pde["J"]*12*(4 + r*r)**-2.5)[:, None] * (1 + data.u)**7
+    measured = flux._measure(replace(data, weighted_source=rhs), np.zeros(2), rule)
+    np.testing.assert_allclose(measured["focal_green_field"], foci, rtol=2e-10, atol=2e-12)
+    assert np.min(np.abs(data.focal_boundary)) > 1e-5

@@ -28,6 +28,7 @@ class FluxData:
     separation: float
     targets: np.ndarray
     outer_amplitude: float
+    focal_boundary: np.ndarray | None = None
 
 
 def _quadrature(geometry, nr, nt, nphi, offset):
@@ -75,10 +76,21 @@ def prepare_flux(base_run, case, rings, focus_u, rule=RULES[0]):
     focus = np.asarray(focus_u, dtype=np.float64)
     if u.shape != source.shape or not np.isfinite(u).all() or focus.shape != (2,) or not np.isfinite(focus).all():
         raise ValueError("expected a finite field on the entire integration grid and at both foci")
-    amplitude, flux = global_score._surface(rings, run.geometry, s0, s1, phi, run.geometry.AMAX, surface_weights)
+    radius = run.geometry.AMAX
+    amplitude, flux, surface, radial = global_score._surface_data(
+        rings, run.geometry, s0, s1, phi, radius, surface_weights)
     if not np.isfinite([amplitude, flux]).all():
         raise ValueError("nonfinite field or flux at the physical outer sphere")
-    return FluxData(u, focus, flux, weights[:, None]*source, greens, separation, np.asarray(case.targets), amplitude)
+    # Green's identity on the finite sphere, normal pointing outwards. radial is R ∂ᵣu.
+    z = np.hypot(coordinates.aa_from_xx0(s0, run.geometry), run.geometry.bScale) * np.cos(s1)
+    centers = np.array([separation/2, -separation/2])[:, None]
+    dist = np.sqrt(radius**2 + centers**2 - 2*centers*z)
+    kernel = radius / dist
+    derivative = radius * (radius**2 - centers*z) / dist**3
+    boundary = np.sum(surface_weights[None, :, None] * (
+        kernel[:, :, None] * radial + derivative[:, :, None] * surface), axis=(1, 2))
+    return FluxData(u, focus, flux, weights[:, None]*source, greens, separation, np.asarray(case.targets),
+                    amplitude, boundary)
 
 
 def _measure(data, bare, counts):
@@ -86,10 +98,17 @@ def _measure(data, bare, counts):
     psi = 1 + (data.greens @ bare)[:, None] + data.u
     if np.any(psi <= 0.) or not np.isfinite(psi).all():
         raise ValueError("invalid conformal factor on the Gauss integration grid")
-    integral = float(np.sum(data.weighted_source * psi**-7))
+    density = np.sum(data.weighted_source * psi**-7, axis=1)
+    integral = float(np.sum(density))
     if not np.isfinite(integral) or integral <= 0:
         raise ValueError("invalid integrated physical source")
-    return dict(volume_counts=[nr, nt, nphi], surface_counts=[nt, nphi], azimuthal_cell_offset=offset,
+    moments = {}
+    if data.focal_boundary is not None:
+        # greens stores 1/(2 r_i) for the bare-mass background.
+        prediction = 2*data.greens.T @ density + data.focal_boundary
+        moments = dict(focal_green_field=prediction.tolist(), focal_green_boundary=data.focal_boundary.tolist(),
+                       focal_field_minus_green=(data.focus_u - prediction).tolist())
+    return dict(**moments, volume_counts=[nr, nt, nphi], surface_counts=[nt, nphi], azimuthal_cell_offset=offset,
                 min_psi=float(np.min(psi)), source_integral_over_4pi=integral, minus_outward_flux_over_4pi=data.flux,
                 flux_over_source=data.flux/integral, source_minus_flux=integral-data.flux,
                 radius_times_mean_outer_field=data.outer_amplitude)
