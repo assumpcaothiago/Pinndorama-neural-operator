@@ -2489,6 +2489,24 @@ All five H100 fits finished. The pooled 9,973 omitted-case correction RMS fell f
 
 The two independent 96-case nonlinear panel RMS values changed from .004110/.005987 to .004053/.006184. The flux/source ratios are .999943 at q=4 and 1.00000027 at weak q=10. The equation-target gain transfers to both q=4 apertures and masses, while the same-sign face's fields and light mass deteriorate. Retain the cubic weights as the controlled amplitude continuation. The limiting inner-field threshold remains open. Independent reloading verified every prior sensor-head array byte for byte in all four folds and the final fit. Full stage-four head and chart SHA-256 are `572f058b15ede4db3dbed49aa597f096a535ec33259846fe9e67c5cfe5365ed7` and `f7b2f65adea200abd61e66d60a5672d541036331f898d7c6a52033a00f509f8e`. The normalized cubic system residual ranged from 1.26e-8 to 2.70e-8. On 25 independent parameter probes the normalized amplitude update differs from compensated summation by at most 7.15e-10 per component. The canonical public evaluator reloaded the H100 weights on the CPU, produced 512 finite field values at the weak q=10 input, and reproduced the H100 bare masses within 2.9e-10 absolute. The complete region, panel, fold and forward receipts are in `runs/gwj/GWJ-038/g88_verified/`. The authenticated physical scoring summary has SHA-256 `d5fd774708dd028f59c6fca320ec3e5390d913e32839cece51e6f55e3d670f60`.
 
+**Separation-axis comparison.** Plot the forward GWJ-086 stage-three and GWJ-088 stage-four regular fields against the finest TwoPunctures spectrum for each of the six distinct binaries in the GWJ-086 open-reference plan. Three cases are held out of training and three are training anchors. Use the signed physical axis `x=y=0` from `z/M=-20` to `+20`. The 2,595 positions include both punctures and the chart midpoint, with spacing 0.0002 within 0.02 of each center. Compute the pointwise absolute difference divided by the absolute TwoPunctures field. The saved TSVs contain both neural predictions, the reference and both relative errors. Both checkpoints' axis evaluations at the punctures agree with their direct focal readouts within the float64 comparison tolerance. The weak-spin q=10 stage-four curve peaks at 1.678% at `z/M=-0.0024`, while the same checkpoint's refined volume-weighted inner error is 8.920e-5. The combined PNG and PDF, individual panels and their input hashes are in `runs/gwj/GWJ-038/figures/z_axis_relative_error/`.
+
+Reproduce from the repository root with the two checkout directories as siblings.
+
+```bash
+run_dir=runs/gwj/GWJ-038
+python -m pinndorama.reproducibility.pn_axis_error \
+  --config configs/punctures_3d/G23_wide_signed_spin_orbit.toml \
+  --parent-checkpoint "$run_dir/signed_spin_orbit_s1/checkpoint_stage_01.npz" \
+  --decoder "$run_dir/h100_g74/cold/checkpoint.npz" \
+  --third-stage "$run_dir/g86_verified/training/stage_03" \
+  --fourth-stage "$run_dir/g88_verified/training/stage_04" \
+  --references "$run_dir/launch_g86/inputs/evaluation" \
+  --reference-plan configs/punctures_3d/GWJ086_open_references.toml \
+  --paper-style ../Pinndorama_test_logs/paper_plots/3d/common.py \
+  --output-dir "$run_dir/figures/z_axis_relative_error"
+```
+
 ### GWJ-089, equation-amplitude decomposition of the 10,000-binary operator
 
 On the existing omitted q=4, weak q=10 and same-sign q=6.78 binaries, project each archived 160 × 160 × 40 horizon-mapped one-step equation field directly onto the GWJ-086 training frame. The projection uses the original physical sample weights, both foci and the outer monopole. Keep the units, orientation and full 24-mode basis fixed. Compare the complete native target, the native modes at the projected amplitudes, the G78B spatial network at those amplitudes, and both spatial representations with each of the three learned G86 branch outputs. Score the nine fields per binary against the historical 256 × 256 × 64 grid, both bare masses, and seven regions. Differences between control fields use the same TwoPunctures norm in each region, allowing cancellation to be distinguished from small constituent errors. Only the three open references enter scoring. The template and per-case equation targets supply the diagnostic amplitudes.
