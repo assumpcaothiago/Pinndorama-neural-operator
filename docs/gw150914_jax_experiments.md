@@ -1233,6 +1233,19 @@ Using the development reference, the new cold core gives inner/full relative err
 
 These preliminary field comparisons contract each binary's own equation-trained readout. The first shared G17 forward score requires projection and the complete nonlinear guard over all 283 cases. Retrieve the matched snapshot, all measured regions and replay scripts from `GWJ-041-f0458b7/early_anchors_391d3017cd04.tar.gz` in the campaign scratch directory, SHA-256 `391d3017cd0411bc6b03a654c01d818435022754ecfc509ade4d386f12f07e17`.
 
+**First shared forward checkpoint.** All 283 cold fits, parameter projection and the original/shifted nonlinear guards took 2,579.2 s on the H100. The uniform projection received zero amplitude. The field-relative projection accepted the full update and reduced the training/shifted RMS norms to .12657/.12662 of zero. Reloaded stage SHA-256 `e3c2b5efe66c10e98928d5434c5dcb5d54f733b5d8c1a20cb0ca098fd32ca2ae` gives .25222/.27699 on the two independent 96-binary equation panels. Its 283 raw proposals have SHA-256 `da3d175153139b1f33f563d0135a3209c6ddb23dfe9a78d60ca68e5fb10df797`.
+
+| Open binary and reference | Inner field | Full field | Heavy / light bare errors | Flux/source |
+|---|---:|---:|---:|---:|
+| Equal mass, zero spins, TP48 | .02107 | .001034 | .0000796 / .000150 | .99937 |
+| q=4, TP60 | .003268 | .002855 | .00000366 / .000727 | .99675 |
+| Weak q=10, row 77, TP48 | .09743 | .09661 | .000331 / .000334 | .90237 |
+| Strong q=10 A, TP60 | .01179 | .01128 | .02132 / .00874 | .99472 |
+| Strong q=10 B, TP48 | .003691 | .001841 | .00302 / .07250 | 1.01326 |
+| Same-sign q=6.78075, spin-face row 8, TP48 | .05356 | .05184 | .01311 / .21731 | 1.03103 |
+
+At strong A, projecting the 283 local fields into the parameter branch increased the TP60 inner error from .00366 to .01179. At equal mass the first shared and local inner errors were similar. A shell decomposition of the **unprojected** fields at radii .3, 1 and 3 times each component's target mass assigns .925, .688 and .660 of the equal-mass squared error to the spherical mean. At strong A the light-hole mean accounts for .984, .898 and .823 on TP60. The local angular quadrature agreed within .00018 in these fractions when doubled. Regional scores and the independent shell audit are under `runs/gwj/GWJ-038/h100_g17/` and `runs/gwj/GWJ-038/review/g17s01_*.json`. The first Fourier correction tests the large weak-spin and flux errors after freezing this shared core.
+
 **G15 stage three, independent field comparison.** With the saved forward operator the TP48 inner/full errors are 0.15327/0.15003 at q=1, 0.005910/0.006934 at q=4, and 0.33138/0.37245 and 0.33142/0.37195 at the two q=10 corners. Heavy/light bare-mass relative errors for the same four binaries are 0.00261/0.01599, 0.00120/0.00177, 0.40286/1.22557 and 0.40409/1.21666. Corresponding flux/source ratios are 1.1399, 1.0055, 0.7884 and 0.7897. Independently fitted stage-three spatial controls reach inner errors of 2.71e-7, 2.80e-4, 0.3300 and 0.3288. This comparison identifies a parameter-branch limitation at low q and a spatial limitation at the two extreme-spin q=10 anchors.
 
 ### GWJ-043, spatial sampling using forward-predicted bare masses
