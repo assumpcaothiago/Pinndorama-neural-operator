@@ -1,0 +1,76 @@
+schema_version = 1
+grid = [256, 256, 64]
+fine_grid = [320, 320, 80]
+radius = 1e6
+
+[[reference]]
+name = "middle60"
+table = "pn_eval.json"
+index = 1
+anchor = false
+refined_grid = true
+report_sha256 = "2a0922e8ded6c6f2501264119018351c5d890f7fa3478e735f3f042c5ceaab2a"
+
+[[reference]]
+name = "weak77_60"
+table = "pn_validation96.json"
+index = 77
+anchor = false
+refined_grid = true
+report_sha256 = "5dd44998e3bd00bf6471a17f9490ab4ecb86b699b05a68df03c73935e0c1b150"
+
+[[reference]]
+name = "openface8_72"
+table = "pn_spin_faces96.json"
+index = 8
+anchor = false
+refined_grid = false
+report_sha256 = "9d99f2dc0450986464027d49b4432308f1adcb3a27a05a452f60742dc40742bd"
+
+[[reference]]
+name = "cornerA96_tol1e9"
+table = "pn_eval.json"
+index = 2
+anchor = true
+refined_grid = false
+report_sha256 = "31b1e1c2e62c103fa9d026b5364261eb0047d83224cd1812eac7dc0e4f2331fe"
+
+[[reference]]
+name = "cornerB60"
+table = "pn_eval.json"
+index = 3
+anchor = true
+refined_grid = false
+report_sha256 = "7c35f0d8939cb59eedad2f2aba95a1fdda3fcfe28241232818c764646e91b5d2"
+
+[[reference]]
+name = "equal48"
+table = "pn_eval.json"
+index = 0
+anchor = true
+refined_grid = false
+report_sha256 = "56cbc727ea448126a2eeb77426fbbc7af680b555e11247e1326c059349d3509f"
+
+[[reference]]
+name = "openface8_60"
+table = "pn_spin_faces96.json"
+index = 8
+anchor = false
+refined_grid = false
+report_sha256 = "58e56fd0b0d06cded666d42ce47bd91876396dec868e2cf10dac4c0ed62b3fa9"
+
+[[reference]]
+name = "cornerA84_tol1e9"
+table = "pn_eval.json"
+index = 2
+anchor = true
+refined_grid = false
+report_sha256 = "b4c66d253aff059e50d4a4ac34604e78a7798b2dbf96d4cd93ef5753da3dc214"
+
+[[reference]]
+name = "cornerB48"
+table = "pn_eval.json"
+index = 3
+anchor = true
+refined_grid = false
+report_sha256 = "ea6143271581444518bd33529e5db2102fb2c8900fe2a2d2b04fdfdbba191822"
