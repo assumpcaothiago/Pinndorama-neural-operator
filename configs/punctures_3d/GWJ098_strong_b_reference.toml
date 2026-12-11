@@ -1,0 +1,28 @@
+grid = [256, 256, 64]
+radius = 1e6
+adm_tol = 2e-11
+newton_maxit = 150
+adm_maxit = 160
+audit_r_over_mass = [0.18, 0.36, 0.72, 1.4, 2.8, 5.6]
+audit_exterior_radius = [7.0, 14.0, 28.0, 56.0]
+audit_direction_count = 24
+audit_step_fractions = [0.008, 0.004]
+
+[case.strong_b]
+coarse = "cornerB60"
+fine = "cornerB72_tol1e10"
+resolution = [72, 72, 24]
+seed_newton_tol = 2e-11
+newton_tol = 1e-10
+table = "pn_eval.json"
+index = 3
+
+[case.strong_b_calibration]
+coarse = "cornerB48"
+fine = "cornerB60_tol1e10"
+strict_same_resolution = "cornerB60"
+resolution = [60, 60, 24]
+seed_newton_tol = 2e-11
+newton_tol = 1e-10
+table = "pn_eval.json"
+index = 3

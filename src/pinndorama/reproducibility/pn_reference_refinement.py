@@ -26,7 +26,6 @@ def score(args):
     parent = pn_signed_spin_orbit.read(cfg, args.parent_checkpoint, for_training=True)
     table = args.inputs / spec["table"]
     case, _ = pn_model.authenticated_case(cfg, pn_spin_orbit._score_record(parent)[1], table, spec["index"])
-    prior = pn_signed_spin_orbit.prepare(cfg, parent, case.inputs)
     coarse_plan = tomllib.loads(args.reference_plan.read_text())["reference"]
     lookup = next(r for r in coarse_plan if r["name"] == spec["coarse"])
     sources = {}
@@ -133,34 +132,39 @@ def score(args):
         raise ValueError("expected the G86 stage-three 10,000-binary head")
     forward = pn_snapshot_sensors.prepare(cfg, parent, decoder, head, case.inputs, "conditioned", spatial)
     score["G86"] = label(global_score._field(forward.rings, *coords).ravel(), forward.focus())
-    base = global_score._field(prior.rings, *coords).ravel()
-    poles = np.asarray(pn_model.FOCI)
-    record = json.loads((args.native_dir / "equation.json").read_text())
-    if (
-        record["source"]["parent_sha256"] != parent.sha256
-        or record["source"]["inputs"] != list(case.inputs)
-        or record["source"]["head_sha256"] != checkpoint.sha256(args.head)
-        or record["source"]["chart_sha256"] != checkpoint.sha256(args.chart_stage)
-    ):
-        raise ValueError("native comparison uses a different binary or frozen model")
-    for tag, target in record["targets"].items():
-        fieldpath = args.native_dir / (tag + ".npz")
-        if checkpoint.sha256(fieldpath) != target["sha256"]:
-            raise ValueError("stored native field checksum differs")
-        with np.load(fieldpath, allow_pickle=False) as f:
-            info = json.loads(bytes(f["metadata_json"]))
-            if info["format"] != "pinndorama_mapped_target_convergence_v1" or info["inputs"] != list(
-                case.inputs
-            ):
-                raise ValueError("invalid native control")
-            field = pn_native_map.MappedPilot(
-                f, tuple(pn_native_map.AxisMap(**m) for m in info["coordinate_map"])
+    equation_hash = None
+    if args.native_dir is not None:
+        prior = pn_signed_spin_orbit.prepare(cfg, parent, case.inputs)
+        base = global_score._field(prior.rings, *coords).ravel()
+        poles = np.asarray(pn_model.FOCI)
+        equation = args.native_dir / "equation.json"
+        equation_hash = checkpoint.sha256(equation)
+        record = json.loads(equation.read_text())
+        if (
+            record["source"]["parent_sha256"] != parent.sha256
+            or record["source"]["inputs"] != list(case.inputs)
+            or record["source"]["head_sha256"] != checkpoint.sha256(args.head)
+            or record["source"]["chart_sha256"] != checkpoint.sha256(args.chart_stage)
+        ):
+            raise ValueError("native comparison uses a different binary or frozen model")
+        for tag, target in record["targets"].items():
+            fieldpath = args.native_dir / (tag + ".npz")
+            if checkpoint.sha256(fieldpath) != target["sha256"]:
+                raise ValueError("stored native field checksum differs")
+            with np.load(fieldpath, allow_pickle=False) as f:
+                info = json.loads(bytes(f["metadata_json"]))
+                if info["format"] != "pinndorama_mapped_target_convergence_v1" or info["inputs"] != list(
+                    case.inputs
+                ):
+                    raise ValueError("invalid native control")
+                field = pn_native_map.MappedPilot(
+                    f, tuple(pn_native_map.AxisMap(**m) for m in info["coordinate_map"])
+                )
+            delta = partial(field.field, geometry=run.geometry)
+            score[tag] = label(
+                base + global_score._field(delta, *coords).ravel(),
+                np.asarray(prior.focus()) + delta(*poles[:, :2].T, [0.0])[:, 0],
             )
-        delta = partial(field.field, geometry=run.geometry)
-        score[tag] = label(
-            base + global_score._field(delta, *coords).ravel(),
-            np.asarray(prior.focus()) + delta(*poles[:, :2].T, [0.0])[:, 0],
-        )
     atomic_json(
         args.output,
         dict(
@@ -168,7 +172,7 @@ def score(args):
             reference=sources,
             reference_change=comparison,
             models=score,
-            native_report_sha256=checkpoint.sha256(args.native_dir / "equation.json"),
+            native_report_sha256=equation_hash,
             config_sha256=checkpoint.sha256(cfg.path),
             settings_sha256=checkpoint.sha256(args.settings),
             reader_max_abs=reader,
@@ -189,11 +193,11 @@ def main(argv=None):
         "inputs",
         "reference-plan",
         "reference-dir",
-        "native-dir",
         "output",
     ):
         p.add_argument("--" + key, type=Path, required=True)
-    p.add_argument("--case", choices=("strong_a", "same_sign_face", "same_sign_face_calibration"), required=True)
+    p.add_argument("--native-dir", type=Path, help="also rescore the archived equation targets for this input")
+    p.add_argument("--case", required=True, help="case key declared in the refinement settings")
     score(p.parse_args(argv))
 
 
