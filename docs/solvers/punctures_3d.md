@@ -341,7 +341,7 @@ python -m pinndorama.solvers.punctures_3d.pn_validation_panel score \
 
 The score measures each saved prefix on the shifted 83 × 73 × 43 native grid. It reports the distribution of the nonlinear residual relative to the zero field, both bare masses, the minimum conformal factor, and extrema of the regular field. TwoPunctures field accuracy is measured separately.
 
-### Learned first-stage parameter branch
+### Learned parameter branch and frozen-feature corrections
 
 The learned branch fits 49 tanh units together with a degree-four Legendre basis. Variable projection optimizes the hidden features using the local physics proposals' regular fields at 63 common native probes. The readout then fits every spatial coefficient using the chosen features. Both fits weight each binary by its inverse field norm. Full nonlinear and Robin residuals on all training binaries determine the stage scale.
 
@@ -357,3 +357,13 @@ python -m pinndorama.reproducibility.evaluate punctures-3d \
 ```
 
 The resulting checkpoint contains the fitted hidden weights, spatial readout, spatial trunk and stage scale. It can also be scored with the existing TwoPunctures, residual, and 96-binary panel commands. The archived first-stage proposals and the old fixed-branch checkpoint are used during training only.
+
+Continue from that learned field with the ordinary trainer.
+
+```bash
+python -m pinndorama.solvers.punctures_3d.train \
+  --config "$cfg" --resume-checkpoint "$run/learned_branch/checkpoint_final.npz" \
+  --output-dir "$run/learned_corrections"
+```
+
+At each training binary the new spatial fit starts from the full prediction of every accepted stage. The learned parameter features stay frozen. Each new head fits the local corrections with inverse-norm weights computed from the proposed **total** regular field at the same 63 probes. The trainer checks this regression directly in field values and tests candidate step sizes on both nonlinear three-patch grids for every training binary. A checkpoint records the accepted fraction, per-case residuals, the proposal archive digest and a digest for each frozen stage. In an interrupted run, pass the correction directory’s `checkpoint_partial.npz` to `--resume-checkpoint` to reuse its completed per-case fits.
