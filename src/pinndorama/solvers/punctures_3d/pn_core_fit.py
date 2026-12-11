@@ -10,13 +10,17 @@ from ..punctures_3d_multipatch import config as patch_config
 from . import config, global_jax_sweep, global_sampling, pn_core, pn_inputs, pn_model
 
 
-def _equation(spec, run, patch, counts, stage, case, shifted):
+def _equation(spec, run, patch, counts, stage, case, shifted, frozen_prefix=None):
     grid = global_sampling.build_global_patch_grid(run, stage, patch, counts, shifted=shifted, xp=jnp)
     green, value, lap, robin = pn_core._grid_columns(
         spec, case.inputs[0], case.inputs[1], run.geometry, grid["pde"]["xx0"], grid["pde"]["xx1"],
         grid["rob"]["xx0"], grid["rob"]["xx1"])
-    return dict(green=green, source=grid["src_3d"], wi=grid["w_int_2d"], wb=grid["w_bc_1d"],
-                value=value, lap=lap, robin=robin, phase=pn_core._phase(spec, grid["xx2_1d"]))
+    equation = dict(green=green, source=grid["src_3d"], wi=grid["w_int_2d"], wb=grid["w_bc_1d"],
+                    value=value, lap=lap, robin=robin, phase=pn_core._phase(spec, grid["xx2_1d"]))
+    if frozen_prefix is not None:
+        equation["base_field"], equation["base_lap"], equation["base_robin"] = frozen_prefix.grid_state(grid)
+        equation["base_focus"] = frozen_prefix.focus()
+    return equation
 
 
 def _expand(columns, weights, phase):
@@ -24,13 +28,14 @@ def _expand(columns, weights, phase):
 
 
 def _values(weights, equation, foci, targets, separation):
-    focus = foci @ weights
+    focus = foci @ weights + equation.get("base_focus", 0.)
     masses = pn_model.bare_masses(targets, focus, separation)
     phase = equation["phase"]
-    psi = 1 + (equation["green"] @ masses)[:, None] + _expand(equation["value"], weights, phase)
+    field = _expand(equation["value"], weights, phase) + equation.get("base_field", 0.)
+    psi = 1 + (equation["green"] @ masses)[:, None] + field
     force = equation["source"] * psi**-7
-    residual = _expand(equation["lap"], weights, phase) + force
-    boundary = _expand(equation["robin"], weights, phase)
+    residual = _expand(equation["lap"], weights, phase) + equation.get("base_lap", 0.) + force
+    boundary = _expand(equation["robin"], weights, phase) + equation.get("base_robin", 0.)
     square = (jnp.sum((residual*equation["wi"][:,None])**2)
               + jnp.sum((boundary*equation["wb"][:,None])**2))
     valid = jnp.all(psi > 0) & jnp.all(1 + focus > 0) & jnp.isfinite(square)
@@ -40,7 +45,8 @@ def _values(weights, equation, foci, targets, separation):
 def _projected_system(weights, eq, foci, targets, separation):
     """Exact full-φ Gauss–Newton projected onto the field and source tangent directions per ring."""
     _, residual, derivative, boundary = _values(weights, eq, foci, targets, separation)
-    mass_derivative = jax.jacfwd(pn_model.bare_masses, 1)(targets, foci @ weights, separation)
+    focus = foci @ weights + eq.get("base_focus", 0.)
+    mass_derivative = jax.jacfwd(pn_model.bare_masses, 1)(targets, focus, separation)
     tangent = eq["value"].at[:, 0].add(eq["green"] @ (mass_derivative @ foci))
     scale = jnp.maximum(jnp.max(jnp.abs(derivative), axis=1), jnp.finfo(derivative.dtype).tiny)
     d = derivative / scale[:, None]
@@ -97,8 +103,12 @@ def _select(weights, directions, train, guard, foci, targets, separation, nt, ng
     return lax.fori_loop(0, directions.shape[0], ridge, (weights,nt,ng))
 
 
-def fit(spec, cfg, case):
-    """Fit dimensionless effective coefficients from zero at one fixed aligned PN input."""
+def fit(spec, cfg, case, *, frozen_prefix=None):
+    """Fit a zero-initialized core or additive core correction at one aligned PN input.
+
+    A frozen prefix supplies the physical field, regularized Laplacian, scaled
+    Robin operator and two focal values. Bare masses always use the total field.
+    """
     start = perf_counter()
     config.enable_jax_x64()
     if any(case.inputs[i] != 0. for i in (2, 3, 5, 6)):
@@ -111,7 +121,8 @@ def fit(spec, cfg, case):
     patch = pn_core.sampling_patch(spec, patch, case)
     index = spec.grid_stage - 1
     stage, counts = run.architecture.stages[index], geometries.patch_counts[index]
-    train, guard = (_equation(spec, run, patch, counts, stage, case, s) for s in (False, True))
+    train, guard = (_equation(spec, run, patch, counts, stage, case, s, frozen_prefix)
+                    for s in (False, True))
     q, separation = case.inputs[:2]
     foci = pn_core._focus_basis(spec, q, separation)
     targets = pn_model.target_masses(q)
@@ -131,7 +142,7 @@ def fit(spec, cfg, case):
         history.append((nt,ng))
         if (old_norm - np.hypot(nt,ng)) <= 1e-12*old_norm:
             break
-    focus = foci @ weights
+    focus = foci @ weights + train.get("base_focus", 0.)
     masses = pn_model.bare_masses(targets, focus, separation)
     return weights, dict(accepted_steps=len(history)-1, norm_start=history[0][0],
                          mid_norm_start=history[0][1], norm_final=nt, mid_norm_final=ng,

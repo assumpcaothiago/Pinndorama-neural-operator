@@ -99,3 +99,38 @@ def test_coupled_full_azimuth_projection_and_guarded_fit(short, qref):
     projected = jac@delta
     np.testing.assert_allclose(projected@rhs, response@full, atol=3e-12, rtol=1e-11)
     np.testing.assert_allclose(projected@projected, response@response, atol=2e-12,rtol=1e-11)
+
+
+def test_core_correction_preserves_frozen_field_and_coupled_mass_tangent():
+    cfg = pn_model.load_config(CONFIG / "G13_pn_target.toml")
+    options = replace(cfg.run.global_operator, patch_counts=((15, 12, 27, 17),))
+    cfg = replace(cfg, run=replace(cfg.run, global_operator=options))
+    spec = pn_core.CoreSpec((.18, .65), 1, 2)
+    case = pn_inputs.PNCase((4., 10., 0., 0., .44, 0., 0., -.62), .046, .0004)
+    patch = patch_config.load(cfg.run.source_path.parent / options.patch_config)
+    run, sampling = pn_inputs.case_configs(cfg.run, patch, case)
+    q, separation = case.inputs[:2]
+    frozen = .015*jnp.cos(jnp.arange(spec.size))
+    parent = pn_core.Prefix(spec, frozen, q, separation, run.geometry)
+    delta, info = pn_core_fit.fit(spec, cfg, case, frozen_prefix=parent)
+    np.testing.assert_array_equal(parent.weights, frozen)
+    foci = pn_core._focus_basis(spec, q, separation)
+    targets = pn_model.target_masses(q)
+    final_focus = foci @ (frozen + delta)
+    np.testing.assert_allclose(info["focus_u"], final_focus, atol=2e-14)
+    np.testing.assert_allclose(info["bare_masses"], pn_model.bare_masses(targets, final_focus, separation))
+    for shifted in (False, True):
+        args = spec, run, sampling, options.patch_counts[0], run.architecture.stages[0], case, shifted
+        base = pn_core_fit._equation(*args)
+        corrected = pn_core_fit._equation(*args, frozen_prefix=parent)
+        plain_args = (frozen + delta, base, foci, targets, separation)
+        split_args = (delta, corrected, foci, targets, separation)
+        plain = pn_core_fit._values(*plain_args)
+        split = pn_core_fit._values(*split_args)
+        for a, b in zip(plain, split, strict=True):
+            np.testing.assert_allclose(a, b, atol=1e-12, rtol=2e-12)
+        # QR factors can choose different signs for equivalent residuals.
+        j0, r0 = pn_core_fit._projected_system(*plain_args)
+        j1, r1 = pn_core_fit._projected_system(*split_args)
+        np.testing.assert_allclose(j0.T @ j0, j1.T @ j1, atol=2e-12, rtol=2e-12)
+        np.testing.assert_allclose(j0.T @ r0, j1.T @ r1, atol=2e-12, rtol=2e-12)
