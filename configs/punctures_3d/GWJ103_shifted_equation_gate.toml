@@ -1,0 +1,10 @@
+inner_limit = 1e-5
+required_fractional_drop = 0.30
+maximum_fractional_increase = 0.10
+absolute_nonregression_allowance = 2e-7
+
+# Authenticated 160 × 160 × 40 one-step equation fields held out of both spatial and branch training.
+[targets]
+middle60 = "96dbe136593a5a094ada2c23b27c57135ff5a791ea0e65702a99928bbad7f70e"
+weak77_60 = "cda8b20e39d37dfcee3bdd821984ba5aea7257401a6b7ca66d1b595794339c4a"
+openface8_72 = "5a8fd55ebf8ffb284829029f4774ec92e0a5e66747e40aaba0dbc7850bf63a79"

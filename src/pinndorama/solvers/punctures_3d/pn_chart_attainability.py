@@ -195,6 +195,41 @@ def native_modes(first, second, info):
     )
 
 
+def score_open_fields(cfg, patch_cfg, case, table, name, rec, references, plan, fields):
+    report = references / (name + ".pn_target.json")
+    if checkpoint.sha256(report) != rec["report_sha256"]:
+        raise ValueError("open reference target receipt mismatch")
+    tp = load_tp_reference_metadata(references / (name + ".tp_reference.toml"), references / (name + ".bin"))
+    bare = np.asarray(
+        pn_reference.authenticate_target(
+            tp, case, pn_table=table, report=report, expected_revision=cfg.nrpypn_revision
+        )["bare_masses"]
+    )
+    ref_focus, _ = pn_score._reference_focus(tp, bare, case.inputs[1])
+    run_cfg, region = pn_inputs.case_configs(cfg.run, patch_cfg, case, bare)
+    for dims in [plan["grid"]] + ([plan["fine_grid"]] if rec["refined_grid"] else []):
+        grid = pn_score.build_evaluation_grid_3d(*dims, run_cfg, plan["radius"])
+        native = jax_c06_control._regional_grid(grid, run_cfg.geometry)
+        truth, reader = pn_campaign_score.reference_rings(tp.binary_path, native)
+        scores = {}
+        target = global_score._field(fields["target"], grid.xx0_2d, grid.xx1_2d, grid.xx2_1d).ravel()
+        for k, rings in fields.items():
+            field = global_score._field(rings, grid.xx0_2d, grid.xx1_2d, grid.xx2_1d).ravel()
+            poles = np.asarray(pn_model.FOCI)
+            f = np.asarray(rings(poles[:, 0], poles[:, 1], np.zeros(1))).ravel()
+            m = pn_model.bare_masses(case.targets, f, case.inputs[1])
+            scores[k] = dict(
+                fields=compare.regional_error_metrics(
+                    field, truth, native, region.geometry, run_cfg.physics.zPunc
+                ),
+                equation_difference=compare.regional_error_metrics(
+                    field, target, native, region.geometry, run_cfg.physics.zPunc
+                ),
+                **pn_score._mass_errors(m, bare, case.targets, case.inputs[1], f, ref_focus),
+            )
+        yield dims, scores, tp.binary_sha256, reader
+
+
 def run(args):
     config.enable_jax_x64()
     cfg = pn_model.load_config(args.config)
@@ -292,39 +327,9 @@ def run(args):
                     controls[typ] = float(np.linalg.norm(mat @ amp - rhs))
                 diagnostics[label]["shifted" if shifted else "training"] = controls.copy()
         # Freeze the fitted amplitudes before loading any TwoPunctures data.
-        report = args.references / (name + ".pn_target.json")
-        if checkpoint.sha256(report) != rec["report_sha256"]:
-            raise ValueError("open reference target receipt mismatch")
-        tp = load_tp_reference_metadata(
-            args.references / (name + ".tp_reference.toml"), args.references / (name + ".bin")
-        )
-        bare = np.asarray(
-            pn_reference.authenticate_target(
-                tp, case, pn_table=table, report=report, expected_revision=cfg.nrpypn_revision
-            )["bare_masses"]
-        )
-        ref_focus, _ = pn_score._reference_focus(tp, bare, case.inputs[1])
-        run_cfg, region = pn_inputs.case_configs(cfg.run, patch_cfg, case, bare)
-        for dims in [plan["grid"]] + ([plan["fine_grid"]] if rec["refined_grid"] else []):
-            grid = pn_score.build_evaluation_grid_3d(*dims, run_cfg, plan["radius"])
-            native = jax_c06_control._regional_grid(grid, run_cfg.geometry)
-            truth, reader = pn_campaign_score.reference_rings(tp.binary_path, native)
-            scores = {}
-            target = global_score._field(fields["target"], grid.xx0_2d, grid.xx1_2d, grid.xx2_1d).ravel()
-            for k, rings in fields.items():
-                field = global_score._field(rings, grid.xx0_2d, grid.xx1_2d, grid.xx2_1d).ravel()
-                poles = np.asarray(pn_model.FOCI)
-                f = np.asarray(rings(poles[:, 0], poles[:, 1], np.zeros(1))).ravel()
-                m = pn_model.bare_masses(case.targets, f, case.inputs[1])
-                scores[k] = dict(
-                    fields=compare.regional_error_metrics(
-                        field, truth, native, region.geometry, run_cfg.physics.zPunc
-                    ),
-                    equation_difference=compare.regional_error_metrics(
-                        field, target, native, region.geometry, run_cfg.physics.zPunc
-                    ),
-                    **pn_score._mass_errors(m, bare, case.targets, case.inputs[1], f, ref_focus),
-                )
+        for dims, scores, reference_sha, reader in score_open_fields(
+            cfg, patch_cfg, case, table, name, rec, args.references, plan, fields
+        ):
             atomic_json(
                 args.output_dir / f"{name}_{dims[0]}.json",
                 dict(
@@ -336,7 +341,7 @@ def run(args):
                     inputs=case.inputs,
                     source_sha256=digests,
                     target_sha256=checkpoint.sha256(path),
-                    reference_sha256=tp.binary_sha256,
+                    reference_sha256=reference_sha,
                     reader_difference=reader,
                 ),
             )

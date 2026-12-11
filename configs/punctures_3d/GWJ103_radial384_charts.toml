@@ -1,0 +1,10 @@
+radial_count = 384
+polar_count = 64
+azimuthal_degree = 4
+radial_samples = 768
+polar_samples = 128
+horizon_fraction = 0.1
+outer_scale_fraction = 0.025
+ridge = 1e-6
+fit_inactive_exterior = true
+outer_taper_count = 96
