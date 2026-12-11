@@ -7,6 +7,7 @@ from time import perf_counter
 import numpy as np
 
 from ...reproducibility.compare import atomic_json
+from . import pn_newton_local_branch as local
 from . import checkpoint, multistage, pn_core, pn_inputs, pn_model, pn_newton_branch as branch
 from . import pn_residual_audit, pn_signed_spin_orbit, pn_validation_panel
 
@@ -18,7 +19,8 @@ def score(cfg, parent, heads_dir, table, excluded, kind, arms=branch.ARMS):
         raise ValueError("panel and training orbit sources differ")
     heads = {}
     for arm in arms:
-        head, meta = branch.read(heads_dir/(arm+".npz"), parent_sha=parent.sha256, size=cfg.core.size)
+        adapter = local if arm == local.NAME else branch
+        head, meta = adapter.read(heads_dir/(arm+".npz"), parent_sha=parent.sha256, size=cfg.core.size)
         extra = {tuple(r) for r in meta["provenance"].get("input_rows", [])}
         if extra.intersection(tuple(c.inputs) for c in cases):
             raise ValueError("equation panel overlaps the shared correction fit")
@@ -27,7 +29,7 @@ def score(cfg, parent, heads_dir, table, excluded, kind, arms=branch.ARMS):
     records = []
     for c in cases:
         frozen = pn_signed_spin_orbit.prepare(cfg, parent, c.inputs)
-        signature = branch.signature(cfg, parent, c.inputs, frozen)
+        signature = branch.signature(cfg, parent, c.inputs, frozen) if "residual_pca" in heads else None
         run = replace(cfg.run, geometry=frozen.geometry, physics=replace(cfg.run.physics, **c.source_parameters()))
         grid = multistage._precompute_3d_grid_system(*axes, xx0_max=1., geometry=run.geometry,
                                                     physics=run.physics, loss_cfg=run.loss)
@@ -45,7 +47,8 @@ def score(cfg, parent, heads_dir, table, excluded, kind, arms=branch.ARMS):
         zero = norm([np.zeros_like(v) for v in base], np.zeros(2))
         row = {"frozen": norm(base, f0)/zero}
         for arm, head in heads.items():
-            weights = branch.readout(head, c.inputs, signature)
+            adapter = local if arm == local.NAME else branch
+            weights = adapter.readout(head, c.inputs, signature)
             update = pn_core.Prefix(cfg.core, weights, *c.inputs[:2], frozen.geometry)
             total = tuple(v+np.asarray(d) for v, d in zip(base, update.grid_state(grid), strict=True))
             row[arm] = norm(total, f0+np.asarray(update.focus()))/zero
@@ -63,7 +66,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("config", "parent-checkpoint", "heads-dir", "panel", "excluded-table", "output"):
         p.add_argument("--"+key, type=Path, required=True)
-    p.add_argument("--arms", nargs="+", choices=branch.ARMS, default=branch.ARMS)
+    p.add_argument("--arms", nargs="+", choices=(*branch.ARMS, local.NAME), default=branch.ARMS)
     p.add_argument("--kind", choices=tuple(pn_validation_panel.PANELS), required=True)
     args = p.parse_args(argv)
     start = perf_counter()

@@ -8,6 +8,7 @@ import numpy as np
 from ...reproducibility import pn_reference
 from ...reproducibility.compare import atomic_json
 from ..punctures_3d_multipatch import config as patch_config
+from . import pn_newton_local_branch as local
 from . import checkpoint, global_score, pn_inputs, pn_model, pn_newton_branch, pn_score, pn_signed_spin_orbit
 
 
@@ -29,9 +30,10 @@ def score(args):
     probes = {}
     for arm in ("frozen", *(getattr(args, "arms", None) or pn_newton_branch.ARMS)):
         head = None
+        adapter = local if arm == local.NAME else pn_newton_branch
         if arm != "frozen":
             path = args.heads_dir/(arm+".npz")
-            head, meta = pn_newton_branch.read(path, parent_sha=parent.sha256, size=cfg.core.size)
+            head, meta = adapter.read(path, parent_sha=parent.sha256, size=cfg.core.size)
             provenance = meta["provenance"]
             training = provenance.get("input_rows")
             if training is None:
@@ -42,7 +44,7 @@ def score(args):
         def prepare():
             if head is None:
                 return pn_signed_spin_orbit.prepare(cfg, parent, case.inputs)
-            return pn_newton_branch.prepare(cfg, parent, head, case.inputs)
+            return adapter.prepare(cfg, parent, head, case.inputs)
         prepared = prepare()
         field = global_score._field(prepared.rings, native.xx0_2d, native.xx1_2d, native.xx2_1d)
         probe, masses = [np.asarray(v) for v in prepared.predict(points)]
@@ -69,7 +71,7 @@ def main(argv=None):
     for key in ("config", "parent-checkpoint", "heads-dir", "pn-table", "tp-binary",
                 "tp-reference-config", "reference-report", "output"):
         parser.add_argument("--"+key, type=Path, required=True)
-    parser.add_argument("--arms", nargs="+", choices=pn_newton_branch.ARMS)
+    parser.add_argument("--arms", nargs="+", choices=(*pn_newton_branch.ARMS, local.NAME))
     parser.add_argument("--case-index", type=int, required=True)
     args = parser.parse_args(argv)
     atomic_json(args.output, score(args))
