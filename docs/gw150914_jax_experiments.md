@@ -1752,6 +1752,19 @@ On the finer 320 × 320 × 80 quadrature the extrapolated q=4 and weak q=10 fiel
 
 The local audit archive `runs/gwj/GWJ-038/GWJ058_two_open_teacher_validation.tgz`, SHA-256 `e2c33db7512009968500396cfccd2e4c773290e5e859583f006297afdb7f12c2`, contains 77 verified payloads, including the signed parent, query tables, authenticated references, raw harmonics, independent scorer, regional reports and replay commands. Reconstructing the three extrapolations from their input harmonics reproduced every saved float64 amplitude exactly.
 
+Four additional open binaries received the same single 160 × 160 × 40 equation update. The table scores the corrected fields against the finest existing reference at each input.
+
+| Open binary | Inner field | Full field | Heavy bare | Light bare |
+|---|---:|---:|---:|---:|
+| Strong A, TP84 | 3.258e-4 | 3.102e-4 | 3.186e-5 | 7.176e-3 |
+| Strong B, TP60 | 5.569e-5 | 5.305e-5 | 1.649e-6 | 1.376e-3 |
+| Same-sign row 8, TP48 | 3.875e-4 | 3.639e-4 | 2.111e-5 | 1.435e-3 |
+| Equal nonspinning, TP48 | 4.404e-7 | 9.127e-8 | 8.430e-7 | 6.075e-7 |
+
+Each of these four inner and full discrepancies and both bare discrepancies decreased relative to G23. Strong A's light-core error nevertheless rose from 9.32e-4 to 1.76e-3. At strong B and same-sign row 8, the reference-pair differences exceed the corrected global field discrepancies. At A, TP72 to TP84 changes are 5.96e-5 inner, 5.57e-5 full and 1.38e-3 in the light bare mass. The latest A field and mass discrepancies exceed those measured changes. The strong corners still lack reference resolution for a 1e-5 acceptance claim.
+
+A reference-free check differentiated the saved cubic field and evaluated the equation on an independent 117 × 113 × 37 grid. At A, B and row 8 the RMS linearized-equation defects were 2.645e-3, 2.007e-3 and 1.910e-3 in native JR_H. The nonlinear remainders were 3.572e-5, 7.048e-5 and 3.603e-5. Refine the spatial solve and check interpolation derivatives before attributing the remaining field discrepancy to the number of Newton steps. The local extension archive `runs/gwj/GWJ-038/GWJ058_four_open_teacher_validation.tgz`, SHA-256 `e31cfdda3a23263acd74207e1c17c8bdb8017d706b863c2097867bdcf80f0ee1`, contains the four original equation outputs, 56 verified payloads, and the hash of the unmodified two-case archive.
+
 **Forward student spatial test.** Use the registered 160 × 160 × 40 targets in both cases. Fit 116 core readouts on three patches with puncture-specific horizon sampling, then freeze them and fit the first C06 azimuthal trunk. The objective uses physical volume and the norm of the signed correction in each hole's three-target-mass neighborhood, the inner aperture and the exterior. Impose the equation target's two focal values and its outer monopole in each fit. The diagnostic checkpoint records the one fitted binary in its history. The generalization test uses a separate shared parameter branch.
 
 | Forward stage | q=4 TP60 inner / full | Weak q=10 TP48 inner / full |
