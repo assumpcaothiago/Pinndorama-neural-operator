@@ -1,0 +1,8 @@
+# Shared scalar readouts use the G093 log-q and signed isolated-hole spin coordinates.
+q_length = 0.75
+own_spin_length = 0.55
+companion_spin_length = 0.8
+companion_prior_variance = 0.10
+kernel_ridge = 0.001
+# An eligible arm must improve both high-fidelity omission mass RMS values.
+maximum_relative_field_rms_ratio = 1.02

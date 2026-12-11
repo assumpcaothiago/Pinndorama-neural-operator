@@ -109,12 +109,14 @@ def train(args):
     atomic_json(args.output_dir/"fidelity_report.json", report)
 
 
-def authenticate_scoring(cfg, parent, decoder, prefix_dir, prefix_pack, candidate_dir):
-    """Authenticate one named fifth-stage arm against the actual loaded fourth-stage weights."""
+def authenticate_scoring(cfg, parent, decoder, prefix_dir, prefix_pack, candidate_dir, *, stage=5):
+    """Authenticate a named fidelity or focal arm against its complete frozen parent."""
     from . import pn_snapshot_charts
     source, head, chart = prefix_dir/"full.npz", candidate_dir/"full.npz", candidate_dir/"chart.npz"
     pack, info = sensors.read(head, cfg, parent, decoder)
-    if (info["stage_parent_sha256"] != checkpoint.sha256(source) or info["fidelity_arm"] != candidate_dir.name
+    arm_key = "fidelity_arm" if stage == 5 else "focal_arm"
+    if (info["stage_count"] != stage or info["stage_parent_sha256"] != checkpoint.sha256(source)
+            or info[arm_key] != candidate_dir.name
             or info["frozen_chart_sha256"] != checkpoint.sha256(prefix_dir/"chart.npz")):
         raise ValueError("incorrect fidelity arm or fourth-stage parent")
     for key, value in prefix_pack.items():

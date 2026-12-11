@@ -17,6 +17,7 @@ FORMAT = "pinndorama_pod_residual_readout_v1"
 MULTISTAGE_FORMAT = "pinndorama_pod_local_gain_stages_v1"
 CUBIC_FORMAT = "pinndorama_pod_cubic_amplitude_stage_v1"
 FIDELITY_FORMAT = "pinndorama_pod_fidelity_stage_v1"
+FOCAL_FORMAT = "pinndorama_pod_focal_stage_v1"
 
 
 @jax.jit
@@ -88,6 +89,28 @@ def cubic_coordinates(linear, physical_rows, pack):
     return points
 
 
+def focal_features(points, centers, own, parameters):
+    """Cubic-stage coordinates are log q, light spin and heavy spin in that order."""
+    lq, ls, lc, interaction = parameters
+    q, spin = points[..., 0], points[..., own]
+    dq = (q[..., None]-centers[:, 0])/lq
+    ds = (spin[..., None]-centers[:, own])/ls
+    kernel = jnp.exp(-.5*(dq*dq + ds*ds))
+    companion = 3-own
+    dc = (points[..., companion, None]-centers[:, companion])/lc
+    kernel = kernel*(1.+interaction*jnp.exp(-.5*dc*dc))
+    affine = jnp.stack((jnp.ones_like(q), q, spin, spin**2, q*spin, q*spin**2), axis=-1)
+    return kernel, affine
+
+
+def focal_values(points, pack):
+    values = []
+    for index, own in enumerate((2, 1)):  # Focal order is heavy, light.
+        k, p = focal_features(points, pack["stage6_centers"], own, pack["stage6_kernel"])
+        values.append(k @ pack["stage6_weights"][:, index] + p @ pack["stage6_polynomial"][:, index])
+    return jnp.stack(values, axis=-1)
+
+
 def predict_amplitudes(arm, pack, inputs, reading):
     x = design(arm, jnp.asarray(inputs), jnp.asarray(reading), pack["sensor_mean"],
                pack["sensor_std"], pack["basis"])
@@ -102,15 +125,20 @@ def predict_amplitudes(arm, pack, inputs, reading):
         for level in (4, 5):
             name = f"stage{level}_"
             if name+"weights" in pack:
-                amplitude = amplitude + cubic_increment(cubic_coordinates(x, inputs, pack), amplitude,
-                    pack[name+"centers"], pack[name+"weights"], pack[name+"affine"], pack[name+"floor"])
+                points = cubic_coordinates(x, inputs, pack)
+                increment = cubic_increment(points, amplitude, pack[name+"centers"], pack[name+"weights"],
+                                            pack[name+"affine"], pack[name+"floor"])
+                if level == 5 and "stage6_weights" in pack:
+                    defect = focal_values(points, pack) - increment @ pack["stage6_foci"]
+                    increment = increment + defect @ pack["stage6_lift"].T
+                amplitude = amplitude + increment
     return amplitude
 
 
 def read(path, cfg, parent, patch_path, *, fold=-1):
     with np.load(path, allow_pickle=False) as f:
         meta = json.loads(bytes(f["metadata_json"]))
-        if (meta["format"] not in (FORMAT, MULTISTAGE_FORMAT, CUBIC_FORMAT, FIDELITY_FORMAT)
+        if (meta["format"] not in (FORMAT, MULTISTAGE_FORMAT, CUBIC_FORMAT, FIDELITY_FORMAT, FOCAL_FORMAT)
                 or meta["decoder_sha256"] != checkpoint.sha256(patch_path)
                 or meta["config_sha256"] != checkpoint.sha256(cfg.path) or meta["parent_sha256"] != parent.sha256
                 or meta["rank"] != branch.RANK or meta["ridge"] != sensors.RIDGE or meta["fold"] != fold
@@ -123,7 +151,7 @@ def read(path, cfg, parent, patch_path, *, fold=-1):
                                                           head=(n, branch.RANK)).items()})
         if meta["format"] != FORMAT:
             stages = meta["stage_count"]
-            counts = {MULTISTAGE_FORMAT: (2, 3), CUBIC_FORMAT: (4,), FIDELITY_FORMAT: (5,)}
+            counts = {MULTISTAGE_FORMAT: (2, 3), CUBIC_FORMAT: (4,), FIDELITY_FORMAT: (5,), FOCAL_FORMAT: (6,)}
             if type(stages) != int or stages not in counts[meta["format"]]:
                 raise ValueError("invalid number of saved additive branch stages")
             for level in range(2, min(stages, 3) + 1):
@@ -144,13 +172,18 @@ def read(path, cfg, parent, patch_path, *, fold=-1):
                                   stage4_spin_coeff=parent.isolated.weights[:, 0].shape)
                 elif mapping != "raw":
                     raise ValueError("unknown cubic spin coordinates")
-            if stages == 5:
+            if stages >= 5:
                 count = meta["fidelity_fit_count"]
                 if (count != 64 or meta["fidelity_arm"] not in ("coarse_only", "increment_only", "high_defect")
                         or fold != -1 or meta["training_count"] != 10000):
                     raise ValueError("unexpected fidelity-stage training contract")
                 shapes.update(stage5_centers=(count, 3), stage5_weights=(count, branch.RANK),
                               stage5_affine=(4, branch.RANK), stage5_floor=(1,))
+            if stages == 6:
+                if meta["fidelity_arm"] != "high_defect" or meta["focal_arm"] not in ("own_spin","companion"):
+                    raise ValueError("unexpected sixth-stage focal readout or parent")
+                shapes.update(stage6_centers=(count, 3), stage6_weights=(count, 2), stage6_polynomial=(6, 2),
+                              stage6_kernel=(4,), stage6_foci=(branch.RANK, 2), stage6_lift=(branch.RANK, 2))
         if set(f.files) != {*shapes, "metadata_json"}:
             raise ValueError("unexpected residual readout layout")
         pack = {k: pn_model._float_array(f[k], s, k) for k, s in shapes.items()}
@@ -162,6 +195,12 @@ def read(path, cfg, parent, patch_path, *, fold=-1):
             if (not np.array_equal(pack["stage4_spin_nodes"], parent.isolated.nodes)
                     or not np.array_equal(pack["stage4_spin_coeff"], parent.isolated.weights[:, 0])):
                 raise ValueError("trained cubic spin coordinates differ from the frozen isolated prior")
+        if "stage6_weights" in pack:
+            if (min(pack["stage6_kernel"][:3]) <= 0 or pack["stage6_kernel"][3] < 0
+                    or (pack["stage6_kernel"][3] == 0) != (meta["focal_arm"] == "own_spin")
+                    or not np.array_equal(pack["stage6_centers"], pack["stage5_centers"])
+                    or not np.allclose(pack["stage6_lift"].T @ pack["stage6_foci"], np.eye(2), atol=1e-10, rtol=0)):
+                raise ValueError("invalid focal kernel or constrained lift")
     return pack, meta
 
 
