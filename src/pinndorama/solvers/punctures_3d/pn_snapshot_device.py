@@ -39,7 +39,7 @@ def fit(matrix, targets, rows=None, values=None):
     return result/scale[:, None]
 
 
-def train(cfg, cases, spec, modes, x, t):
+def train(cfg, cases, spec, modes, x, t, slopes, offsets):
     c = [branch.corner(cases, q) for q in (1., 10.)]
     samples = [student._samples(cfg, case, branch.UnitRawField(), False, cfg.core.grid_stage-1) for case in c]
     scales = patch.chart_scales(cfg, c[0], "stock")
@@ -48,7 +48,6 @@ def train(cfg, cases, spec, modes, x, t):
     pilots = [PilotInterpolator(dict(xx0=x, xx1=t, raw_modes=row)) for row in modes]
     targets = [jnp.asarray(decoder._spatial_targets(s, pilots)) for s in samples]
     xyz = [jnp.asarray(patch._xyz(s["x"], s["t"], s["geometry"])) for s in samples]
-    params = patch._template(spec)
     weights = {}
     for m in range(spec.m_max+1):
         fn = patch._column_kernel(spec, m)
@@ -57,7 +56,7 @@ def train(cfg, cases, spec, modes, x, t):
         limits = ()
         for i, s in enumerate(samples):
             # Maps on all meridians stay on device through normalization and the dense solve.
-            mat = fn(params["c06_w"], params["c06_b"], scales, xyz[i])
+            mat = fn(slopes, offsets, scales, xyz[i])
             vals = targets[i][:, channels].reshape(mat.shape[0], -1)
             n = s["n"]
             if i == 0 and m == 0:
@@ -85,7 +84,7 @@ def verify_modes(cfg, cases, reference, candidate):
     sample = student._samples(cfg, case, branch.UnitRawField(), True)
     xyz = patch._xyz(sample["x"], sample["t"], sample["geometry"])
     scales = patch.chart_scales(cfg, case, "stock")
-    params = patch._template(candidate.spec)
+    params = {"c06_w": candidate.slopes, "c06_b": candidate.offsets}
     error, energy = np.zeros(branch.RANK), np.zeros(branch.RANK)
     focus_max = 0.
     n = sample["n"]
@@ -175,10 +174,21 @@ def main(argv=None):
     if spec.m_max != 10 or not jax.config.x64_enabled:
         raise ValueError("the device replay requires all ten azimuthal harmonics and JAX float64")
     print(f"backend={jax.default_backend()} x64={jax.config.x64_enabled}", flush=True)
+    control = None
+    if args.reference_decoder is not None:
+        control, meta = decoder.load(cfg, parent, args.reference_decoder)
+        if control.spec != spec or meta["branch_sha256"] != identity["branch_sha256"]:
+            raise ValueError("reference decoder requires the same trunk and POD amplitudes")
+        # A fixed-feature comparison needs the realized weights, including their last bits.
+        # Even with the same seed, CPU and GPU arithmetic can round the offsets differently.
+        slopes, offsets = control.slopes, control.offsets
+        info["frozen_features_decoder_sha256"] = checkpoint.sha256(args.reference_decoder)
+    else:
+        params = patch._template(spec)
+        slopes, offsets = params["c06_w"], params["c06_b"]
     start = perf_counter()
-    weights.update(train(cfg, cases, spec, modes, x, t))
-    params = patch._template(spec)
-    weights.update({k: np.asarray(params[k]) for k in ("c06_w", "c06_b")})
+    weights.update(train(cfg, cases, spec, modes, x, t, jnp.asarray(slopes), jnp.asarray(offsets)))
+    weights.update(c06_w=np.asarray(slopes), c06_b=np.asarray(offsets))
     info = dict(info, format=decoder.FORMAT, trunk=asdict(spec), branch_sha256=identity["branch_sha256"],
                 hidden_width=weights["learned_hidden"].shape[0], linear_algebra="float64_augmented_qr_svd",
                 mode_input_sha256=checkpoint.sha256(args.mode_input))
@@ -186,10 +196,7 @@ def main(argv=None):
     digest = checkpoint._atomic_write_npz(args.output, dict(**weights, metadata_json=np.frombuffer(checkpoint._json_bytes(info), np.uint8)))
     net, _ = decoder.load(cfg, parent, args.output)
     print(f"reloaded={digest} fit_and_save_seconds={perf_counter()-start:.3f}", flush=True)
-    if args.reference_decoder is not None:
-        control, meta = decoder.load(cfg, parent, args.reference_decoder)
-        if meta["branch_sha256"] != identity["branch_sha256"]:
-            raise ValueError("reference decoder binds different POD amplitudes")
+    if control is not None:
         print(json.dumps(verify_modes(cfg, cases, control, net)), flush=True)
 
 
