@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from pinndorama.solvers.punctures_3d import pn_second_band
 
@@ -17,3 +18,20 @@ def test_measured_span_bounds_unobserved_tail_and_recovers_observed_modes():
     assert count == 4
     np.testing.assert_allclose(estimate[:, :2], truth @ tail[:, :2], atol=2e-12)
     assert np.all(np.linalg.norm(truth @ tail-estimate, axis=1) <= bound)
+
+
+def test_omitted_readout_error_bounds_include_the_unknown_exact_band_amplitudes():
+    rng = np.random.default_rng(99)
+    estimated = rng.normal(size=(25, 4))
+    exact = estimated + .03 * rng.normal(size=estimated.shape)
+    predicted = estimated + .17 * rng.normal(size=estimated.shape)
+    energy = 1. + np.linalg.norm(exact, axis=1)**2
+    allowed = np.linalg.norm(estimated - exact, axis=1)
+    scores = pn_second_band.amplitude_bounds(predicted, estimated, allowed, energy)
+    weights = np.sqrt(energy)[:, None]
+    err = np.linalg.norm((predicted - exact) / weights) / np.linalg.norm(exact / weights)
+    assert scores["lower"] <= err <= scores["upper"]
+    measured = pn_second_band.amplitude_bounds(predicted, exact, np.zeros_like(allowed), energy)
+    np.testing.assert_allclose(list(measured.values()), err, atol=1e-14)
+    with pytest.raises(ValueError, match="unresolved"):
+        pn_second_band.amplitude_bounds(predicted, np.zeros_like(estimated), allowed, energy)
