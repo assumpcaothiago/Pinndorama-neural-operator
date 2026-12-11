@@ -28,6 +28,7 @@ class Spec:
     horizon_fraction: float
     outer_scale_fraction: float
     ridge: float
+    fit_inactive_exterior: bool = False
 
     def __post_init__(self):
         if not (4 <= self.radial_count <= self.radial_samples and 4 <= self.polar_count <= self.polar_samples
@@ -204,7 +205,8 @@ def fit(cfg, case, net, pilots, spec):
         target = np.stack([pilot.modes(x,theta)[:,:1+2*spec.azimuthal_degree] for pilot in pilots],axis=-1)
         share = np.asarray(partition(xyz))[:,i].reshape(len(t),len(angle))
         # Each active chart sees the full restricted field. Omit interior parts hidden from the exterior.
-        w = np.sqrt(sn[None,:] * (share > 1.e-10))
+        active = np.ones_like(share) if i == 2 and spec.fit_inactive_exterior else (share > 1.e-10)
+        w = np.sqrt(sn[None,:] * active)
         gate = shell_factors(jnp.asarray(radii_used),unit,maximum,spec.radial_count,i==2)[1]
         radial = radial_basis * gate[:,None]
         for m in range(spec.azimuthal_degree+1):
