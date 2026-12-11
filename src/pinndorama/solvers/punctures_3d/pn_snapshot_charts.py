@@ -29,12 +29,19 @@ class Spec:
     outer_scale_fraction: float
     ridge: float
     fit_inactive_exterior: bool = False
+    outer_taper_count: int | None = None
 
     def __post_init__(self):
         if not (4 <= self.radial_count <= self.radial_samples and 4 <= self.polar_count <= self.polar_samples
                 and 0 <= self.azimuthal_degree <= 10 and 0 < self.horizon_fraction <= 1
                 and 0 < self.outer_scale_fraction < 1 and 0 < self.ridge < 1):
             raise ValueError("invalid three-chart spline specification")
+        if self.outer_taper_count is not None and self.outer_taper_count < 4:
+            raise ValueError("outer taper scale requires at least four radial knots")
+
+    @property
+    def taper_count(self):
+        return self.radial_count if self.outer_taper_count is None else self.outer_taper_count
 
     @property
     def shape(self):
@@ -104,7 +111,7 @@ def interpolate(spec, xyz, scales, radii, units, weights):
         # Signed rho at the phi=0 meridian is the regular Fourier numerator here.
         rho = xyz[0]
         radius = jnp.sqrt(jnp.maximum(rho*rho + dz*dz, (.005*unit)**2))
-        t, gate = shell_factors(radius, unit, maximum, spec.radial_count, outer)
+        t, gate = shell_factors(radius, unit, maximum, spec.taper_count, outer)
         ir, br = spline(t, spec.radial_count)
         ia, ba = spline((1+dz/radius)/2, spec.polar_count, True)
         values = jnp.einsum("r,a,ra...->...", br, ba, w[ir[:,None], ia[None,:]])
@@ -207,7 +214,7 @@ def fit(cfg, case, net, pilots, spec):
         # Each active chart sees the full restricted field. Omit interior parts hidden from the exterior.
         active = np.ones_like(share) if i == 2 and spec.fit_inactive_exterior else (share > 1.e-10)
         w = np.sqrt(sn[None,:] * active)
-        gate = shell_factors(jnp.asarray(radii_used),unit,maximum,spec.radial_count,i==2)[1]
+        gate = shell_factors(jnp.asarray(radii_used),unit,maximum,spec.taper_count,i==2)[1]
         radial = radial_basis * gate[:,None]
         for m in range(spec.azimuthal_degree+1):
             sl = slice(0,1) if m==0 else slice(2*m-1,2*m+1)

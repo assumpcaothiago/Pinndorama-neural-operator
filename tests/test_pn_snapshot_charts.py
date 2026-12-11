@@ -39,3 +39,20 @@ def test_partition_locality_focal_regularization_and_axis_fourier_factors():
     # A constant restriction on each chart must sum to unity through the blend.
     np.testing.assert_allclose(modes(1.5,5.)[0],1.,atol=1e-14)
     np.testing.assert_array_equal(modes(2000.,0.),0.)
+
+
+def test_refined_radial_chart_preserves_existing_exterior_window_when_configured():
+    from dataclasses import replace
+    config.enable_jax_x64()
+    original = charts.Spec(8, 6, 0, 16, 12, .1, .025, 1e-6)
+    refined = replace(original, radial_count=16, outer_taper_count=8)
+    scales = (None, None, None, jnp.array([5., -5., 0.]), patch.Windows(1., 2., 1., 2.))
+    units = jnp.array([.01, .002, .25])
+    radii = jnp.array([2., 2., 1000.])
+    def evaluate(spec):
+        return charts.interpolate(spec, jnp.array([840., 0., 0.]), scales, radii, units,
+                                  jnp.ones(spec.shape[:-1]))[0]
+    original_value = evaluate(original)
+    assert 0 < original_value < 1
+    np.testing.assert_allclose(evaluate(refined), original_value, atol=1e-14)
+    assert abs(evaluate(replace(refined, outer_taper_count=None)) - original_value) > .01
