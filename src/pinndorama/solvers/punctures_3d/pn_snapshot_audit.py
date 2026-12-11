@@ -119,6 +119,7 @@ def main(argv=None):
         p.add_argument("--"+key, type=Path, required=True)
     p.add_argument("--overlap-stage", type=Path)
     p.add_argument("--exterior-stage", type=Path)
+    p.add_argument("--chart-stage", type=Path)
     p.add_argument("--amplitude-stage", type=Path)
     args = p.parse_args(argv)
     cfg = pn_model.load_config(args.config)
@@ -136,6 +137,12 @@ def main(argv=None):
         from . import pn_snapshot_exterior
         stages.append(pn_snapshot_exterior.load(cfg, parent, args.decoder, args.sensor_head, args.exterior_stage))
         provenance["exterior_sha256"] = checkpoint.sha256(args.exterior_stage)
+    if args.chart_stage is not None:
+        from . import pn_snapshot_charts
+        if stages:
+            p.error("the independent chart restrictions require their original frozen spatial prefix")
+        stages.append(pn_snapshot_charts.load(cfg, parent, args.decoder, args.sensor_head, args.chart_stage))
+        provenance["chart_sha256"] = checkpoint.sha256(args.chart_stage)
     amplitude_stage = None
     if args.amplitude_stage is not None:
         from . import pn_snapshot_amplitudes

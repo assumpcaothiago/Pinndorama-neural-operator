@@ -1,0 +1,8 @@
+radial_count = 96
+polar_count = 32
+azimuthal_degree = 4
+radial_samples = 192
+polar_samples = 64
+horizon_fraction = 0.1
+outer_scale_fraction = 0.025
+ridge = 1e-6
