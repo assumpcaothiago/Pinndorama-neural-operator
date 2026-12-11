@@ -1,0 +1,8 @@
+schema_version = 1
+comparison = "horizon_sampling"
+identity_spin = 0.9
+endpoint_power = 8
+m_max = 10
+fine = [256, 256, 48]
+audit_shape = [117, 113, 37]
+audit_offsets = [0.37, 0.68, 0.19]
