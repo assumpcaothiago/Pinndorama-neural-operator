@@ -11,14 +11,17 @@ from . import checkpoint, multistage, pn_core, pn_inputs, pn_model, pn_newton_br
 from . import pn_residual_audit, pn_signed_spin_orbit, pn_validation_panel
 
 
-def score(cfg, parent, heads_dir, table, excluded, kind):
+def score(cfg, parent, heads_dir, table, excluded, kind, arms=branch.ARMS):
     cases, source = pn_inputs.load_table(table)
     pn_validation_panel._verify_design(cfg, np.asarray([c.inputs for c in cases]), kind)
     if pn_validation_panel._exclude(cfg, np.asarray([c.inputs for c in cases]), excluded, kind) != source:
         raise ValueError("panel and training orbit sources differ")
     heads = {}
-    for arm in branch.ARMS:
-        head, _ = branch.read(heads_dir/(arm+".npz"), parent_sha=parent.sha256, size=cfg.core.size)
+    for arm in arms:
+        head, meta = branch.read(heads_dir/(arm+".npz"), parent_sha=parent.sha256, size=cfg.core.size)
+        extra = {tuple(r) for r in meta["provenance"].get("input_rows", [])}
+        if extra.intersection(tuple(c.inputs) for c in cases):
+            raise ValueError("equation panel overlaps the shared correction fit")
         heads[arm] = head
     axes = pn_residual_audit._axes()
     records = []
@@ -60,12 +63,13 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("config", "parent-checkpoint", "heads-dir", "panel", "excluded-table", "output"):
         p.add_argument("--"+key, type=Path, required=True)
+    p.add_argument("--arms", nargs="+", choices=branch.ARMS, default=branch.ARMS)
     p.add_argument("--kind", choices=tuple(pn_validation_panel.PANELS), required=True)
     args = p.parse_args(argv)
     start = perf_counter()
     cfg = pn_model.load_config(args.config)
     parent = pn_signed_spin_orbit.read(cfg, args.parent_checkpoint, for_training=True)
-    report = score(cfg, parent, args.heads_dir, args.panel, args.excluded_table, args.kind)
+    report = score(cfg, parent, args.heads_dir, args.panel, args.excluded_table, args.kind, args.arms)
     report["seconds"] = perf_counter()-start
     atomic_json(args.output, report)
     print(report["normalized_rms"], flush=True)

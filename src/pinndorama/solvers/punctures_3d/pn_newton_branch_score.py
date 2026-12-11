@@ -27,14 +27,17 @@ def score(args):
     truth = pn_score.comparison.evaluate_tpspec01_cancellation_free(tp.binary_path, grid.cartesian, batch_size=2048)
     sampled, points = pn_score._point_samples(native)
     probes = {}
-    for arm in ("frozen", *pn_newton_branch.ARMS):
+    for arm in ("frozen", *(getattr(args, "arms", None) or pn_newton_branch.ARMS)):
         head = None
         if arm != "frozen":
             path = args.heads_dir/(arm+".npz")
             head, meta = pn_newton_branch.read(path, parent_sha=parent.sha256, size=cfg.core.size)
-            idx = meta["provenance"]["rows"]
-            train_rows = pn_model.load_training_table(cfg)[0]
-            if any(np.array_equal(train_rows[i].inputs, case.inputs) for i in idx):
+            provenance = meta["provenance"]
+            training = provenance.get("input_rows")
+            if training is None:
+                train_rows = pn_model.load_training_table(cfg)[0]
+                training = [train_rows[i].inputs for i in provenance["rows"]]
+            if any(np.array_equal(row, case.inputs) for row in training):
                 raise ValueError("development case is a shared branch training input")
         def prepare():
             if head is None:
@@ -66,6 +69,7 @@ def main(argv=None):
     for key in ("config", "parent-checkpoint", "heads-dir", "pn-table", "tp-binary",
                 "tp-reference-config", "reference-report", "output"):
         parser.add_argument("--"+key, type=Path, required=True)
+    parser.add_argument("--arms", nargs="+", choices=pn_newton_branch.ARMS)
     parser.add_argument("--case-index", type=int, required=True)
     args = parser.parse_args(argv)
     atomic_json(args.output, score(args))
