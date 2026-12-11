@@ -1,0 +1,451 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[margin=24mm,top=23mm,bottom=24mm,headheight=14pt]{geometry}
+\usepackage{amsmath,amssymb,booktabs,array,tabularx,graphicx}
+\usepackage{newtxtext,newtxmath,microtype,tikz,fancyhdr}
+\usepackage[colorlinks=true,linkcolor=teal!55!black,urlcolor=teal!55!black]{hyperref}
+\hypersetup{pdftitle={A parametric field and bare-mass operator for binary puncture initial data},pdfauthor={Pinndorama}}
+\definecolor{ink}{HTML}{1B383E}
+\definecolor{patch}{HTML}{307880}
+\definecolor{shell}{HTML}{A65C36}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\textsc{Pinndorama}}\fancyhead[R]{\small Binary puncture initial data}
+\fancyfoot[R]{\small\thepage}\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt plus 1pt minus 1pt}
+\setlength{\tabcolsep}{4.8pt}\renewcommand{\arraystretch}{1.15}
+\newcommand{\topic}[1]{\par\smallskip\textbf{#1.}\enspace\ignorespaces}
+\newcommand{\eqn}[1]{Eq.~\eqref{#1}}
+\newcommand{\RR}{\mathcal R}
+\newcommand{\Bop}{\mathcal B}
+\newcommand{\tp}{\mathrm{TP}}
+\newcommand{\HH}{\mathrm H}
+\newcommand{\LL}{\mathrm L}
+\newcommand{\lam}{\boldsymbol\lambda}
+\newcommand{\xx}{\boldsymbol x}
+\newcommand{\ee}[2]{#1{\times}10^{#2}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\campaign}{https://github.com/assumpcaothiago/Pinndorama-neural-operator/blob/382fafe789c674b4e2b93d07feeaeb0302f15cfa/docs/gw150914_jax_experiments.md}
+\begin{document}
+\thispagestyle{plain}
+{\color{ink}\small\scshape Pinndorama \hfill Numerical methods \enspace/\enspace 11 December 2026\par}
+\vspace{3mm}
+{\color{ink}\LARGE\bfseries A parametric field and bare-mass operator\\ for binary puncture initial data\par}
+\medskip
+We seek a map from a quasi-circular binary to its regular conformal field
+and two bare masses in one forward evaluation. The present operator learns
+a reduced basis from numerical solutions of the constraints and predicts
+its coefficients from binary parameters and probes of a known approximate
+field. A separate spectral solution measures accuracy. This note describes
+the saved two-band operator (GWJ-094), the experiments that locate its
+largest errors, and the status of the \(10^{-5}\) accuracy target.
+
+\section{Binary family and constraint}
+Set \(G=c=1\) and use the sum of the two target puncture-end ADM masses
+\(M=M_\HH+M_\LL=1\) as the unit of length. At separation \(D=10M\),
+\(\lam=(q,\chi_\LL,\chi_\HH)\) ranges over \([1,10]\times[-0.9,0.9]^2\).
+The heavy and light punctures lie at \(z=+D/2\) and \(-D/2\), with
+\(M_\HH=qM/(1+q)\) and \(M_\LL=M/(1+q)\). In the solver frame
+\(\boldsymbol S_i=M_i^2\chi_i\hat{\boldsymbol y}\),
+\(\boldsymbol P_\LL=(-p_t,0,p_r)\), and \(\boldsymbol P_\HH=-\boldsymbol P_\LL\).
+NRPyPN supplies the quasi-circular radial and tangential momenta for each
+input. These angular momenta use the target masses. The total ADM mass at
+the outer asymptotic end is a separate observable. \hyperlink{pnref}{[1]}
+
+For conformally flat, maximal vacuum data, let \(r_i=|\xx-\xx_i|\) and
+\(\tilde A^{ab}\) be the sum of the two Bowen--York momentum and spin
+tensors. For one puncture, dropping the hole index and setting
+\(\boldsymbol n=(\xx-\xx_i)/r_i\), the contribution is
+\begin{equation}
+ \tilde A_i^{ab}=\frac{3}{2r_i^2}\big[P^a n^b+P^b n^a
+ -(\delta^{ab}-n^a n^b)(\boldsymbol P\cdot\boldsymbol n)\big]
+ +\frac{3}{r_i^3}\big[n^a(\boldsymbol S\times\boldsymbol n)^b+
+ n^b(\boldsymbol S\times\boldsymbol n)^a\big].
+\end{equation}
+Their sum analytically satisfies the momentum constraint off the punctures.
+Writing \(Q=\tilde A_{ab}\tilde A^{ab}/8\), the remaining constraint is
+\begin{equation}
+ \psi=1+\frac{m_\HH}{2r_\HH}+\frac{m_\LL}{2r_\LL}+u,\qquad
+ \RR_H=\nabla^2u+Q\psi^{-7}=0 . \label{eq:pde}
+\end{equation}
+The unknown \(u\) is finite at each puncture and decays as \(1/r\), with
+\(r=|\xx|\) from the binary midpoint. For the equation fit we use the
+divergence form in the flat reference metric \(g\), with \(J=\sqrt{\det g}\),
+and impose a scaled Robin condition at the outer surface,
+\begin{equation}
+ J\RR_H=\partial_a(Jg^{ab}\partial_b u)+JQ\psi^{-7},\qquad
+ \Bop u=(1+r)(r\partial_r u+u)=0 . \label{eq:reg}
+\end{equation}
+Here \(\partial_r\) is the spherical radial derivative at fixed direction.
+The learned spatial increments take the form \(E(r)f(\xx)\) with
+\(E(r)=(1+r^2)^{-1/2}\), so a bounded raw monopole can represent the tail.
+
+\topic{Two masses from one field} At each internal end the ADM identity is
+\begin{equation}
+ M_i=(1+u_i)m_i+\frac{m_\HH m_\LL}{2D},\qquad u_i=u(\xx_i).
+ \label{eq:mass}
+\end{equation}
+For \(a_i=1+u_i,\ C=2Da_\HH a_\LL,\ s_i=C+M_j-M_i\), \(j\ne i\),
+the positive root of \(x_i^2+s_i x_i-CM_i=0\) gives \(m_i=x_i/a_i\).
+We rationalize the root when \(s_i\ge0\). Thus a forward field predicts
+both masses algebraically. Satisfying \eqn{eq:mass} to roundoff checks
+internal consistency; independent mass accuracy measures the focal field.
+
+\newpage
+\section{Generating a training field from the equations}
+\topic{Starting field} The prior \(u_0(\xx;\lam)\) combines two
+equation-trained isolated spinning punctures, a learned binary orbital
+contribution at zero spin, and the signed first-order response of each
+spinning puncture to its linear momentum. The isolated fits exploit spin
+reversal and Kelvin inversion symmetry about half the isolated bare mass.
+They use 41 spin magnitudes, radial tanh features, and even Legendre
+degrees through \(\ell=12\). Factoring out \(\chi^2\) gives a regular
+zero-spin limit. A companion-dependent conformal background rescales the
+two isolated fields before superposition. The first-order boost responds
+to the cross term proportional to
+\(\boldsymbol n_i\!\cdot(\boldsymbol P_i\times\boldsymbol S_i)/r_i^5\),
+where \(\boldsymbol n_i=(\xx-\xx_i)/r_i\). Its isolated solve uses
+31 spin magnitudes and odd angular degrees through eleven. The subsequent
+training field captures the remaining binary interaction.
+
+\topic{Native equation grid} Set \(b=D/2\). Before additional endpoint
+refinement, the SinhSymTP coordinates \((s,\theta,\phi)\) have
+\begin{align}
+ A(s)&=A_{\max}\frac{\sinh(s/w)}{\sinh(1/w)},&
+ \rho&=A\sin\theta,& z&=\sqrt{A^2+b^2}\cos\theta ,
+ \label{eq:prolate}
+\end{align}
+with \(s\in[0,1]\), \(w=0.07\), \(A_{\max}=10^6M\), and
+\((x,y)=\rho(\cos\phi,\sin\phi)\). Every coarse snapshot uses
+\(160\times160\times40\) cell centers. Smooth endpoint maps applied
+before \eqn{eq:prolate} cluster the inner radial spacing according to the
+smaller hole scale and each polar endpoint according to its own hole.
+The length proxy is the isolated quasi-isotropic Kerr horizon coordinate
+\(h_i=\tfrac12 M_i\sqrt{1-\chi_i^2}\). It requires only the inputs.
+The map limits the endpoint slope to \(\min(1,\sqrt{h_i/h_*})\),
+where \(h_*\) is the equal-mass, \(|\chi|=0.9\) value. \hyperlink{kerrref}{[2]}
+
+\topic{One coupled Newton step} Close the masses of \(u_0\) with
+\eqn{eq:mass}, form \(\psi_0\), and set \(V=7Q\psi_0^{-8}\).
+With momenta and spins held fixed, the physical-space linearization is
+\begin{equation}
+ (\nabla^2-V)\delta u - V\sum_i\frac{\delta m_i}{2r_i}
+       =-\RR_H[u_0],\qquad \Bop\delta u=-\Bop u_0 . \label{eq:newton}
+\end{equation}
+The implementation discretizes its \(J\)-weighted form for the raw
+field. Fourth-order meridional differences and ghost-cell parity at
+the focal and polar faces respect the half-turn factor \((-1)^m\).
+At a given meridional point the raw correction has the expansion
+\begin{equation}
+ \delta f(s,\theta,\phi)=c_0(s,\theta)+
+ \sum_{m=1}^{10}\big[c_m(s,\theta)\cos m\phi+
+ d_m(s,\theta)\sin m\phi\big],\qquad \delta u=E\,\delta f .
+\end{equation}
+The 21 real channels encode periodicity exactly. Multiplication
+by \(V(\phi)\) couples them. Meridional factorizations for its azimuthal
+mean precondition the solve; the full angular product is reconstructed on
+rings and projected back at each iteration. The Robin row is imposed on
+the outer face.
+
+Solve once for the defect and once for each bare-mass response. The two
+focal values of these three solutions and the derivative of \eqn{eq:mass}
+reduce the remaining coupling to a \(2\times2\) Schur system. Add the
+resulting increment and reclose both masses nonlinearly. The training
+snapshot is this finite-grid \(\delta u\). A second Newton step addresses
+linearization error; a finer grid addresses discretization error. An extra
+branch-training stage can use the same snapshot without performing either.
+
+\newpage
+\section{Spatial sampling and overlap}
+Three sets of points enter at different places. Equating their resolutions
+would misidentify which approximation limits the operator.
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{32mm}Y@{}}
+\toprule
+Operation & Sampling and dependence on binary parameters\\\midrule
+Equation snapshot & A horizon-adapted native SinhSymTP grid for each binary
+(\S2). Both foci lie on the symmetry axis.\\
+Projection of a snapshot & A common physical quadrature on two puncture balls
+and one midpoint-centered exterior. The template uses
+\(q=10,\ \chi_\LL=\chi_\HH=+0.9\); azimuth is integrated mode by mode.
+Common points give different binaries the same projection metric.\\
+Spline fit of spatial modes & Shared radial and polar samples in each spherical
+chart. The first group of modes uses \(384\times128\) points per chart and
+the second \(192\times64\). The prescribed chart maps and their blending
+radii are fixed across the parameter family.\\\bottomrule
+\end{tabularx}\end{center}
+
+\begin{center}
+\begin{tikzpicture}[x=.32cm,y=.32cm,font=\small]
+\begin{scope}
+\draw[->,gray] (-10,0)--(10,0) node[right] {\(z\)};
+\draw[->,gray] (0,0)--(0,8.4) node[above] {\(\rho\)};
+\foreach \a in {0.55,1.4,2.8,4.7,7} {
+ \draw[patch,line width=.4pt] plot[domain=0:180,samples=50] ({sqrt(\a*\a+25)*cos(\x)},{\a*sin(\x)});}
+\foreach \t in {25,50,70,110,130,155}{
+ \draw[patch!65,line width=.35pt] plot[domain=0:7,samples=32] ({sqrt(\x*\x+25)*cos(\t)},{\x*sin(\t)});}
+\foreach \c in {-5,5} {\fill (\c,0) circle[radius=2pt]; \node[below,font=\scriptsize] at (\c,-.06) {\(\c\)};}
+\node at (0,-1.9) {Native equation coordinates};
+\end{scope}
+\begin{scope}[xshift=7.6cm]
+\draw[->,gray] (-10,0)--(10,0) node[right] {\(z\)};
+\draw[->,gray] (0,0)--(0,8.4) node[above] {\(\rho\)};
+\foreach \r in {2.3,4.5,6.7,8.1}{
+ \draw[gray!70,line width=.4pt] plot[domain=0:180,samples=42] ({\r*cos(\x)},{\r*sin(\x)});}
+\foreach \c in {-5,5}{
+ \begin{scope}[shift={(\c,0)}]
+ \path[fill=patch!13,even odd rule] (3.7,0) arc(0:180:3.7) -- cycle
+ (1.8,0) arc(0:180:1.8) -- cycle;
+ \foreach \r in {1.8,3.7} {\draw[patch,line width=.8pt] (\r,0) arc(0:180:\r);}
+ \fill (0,0) circle[radius=2pt]; \node[below,font=\scriptsize] at (0,-.06) {\(\c\)};\end{scope}}
+\node at (0,-1.9) {Spherical chart supports};
+\end{scope}
+\end{tikzpicture}
+\end{center}
+{\small\textbf{Figure 1.} Meridional section at \(D=10M\), with the light
+hole on the left. Selected coordinate curves show the geometry. Shading
+marks the two overlap annuli. Only part of the exterior is drawn.}
+
+\topic{Where resolution changes} Each ball has full weight to local radius
+\(1.8M\), then tapers to zero at \(3.7M\). The exterior supplies the
+complement; the three \(C^6\) weights sum to one. At \(q=10\) and
+\(|\chi_i|=0.9\), \(h_\HH=0.198M\) and \(h_\LL=0.0198M\), despite
+the equal support radii. The shared radial sampling is much finer in the
+light core than its support radius alone suggests. Halfway through its
+outward-facing overlap, adjacent first-band radial samples are \(0.054M\)
+apart in the local chart and \(0.310M\) apart in the exterior.
+
+For a local weight \(w\), the Laplacian of \(wu_i+(1-w)u_e\) contains
+\(2\nabla w\cdot\nabla(u_i-u_e)+(u_i-u_e)\Delta w\) in addition to the
+weighted chart Laplacians. Smooth blending preserves continuity, but
+accuracy in the overlap also requires both charts to resolve the field and
+its gradient. Shifted quadrature and overlap-specific errors test this.
+
+A controlled sampling alternative would keep one sphere about each puncture
+and use the native SinhSymTP mesh in the exterior. Only the spheres would
+carry weight deep in the cores; both sampling rules would contribute
+through the transition with their physical-volume and partition weights.
+Refitting the same modes at equal total point count would isolate the
+effect of moving the samples. Changing the mesh of the finite-difference
+equation solve would additionally require a consistent interface stencil.
+
+\newpage
+\section{From equation snapshots to shared spatial functions}
+\topic{Physical projection} The rank reduction uses the method of
+snapshots. Its inner product gives appreciable weight to both near-hole
+regions \(r_i<3M_i\), the inner binary domain \(r<15M\), and the exterior
+\(r\ge15M\). Here \(M_i\) in the regional radii are the template masses.
+For regular correction fields \(f,g\) the metric has the structure
+\begin{equation}
+ \langle f,g\rangle_*=
+ \sum_{\Omega}\frac{\int_\Omega fg\,dV}{\int_\Omega E^2\,dV}
+ +\sum_i f(\xx_i)g(\xx_i)+c_\infty(f)c_\infty(g).
+ \label{eq:pod}
+\end{equation}
+The last functional is the angular mean of \(f/E\) on the outer surface.
+The physical quadrature includes the Jacobian and the partition of unity.
+The regional terms intentionally overlap. The azimuthal mean of a product
+weights nonzero real sine and cosine channels by \(1/2\). The focal and
+monopole terms retain information that a volume norm can suppress.
+
+Form the Gram matrix of the 283 original correction snapshots after
+normalizing each by its own norm. Its leading 24 eigenvectors give a
+proper orthogonal decomposition (POD) of spatial shapes.
+Project the unscaled corrections to recover physical amplitudes. A second
+24-dimensional basis is extracted from the residual orthogonal to the first.
+For the 9,717 additional binaries, the first-band projections, energy,
+foci, and outer monopole were retained. Complementary projections are
+estimated from the stored products against five original bases. The
+unmeasured energy bounds that estimate. The original 283 fields permit
+direct projections onto both bands.
+
+\topic{Separated representation} For two bands of spatial functions
+\(\Phi_{bk}\) and predicted amplitudes \(a_{bk}\), the saved field is
+\begin{equation}
+ u_{\rm op}(\xx;\lam)=u_0(\xx;\lam)
+       +E(r)\sum_{b=1}^2\sum_{k=1}^{24}a_{bk}(\lam)\,
+          \Phi_{bk}(\xx),\qquad
+ \Phi_{bk}=\sum_{\alpha=\HH,\LL,e}w_\alpha\,F_{\alpha bk}.
+ \label{eq:forward}
+\end{equation}
+Here \(\Phi_{bk}\) is a \emph{raw} mode, with \(E\Phi_{bk}\) approximating
+the physical POD function. This is a DeepONet-style branch--trunk
+contraction specialized to a finite-dimensional family of physical inputs.
+The 48 amplitudes count spatial patterns. Each pattern has its own
+azimuthal expansion about the common separation axis. \hyperlink{deepref}{[3]}
+
+\topic{Regular three-chart decoder} A base readout combines frozen tanh
+radial features with polar functions and real azimuthal harmonics through
+\(m=10\). It is fitted using samples from the strong-spin \(q=1\) and
+\(q=10\) geometries. Local factors such as
+\((x+\mathrm i y)^m/(L_\alpha^2+r_\alpha^2)^{m/2}\) enforce the
+axis behavior. Both focal values and the outer raw monopole constrain the
+fit. A tensor-product cubic spline then fits each chart's remaining mode
+error for \(m\le4\), including sine and cosine amplitudes with the factor
+\(\sin^m\theta_\alpha\). Its coordinates are
+\begin{equation}
+ t_\alpha=\frac{\log[1+(r_\alpha/\ell_\alpha)^2]}
+                   {\log[1+(R_\alpha/\ell_\alpha)^2]},\qquad
+ v_\alpha=(1+\cos\theta_\alpha)/2 .
+\end{equation}
+Here \(r_\alpha,\theta_\alpha\) are measured from the chart center,
+\(R_\alpha\) is its outer radius, and \(L_\alpha\) sets the regularization
+length in the tanh trunk. The two local \(\ell_\alpha\) are one tenth of the smallest respective
+horizon proxy in the design; the exterior uses \(D/40\). The spline grids
+are \(192\times64\) and \(96\times32\) coefficients per chart for bands one
+and two. Each active chart fits the entire restriction in its overlap.
+The exterior fit also sees its masked interior. Tapers preserve the focal
+and asymptotic constraints when the spline increments are added.
+
+\newpage
+\section{Multistage training in parameter space}
+\topic{What is amplified} In the 1D prototype, the RMS equation residual
+of the frozen prefix sets the next correction's output scale. Early stages
+can fit nonlinear hidden features by variable projection and
+Levenberg--Marquardt; later stages refine linear readouts. The fixed-binary
+C06 solve used radial tanh features, polar expansions and real Fourier
+modes with successively refined resolution and bandwidth. Its relative
+field error inside \(15M\) fell from \(1.97\times10^{-3}\) after one
+stage to \(7.55\times10^{-7}\) after five on GW150914. This is the
+fixed-case benchmark. In the parametric run, the quantity rescaled at
+each new branch stage is the unresolved \emph{amplitude} of an
+equation-derived snapshot. Additional stages reduce regression error;
+the snapshot resolution and the spatial span set independent limits.
+
+\topic{Parameter design} The 10,000 binaries include 27 anchors and
+256 original interior cases. The expansion adds 7,157 Latin-hypercube
+interior cases, 320 cases on each of six faces, and 640 cases with both
+spin magnitudes at most 0.3. Sampling uses \(\log q\) and the two signed
+spins. Four folds of the first-band fit omit each of the 9,973 non-anchor
+binaries once. For the complementary-band comparison the original 283
+dictionary inputs are shared and the 9,717 additional binaries are
+cross-validated. Separate development binaries test the whole map.
+
+\topic{Branch inputs and fits} For each query the frozen prior is evaluated
+at 96 residual probes. Three radii per puncture (\(0.12,0.5,2.5\) times its
+target mass) and two exterior radii (\(8M,22M\)) are sampled at three
+polar directions and four azimuths. These length-scaled defects can be
+computed from the parameters and saved prior. The exact NRPyPN momenta
+enter the equation targets and external checks. The forward prior and
+sensors use an embedded regression for the momenta.
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{26mm}Y@{}}
+\toprule
+Branch stage & Fit with the earlier predictor frozen\\\midrule
+1. Conditioned fit & Predict the 24 amplitudes by ridge regression on
+the scaled parameters, 24 whitened principal components of the 96
+standardized residual probes, and parameter--probe products.\\
+2 and 3. Local fits & Fit the remaining amplitude discrepancy with
+\(3^3\), then \(5^3\), Gaussian centers in parameter space. Each gate
+modulates a constant and eight probe components. Normalize the remaining
+components by their weighted training RMS and restore their physical scale
+when adding the increment.\\
+4. Cubic fit & For the first band, fit the remaining discrepancy with
+kernels \(\|p-p_n\|^3\) centered at the training inputs \(p_n\), an affine
+tail, and the polynomial side conditions. Scale each correction by the
+norm of the preceding amplitude prediction with a finite floor.\\\bottomrule
+\end{tabularx}\end{center}
+Here \(p\) comprises normalized \(\log q\) and both signed spins.
+For stages 2 and 3, let \(a^*_{nk}\) be the projected coefficient of
+binary \(n\) in spatial mode \(k\), and \(e_{nk}=a^*_{nk}-a^{\rm prev}_{nk}\).
+With normalized row weights \(\omega_n\propto1/\max(\|a^*_n\|,\epsilon)\)
+and a positive numerical floor \(\epsilon\), the scale and update are
+\begin{equation}
+ \sigma_k=\sqrt{N^{-1}\sum_n(\omega_n e_{nk})^2},\qquad
+ a^{\rm new}_k=a^{\rm prev}_k+\sigma_k\,g_k(p,\text{probes}).
+\end{equation}
+Ridge regression fits \(g_k\) to \(e_{nk}/\sigma_k\) using these row weights.
+Small unresolved components thus enter the fit at comparable scale.
+The saved GWJ-094 uses all four stages for band one and the separately
+trained three-stage head for band two. Spatial and parameter stages can
+therefore be tested independently. A forward query evaluates the probes
+once, contracts the two sets of coefficients with the learned spatial
+modes at requested points and both foci, then applies \eqn{eq:mass}.
+This requires no query-specific optimization. Snapshot generation was
+distributed over CPUs; repeated fixed-shape branch fits used JAX float64
+on one H100. The 10,000-binary three-stage campaign took 18 min 44 s in
+its preparation, fitting and scoring allocation, with existing dictionaries
+and prior already available.
+
+\newpage
+\section{Validation and priorities for refinement}
+An independent TwoPunctures solve \hyperlink{tpref}{[4]} uses the same centers, momenta, spins,
+and target ADM masses and iterates its own bare masses. Its spectral
+field is reserved for evaluation. For a region \(\Omega\) we report
+\(\epsilon_\Omega=\big[\int_\Omega(u_{\rm op}-u_\tp)^2dV/
+\int_\Omega u_\tp^2dV\big]^{1/2}\), and for each hole
+\(\epsilon_{m_i}=|m_i/m_{i,\tp}-1|\).
+The historical quadrature has \(256\times256\times64\) cell centers through
+\(10^6M\); selected inputs are rescored at \(320\times320\times80\).
+We also report each core, each overlap, and the near exterior inside
+\(15M\). Nonlinear residuals on independent parameter panels and the
+integral identity \(-\oint\nabla u\cdot d\boldsymbol S=\int Q\psi^{-7}dV\)
+check equation and tail consistency.
+
+\begin{center}\small
+\begin{tabular}{@{}rrrrrrrr@{}}
+\toprule
+\(q\) & \(\chi_\LL\) & \(\chi_\HH\) & TP & \(\epsilon_{r<15M}\) &
+\(\epsilon_{\rm full}\) & \(\epsilon_{m_\HH}\) & \(\epsilon_{m_\LL}\)\\\midrule
+\multicolumn{8}{@{}l}{\itshape Omitted development binaries}\\
+4 & +.45 & $-.60$ & 60 & \(\ee{7.15}{-6}\) & \(\ee{6.99}{-6}\) & \(\ee{2.56}{-6}\) & \(\ee{6.94}{-6}\)\\
+10 & +.018 & $-.036$ & 60 & \(\ee{2.33}{-5}\) & \(\ee{1.94}{-5}\) & \(\ee{1.18}{-7}\) & \(\ee{1.70}{-6}\)\\
+6.78 & $-.90$ & $-.48$ & 72 & \(\ee{1.41}{-4}\) & \(\ee{1.18}{-4}\) & \(\ee{1.66}{-6}\) & \(\ee{5.34}{-4}\)\\
+\midrule
+\multicolumn{8}{@{}l}{\itshape Training anchors}\\
+1 & 0 & 0 & 48 & \(\ee{4.67}{-7}\) & \(\ee{5.51}{-7}\) & \(\ee{1.52}{-7}\) & \(\ee{2.11}{-7}\)\\
+10 & +.90 & $-.90$ & 96 & \(\ee{5.65}{-5}\) & \(\ee{4.64}{-5}\) & \(\ee{6.19}{-6}\) & \(\ee{9.37}{-4}\)\\
+10 & $-.90$ & +.90 & 60 & \(\ee{3.43}{-4}\) & \(\ee{3.29}{-4}\) & \(\ee{2.35}{-5}\) & \(\ee{7.57}{-3}\)\\
+\bottomrule
+\end{tabular}
+\end{center}
+{\small\textbf{Table 1.} Forward-only GWJ-094 errors. TP denotes the
+meridional spectral resolution of the reference. The first two rows use
+the finer evaluation quadrature. Displayed parameters are rounded.}
+
+\topic{Locating the error} Four fields distinguish the approximation errors
+on an omitted binary. They are the complete numerical snapshot plus prior, its native POD projection,
+the chart representation with those same amplitudes, and the learned
+forward prediction. At weak-spin \(q=10\), the light-overlap discrepancy
+against TP60 goes from \(2.28\times10^{-6}\) for the native projection
+to \(3.60\times10^{-5}\) on the charts. At \(q=6.78\) the complete
+coarse numerical field already differs from TP72 by \(1.29\times10^{-4}\)
+inside \(15M\). The flux/source ratios for the forward \(q=4\) and weak
+\(q=10\) fields are 0.999945 and 0.999995. A global flux can thus be
+accurate despite a localized field discrepancy.
+
+\topic{Refinement} Replacing each spin in the cubic head by a signed
+square root of the isolated bare-mass deficit reduced the first-band relative
+correction RMS on 9,973 omissions from 0.0107 to 0.00416. A later fit
+reduced complementary-amplitude RMS from 0.110 to 0.0269, while the
+inner field error on weak \(q=10\) stayed near \(2\times10^{-5}\).
+To test finite-grid bias, another stage used 64 fit cases and 16 omissions
+with two Newton steps at 160 and 256 meridional cells per direction.
+Signed extrapolation estimated the finite-512 field; two omitted inputs
+received direct 512-grid checks. A
+radial-refinement test doubles first-band spline and sample counts at
+fixed polar resolution; a sampling-only comparison could instead redistribute
+the same points through the overlaps. Optional per-query Newton corrections
+are timed separately. On one \(q=10\) anchor, a \(256^2\times40\) correction
+from GWJ-094 took 29 s locally and reached \(8.23\times10^{-6}\) inner
+field error, with \(5.54\times10^{-5}\) light-mass error against TP108.
+Refining this reference itself from TP96 to TP108 changed the light mass
+by \(1.57\times10^{-5}\) relative, which limits an accuracy claim at that scale.
+The held-out \(10^{-5}\) field and both-mass goal remains open. Two final
+acceptance binaries were still sealed at this snapshot.
+
+{\small\emph{Record.} \href{\campaign}{Pinned experiment log},
+GWJ-086 (design), 088--094 (operator), 097 (error attribution),
+099--103 (refinements).}
+
+\smallskip
+{\small\setlength{\parskip}{1pt}
+\textbf{References}\par
+\hypertarget{pnref}{[1]} J.~Healy et al.,
+\href{https://arxiv.org/abs/1702.00872}{Post-Newtonian quasicircular initial orbits for numerical relativity} (2017).\par
+\hypertarget{kerrref}{[2]} Y.~T.~Liu, Z.~B.~Etienne and S.~L.~Shapiro,
+\href{https://arxiv.org/abs/1001.4077}{Evolution of near-extremal-spin black holes} (2010), Sec.~II.\par
+\hypertarget{deepref}{[3]} L.~Lu et al.,
+\href{https://doi.org/10.1038/s42256-021-00302-5}{Learning nonlinear operators via DeepONet} (2021).\par
+\hypertarget{tpref}{[4]} M.~Ansorg, B.~Br\"ugmann and W.~Tichy,
+\href{https://arxiv.org/abs/gr-qc/0404056}{A single-domain spectral method for black hole puncture data} (2004).\par}
+\end{document}
