@@ -2,6 +2,7 @@
 
 import argparse
 from dataclasses import asdict
+import fcntl
 import json
 from pathlib import Path
 from time import perf_counter
@@ -137,13 +138,23 @@ def _node(path, parent_sha, number, i, case, cfg, run, patch, branch, stages, de
 
 
 def train(cfg, design_path, parent, output_dir, *, proposals=None):
+    output = Path(output_dir)
+    output.mkdir(exist_ok=True, parents=True)
+    # Protect the hashes recorded for each atomic node if an interrupted Slurm job is retried.
+    with (output / ".training.lock").open("a+b") as writer:
+        try:
+            fcntl.flock(writer.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as e:
+            raise RuntimeError("another trainer owns this residual-branch output directory") from e
+        return _train(cfg, design_path, parent, output, proposals)
+
+
+def _train(cfg, design_path, parent, output, proposals):
     settings = sensor.load_settings(design_path)
     if cfg.core is None or cfg.wide is None:
         raise ValueError("a residual branch needs a core-augmented aligned family")
     started = perf_counter()
     parent = Path(parent)
-    output = Path(output_dir)
-    output.mkdir(exist_ok=True, parents=True)
     cases, _ = pn_model.load_training_table(cfg)
     ident = pn_wide_fit.identity(cfg, checkpoint.sha256(cfg.table_path))
     patch = patch_config.load(cfg.run.source_path.parent / cfg.run.global_operator.patch_config)

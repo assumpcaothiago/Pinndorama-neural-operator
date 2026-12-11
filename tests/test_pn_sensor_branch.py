@@ -1,6 +1,7 @@
 """A residual-conditioned correction must use its actual frozen field and survive restart."""
 
 from dataclasses import replace
+import fcntl
 import json
 
 import numpy as np
@@ -89,9 +90,13 @@ def test_sensor_forward_and_resumable_correction(tmp_path, monkeypatch):
         sensor.residual(cfg.core, zero_spin, np.zeros(cfg.core.size), 0.0, 0.0), np.zeros(sensor.SENSORS)
     )
     fit_rows = []
+    interrupt_at = [3]
 
     def fit_node(*, run, patch, counts, stage_index, base_stages, targets, core_prefix):
         i = len(fit_rows)
+        if interrupt_at and i == interrupt_at[0]:
+            interrupt_at.clear()
+            raise InterruptedError("allocation ended")
         fit_rows.append(i)
         assert stage_index == 1
         predicted = sensor.predict(cfg, branch, stages, rows[i], np.asarray(pn_model.FOCI))
@@ -104,7 +109,17 @@ def test_sensor_forward_and_resumable_correction(tmp_path, monkeypatch):
         return {"W": w, "eps": np.array(0.2), "theta": theta2}, {"norm_final": 0.123}
 
     monkeypatch.setattr(pn_fit, "fit_stage", fit_node)
+    with pytest.raises(InterruptedError, match="allocation ended"):
+        train.train(cfg, settings, first, tmp_path / "more")
+    with (tmp_path / "more/.training.lock").open("a+b") as other_job:
+        fcntl.flock(other_job.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(RuntimeError, match="another trainer"):
+            train.train(cfg, settings, first, tmp_path / "more")
+    completed_nodes = sorted((tmp_path / "more/stage03_nodes").glob("node_*.npz"))
+    assert len(completed_nodes) == 3
+    original_hashes = [checkpoint.sha256(path) for path in completed_nodes]
     second_path = train.train(cfg, settings, first, tmp_path / "more")
+    assert [checkpoint.sha256(path) for path in completed_nodes] == original_hashes
     b2, s2, m2, _ = sensor.read(cfg, second_path)
     assert m2["parent_checkpoint_sha256"] == digest and fit_rows == list(range(len(rows)))
     for name in branch:
