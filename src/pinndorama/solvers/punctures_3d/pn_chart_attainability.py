@@ -57,17 +57,23 @@ def constrained_amplitudes(matrix, field, constraints, values):
 def spatial_columns(net, stages, geometry, scales, sample):
     """Differentiate the linear readout analytically by retaining both 24-dimensional mode axes."""
     xyz = patch._xyz(sample["x"], sample["t"], geometry)
-    fixed = jax.jit(jax.vmap(lambda point: stages.raw(point, scales)))
-    kernel = patch._forward_kernel(net.spec)
+    bands = (stages.first, stages.second) if isinstance(stages, rank.SeparateChartBands) else (stages,)
+    chart_weights = [jax.device_put(stage.weights) for stage in bands]
+    kernel = jax.vmap(patch._forward_kernel(net.spec), in_axes=(None, None, None, -1, None), out_axes=-1)
+    modes = jax.device_put(net.modes)
     pieces = []
     for start in range(0, len(xyz), 256):
         tile = xyz[start : start + 256]
         positions = np.pad(tile, ((0, 256 - len(tile)), (0, 0)), mode="edge")
         # The ordinary forward kernel contracts the last feature axis. Evaluate each mode by vmap.
-        shared = jax.vmap(kernel, in_axes=(None, None, None, -1, None), out_axes=-1)(
-            net.slopes, net.offsets, scales, net.modes, positions
+        shared = kernel(net.slopes, net.offsets, scales, modes, positions)
+        extra = jnp.concatenate(
+            [
+                charts.physical_modes(stage.spec, positions, scales, stage.radii, stage.units, weights)
+                for stage, weights in zip(bands, chart_weights, strict=True)
+            ],
+            axis=-1,
         )
-        extra = fixed(positions) * jax.lax.rsqrt(1.0 + jnp.sum(positions**2, axis=1))[:, None, None]
         shared = shared.at[:, : extra.shape[1]].add(extra)
         pieces.append(np.asarray(shared)[: len(tile)])
     return np.concatenate(pieces)
