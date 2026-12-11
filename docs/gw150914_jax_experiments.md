@@ -1560,3 +1560,31 @@ An independent Chebyshev–Legendre solver imposes regularity at the puncture an
 The final isolated operator uses 41 spin magnitudes, degrees zero to twelve and 119 readouts per spin. Interpolating the readout divided by χ² and solving its continuous zero-spin limit from the differentiated equation improved the weak-spin field. Training on the packaged JAX configuration at `a52b6c7` took 22.83 s and gave a worst shifted midpoint equation ratio of 2.576e-7. The frozen original table SHA-256 is `a5680a59232b180e01abfc162f5f2cd7b52452c6753420e2ea68860cd237c704`. The independently regenerated table `40f030ced44e4e67bc7fac8f2ece12c3da8cffaa0a4050499d91f8e09fc9fe0e` differs in saved-field predictions by at most 2.16e-13 absolute and in bare fractions by at most 2.96e-14.
 
 After freezing the weights, score against 48 reference spins including 47 absent from the training grid. Maximum relative errors are 2.310e-7 inside three target-mass units, 3.294e-7 through 128 and 5.134e-9 for the isolated bare fraction. The maximum relative asymptotic monopole error is 3.314e-7. The reference uses 64 radial nodes and angular degrees through 20. Refining to 80 nodes and degree 24 at five representative spins changed the volume-weighted fields by at most 1.05e-9 and bare fractions by 1.51e-9. An independently integrated full-space Green identity reproduced the refined focal fields to 1.95e-12 relative. Individual scores and the reference table SHA-256 `70746ab78abe99df810543e87433c727b24b4535e179397e480caa6db1e640f3` are recorded under `runs/gwj/GWJ-038/review/isolated_refinement/`. Eight focused float64 tests passed, including spin-branch derivatives, packing and restoration, both axes, both centers and physical Cartesian Laplacians. [Training and inference guide](solvers/isolated_spin.md).
+
+### GWJ-055, multi-stage binary corrections from the shared isolated-spin and orbital field
+
+Revision `b8b107fa0f423f606a67d37037799313d18316c3` trains one additive stage per invocation using the complete frozen binary field. The 283-row NRPyPN table has SHA-256 `d1e7d6a54eb5389a6dbdfff4cb556a2e497e5d87459ef0af4b2dbc22c2654130`. Stage one combines the 41-node GWJ-054 model at both punctures with the learned orbital field at the requested mass ratio and zero spins. The standalone stage-one checkpoint is `runs/gwj/GWJ-038/spin_orbit_s1/checkpoint_stage_01.npz`, SHA-256 `57127c0a34b0c7409dd5bd270c5e2c2bb88bf82088dfa8a8f143b226b82dd2d3`. Each subsequent stage fits the nonlinear Hamiltonian equation and the outer Robin condition using signed spins, the full NRPyPN momenta and bare masses derived from the total focal fields. Stage two adds 116 puncture-centered channels. Stage three adds a SinhSymTP real Fourier correction. Original and shifted three-patch grids both score each proposed shared parameter head. The core stage additionally protects the 27 parameter anchors. A rejected update receives zero amplitude and leaves the prior's numerical predictions intact.
+
+The table gives volume-weighted relative field errors inside radius 15 and on the full grid, relative bare-mass errors in heavy/light order, and angle-averaged outer flux divided by integrated source. Each score uses the saved stage-one predictor on 256 × 256 × 64 points, with the two reserved final checks sealed. Two independent 96-binary equation panels give RMS residual relative to zero of .19488 for the mass-ratio/interior panel and .14817 for the spin-face panel.
+
+| Open binary and reference | Inner field | Full field | Heavy bare | Light bare | Flux/source |
+|---|---:|---:|---:|---:|---:|
+| Equal masses, zero spins, TP48 | .0001492 | .0001755 | .00000697 | .00000366 | 1.00025 |
+| q=4, TP60 | .0085190 | .0023746 | .0004567 | .0020456 | .99768 |
+| Weak q=10, row 77, TP48 | .0069890 | .0003611 | .0000637 | .0000718 | .99955 |
+| Strong q=10 A, TP72 | .0016184 | .0003982 | .0002510 | .0147340 | 1.00238 |
+| Strong q=10 B, TP48 | .0015711 | .0002190 | .00000997 | .0416724 | 1.00385 |
+| Same-sign q=6.78075, spin-face row 8, TP48 | .0049553 | .0010797 | .0004395 | .0083966 | 1.00737 |
+
+On strong A, refining TP60 to TP72 changes the measured G22 light-mass discrepancy from .00624 to .01473. On spin-face row 8, the independent TP32 to TP48 discrepancy is .00590 in the inner field. Full regional scores, both masses, flux and reference hashes are under `runs/gwj/GWJ-038/spin_orbit_s1/`. On the earlier 25-node precursor, a binary-specific 116-channel equation fit reached .000449 inside radius 15 on strong A at TP60 and .000455 on spin-face row 8 at TP48. These single-binary fits measure the spatial representation's capacity. The 283-binary experiment tests how much the shared parameter head retains.
+
+A 28-binary CPU smoke used 27 anchors, one interior input, a degree-two interaction head, reduced collocation and a one-iteration local core fit. The guard assigned zero amplitude to stage two. At stage three it accepted the full field-relative Fourier update, yielding .6307 and .7537 of the parent RMS norms on the training and shifted grids. Reloading both immutable stages reproduced the total-mass identities for a new query to 6e-15 absolute. Reopening an earlier stage in the completed directory preserves the newest final checkpoint. Six focused trainer, inference and isolated-model tests passed together. The smoke log and weights are under `runs/gwj/GWJ-038/spin_orbit/smoke/`. Earlier GWJ-053 per-query amplitude controls and their 52 payloads are preserved locally in `runs/gwj/GWJ-038/gwj053_38f5606bab30.tgz`, SHA-256 `38f5606bab30f3002950cc5380335b2d48d277db740ff35ff0b6641134f7875f`.
+
+For the full run, use the command below with the stage-one checkpoint, then use the new stage-two file as the parent. Each completed binary fit authenticates the parent, configuration, table, row and parameter inputs when resumed. Evaluate each shared stage against the open fields and both masses before promoting it. Stage amplitudes are determined exclusively from equation data.
+
+```bash
+python -m pinndorama.solvers.punctures_3d.pn_spin_orbit_train \
+  --config configs/punctures_3d/G22_wide_spin_orbit_interactions.toml \
+  --resume-checkpoint runs/gwj/GWJ-038/spin_orbit_s1/checkpoint_stage_01.npz \
+  --output-dir runs/gwj/GWJ-038/spin_orbit/G22
+```
