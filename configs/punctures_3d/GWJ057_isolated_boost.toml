@@ -1,0 +1,13 @@
+schema_version = 1
+spin_nodes = 31
+max_degree = 11
+hidden_count = 18
+center_start = -0.45
+center_stop = 1.45
+slope = 2.1
+train_radial = 100
+train_polar = 28
+guard_radial = 139
+guard_polar = 41
+guard_offset = 0.31
+rcond = 7e-14
