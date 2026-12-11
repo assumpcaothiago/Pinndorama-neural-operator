@@ -102,18 +102,30 @@ def _setup(run, patch, counts, index, targets, shifts):
     return spec, grids, equations
 
 
-def _staged_state(grids, equations, stages, b):
+def _core_state(core_prefix, grids):
+    if core_prefix is None:
+        return None
+    return core_prefix.focus(), tuple(core_prefix.grid_state(grid) for grid in grids)
+
+
+def _staged_state(grids, equations, stages, b, core_state=None):
     focus = _focus_values(stages, b)
     states = tuple(global_jax_fit._base_state(stages, grid) for grid in grids)
+    if core_state is not None:
+        core_focus, core_grids = core_state
+        focus = core_focus + focus
+        states = tuple(tuple(a + b for a, b in zip(core, spatial, strict=True))
+                       for core, spatial in zip(core_grids, states, strict=True))
     fixed = tuple(_equation_at_focus(eq, focus) for eq in equations)
     residuals = tuple(global_fit._residual(st, *eq) for st, eq in zip(states, fixed, strict=True))
     return focus, states, fixed, residuals
 
 
-def physics_audit(*, run, patch, counts, stage_index, stages, targets, shifted=True):
+def physics_audit(*, run, patch, counts, stage_index, stages, targets, shifted=True, core_prefix=None):
     """Rebuild the field on a new collocation grid and evaluate its target-conditioned equation."""
     _, grids, eqs = _setup(run, patch, counts, stage_index, targets, (shifted,))
-    focus, states, fixed, residuals = _staged_state(grids, eqs, stages, run.physics.zPunc)
+    focus, states, fixed, residuals = _staged_state(
+        grids, eqs, stages, run.physics.zPunc, _core_state(core_prefix, grids))
     r, _, norm = residuals[0]
     background, _, wi, wb = fixed[0]
     u, _, robin = states[0]
@@ -124,19 +136,22 @@ def physics_audit(*, run, patch, counts, stage_index, stages, targets, shifted=T
                 min_psi=float(values[3]), focus_u=values[4].tolist(), bare_masses=values[5].tolist())
 
 
-def fit_stage(*, run, patch, counts, stage_index, base_stages, targets):
+def fit_stage(*, run, patch, counts, stage_index, base_stages, targets, core_prefix=None):
     """Fit one shared-trunk stage at one parameter node, starting from its frozen prefix."""
     start = perf_counter()
     if len(base_stages) != stage_index:
         raise ValueError("frozen prefix must contain exactly stage_index stages")
     spec, grids, equations = _setup(run, patch, counts, stage_index, targets, (False, True))
     b = run.physics.zPunc
-    focus, states, fixed, residuals = _staged_state(grids, equations, base_stages, b)
+    core_state = _core_state(core_prefix, grids)
+    focus, states, fixed, residuals = _staged_state(grids, equations, base_stages, b, core_state)
+    initial_focus = focus
     state, guard = states
     r, dn, norm = residuals[0]
     guard_norm = residuals[1][2]
     initial, initial_guard = norm, guard_norm
-    eps = jnp.maximum(jnp.linalg.norm(fixed[0][2] * r), 1e-16) if stage_index else jnp.asarray(1.)
+    is_correction = bool(stage_index) or core_prefix is not None
+    eps = jnp.maximum(jnp.linalg.norm(fixed[0][2] * r), 1e-16) if is_correction else jnp.asarray(1.)
     theta = jax.device_put(multistage.init_stage_trunk(spec, run.training.seed + 1009 * stage_index))
     caches = tuple(global_jax_fit._caches(g, theta, spec) for g in grids)
     modes = []
@@ -155,7 +170,7 @@ def fit_stage(*, run, patch, counts, stage_index, base_stages, targets):
             bases = tuple(global_jax_fit._basis(g, c, indices, m) for g, c in zip(grids, caches, strict=True))
             residual_args = (r, dn, norm, guard_norm)
             phase_args = (phase, guard_phase, harmonic, eps, initial_guard, spec["max_stage_amplitude"],
-                          stage_index > 0, active)
+                          is_correction, active)
             if m == 0:
                 focus, update = _monopole_step(*bases, _focus_basis(theta, indices, b), focus,
                                                (state, guard), equations, (residual_args, phase_args))
@@ -171,10 +186,10 @@ def fit_stage(*, run, patch, counts, stage_index, base_stages, targets):
 
     record = {**spec, "theta": theta, "eps": eps, "W": weights}
     # The final objective is reconstructed from the exact coefficients returned to the trainer.
-    candidate_focus, _, _, checked = _staged_state(grids, equations, [*base_stages, record], b)
+    candidate_focus, _, _, checked = _staged_state(grids, equations, [*base_stages, record], b, core_state)
     final, final_guard = (residual[2] for residual in checked)
     accepted = (final < initial) & (final_guard < initial_guard) & jnp.all(1 + candidate_focus > 0)
-    focus = jnp.where(accepted, candidate_focus, _focus_values(base_stages, b))
+    focus = jnp.where(accepted, candidate_focus, initial_focus)
     record["W"] = jnp.where(accepted, weights, 0.)
     values = jax.device_get((initial, initial_guard, jnp.where(accepted, final, initial),
                              jnp.where(accepted, final_guard, initial_guard), eps, steps, accepted,

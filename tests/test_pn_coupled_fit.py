@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from pinndorama._paths import solver_config_dir
-from pinndorama.solvers.punctures_3d import config, global_fit, model, pn_fit, pn_inputs, pn_model
+from pinndorama.solvers.punctures_3d import config, global_fit, global_jax_fit, model, pn_fit, pn_inputs, pn_model
 from pinndorama.solvers.punctures_3d_multipatch import config as patch_config
 
 
@@ -68,3 +68,22 @@ def test_target_conditioned_fit_reconstructs_accepted_loss_and_focal_values():
     fixed_state = global_fit._base_state([record], jax.device_get(fixed_grid))
     expected = global_fit._residual(fixed_state, *global_fit._equation_inputs(fixed_grid))[2]
     np.testing.assert_allclose(audited["norm"], float(expected), rtol=2e-10)
+
+    # Supply a known field through the frozen-prefix interface, then verify the
+    # correction against the ordinary reconstruction from both saved readouts.
+    half_record = {**record, "eps": record["eps"] * .5}
+
+    class FrozenField:
+        def focus(self):
+            return .5 * jnp.asarray(focus)
+
+        def grid_state(self, grid):
+            return global_jax_fit._base_state([half_record], grid)
+
+    correction, next_diag = pn_fit.fit_stage(**inputs, base_stages=[], core_prefix=FrozenField())
+    half_audit = pn_fit.physics_audit(**inputs, stages=[half_record])
+    np.testing.assert_allclose(next_diag["mid_norm_start"], half_audit["norm"], rtol=1e-11)
+    assert next_diag["accepted"] and next_diag["mid_norm_final"] < next_diag["mid_norm_start"]
+    reconstructed = pn_fit.physics_audit(**inputs, stages=[half_record, correction])
+    np.testing.assert_allclose(next_diag["mid_norm_final"], reconstructed["norm"], rtol=5e-11)
+    np.testing.assert_allclose(next_diag["bare_masses"], reconstructed["bare_masses"], rtol=2e-12)
