@@ -26,7 +26,7 @@ def read_partial(cfg, path, identity):
             return None
         nodes, seconds = meta["nodes"], float(meta["elapsed_seconds"])
         if (meta["identity"] != identity or set(archive.files) != {"metadata_json", "readouts"}
-                or not isinstance(nodes, list) or not 0 < len(nodes) <= cfg.wide.design_count + 27
+                or not isinstance(nodes, list) or not 0 < len(nodes) <= cfg.wide.training_count
                 or not np.isfinite(seconds) or seconds < 0):
             raise ValueError("incompatible partial core training checkpoint")
         weights = pn_model._float_array(archive["readouts"], (len(nodes), cfg.core.size), "core proposals")

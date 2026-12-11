@@ -95,7 +95,7 @@ def load_config(path):
         config._exact_keys(raw, section="wide PN operator", required=common | {
             "q_range", "light_spin_range", "heavy_spin_range", "separation", "branch_degree",
             "design_count", "design_seed"} | ({"core_config"} if hybrid else set()),
-            optional={"fourier_projection"} if hybrid else set())
+            optional={"fourier_projection", "parameter_refinement"} if hybrid else set())
         if raw.get("fourier_projection", "uniform") not in ("uniform", "relative_total_field"):
             raise ValueError("unknown wide Fourier readout projection")
         wide = pn_wide.settings(raw)
@@ -319,7 +319,7 @@ def pack_core(cfg, case_weights, *, design, field_norms=None):
     """Regress the local mass-scaled profile amplitudes on the authenticated case design."""
     if cfg.core is None:
         raise ValueError("the operator configuration has no spatial core")
-    count = cfg.wide.design_count + 27
+    count = cfg.wide.training_count
     weights = _float_array(case_weights, (count, cfg.core.size), "core spatial proposals")
     design = _float_array(design, (count, cfg.rank), "core parameter design")
     if field_norms is not None:
@@ -522,6 +522,9 @@ def _family(cfg):
                       heavy_spin_range=list(br.heavy_spin_range), fixed_separation=br.separation,
                       degree=br.degree, joint_design="27_tensor_anchors_plus_pcg64_latin_hypercube_v1",
                       design_count=br.design_count, design_seed=br.design_seed)
+        if br.refinement is not None:
+            family.update(joint_design="anchors_latin_hypercube_plus_faces_and_low_spin_v1",
+                          parameter_refinement=vars(br.refinement).copy())
     if cfg.core is not None:
         layout = ("mass_scaled_short_scale_multipoles_v2" if cfg.core.short_widths_over_mass
                   else "mass_scaled_puncture_profiles_v1")

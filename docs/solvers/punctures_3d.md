@@ -329,6 +329,20 @@ For a partial allocation, pass `--resume-checkpoint "$run/wide_output/checkpoint
 
 For the G16 core with total-field-relative Fourier fitting, use `configs/punctures_3d/G20_wide_core_relative_fourier.toml`. Its optional schema-8 setting `fourier_projection = "relative_total_field"` gives each binary an inverse-norm weight based on its proposed total physical field at 63 common probes, including both foci. The calculation includes the frozen core, every accepted Fourier correction and the new local proposal. The shared nonlinear acceptance check uses the original three-patch equation on every binary. The default projection is uniform. A completed G16 core checkpoint can initialize G20 through `--resume-checkpoint`. Rolling partial archives require their original configuration. The saved Fourier stage records the projection rule and weight range.
 
+G21 extends the same physical family to 411 training binaries. It appends 16 stratified inputs on each of the six parameter-box faces, plus 32 over log mass ratio with both signed spins in [−0.3, 0.3]. Its first 283 parameters match G20 exactly. Prepare its momentum table with the same pinned source. To reuse the independent cold fits for that prefix, supply the source configuration and its complete stage-one proposal archive. The importer checks every original parameter, momentum and spatial configuration, records provenance on the imported rows and writes a new partial. The trainer fits the remaining cases and projects the complete design into a new shared core.
+
+```bash
+source_cfg=configs/punctures_3d/G16_wide_core.toml
+cfg=configs/punctures_3d/G21_wide_core_parameter_refinement.toml
+python -m pinndorama.solvers.punctures_3d.pn_refine_design \
+  --source-config "$source_cfg" --config "$cfg" \
+  --core-proposals "$run/h100_hybrid/checkpoint_stage_01_proposals.npz" \
+  --output "$run/g21_core_prefix.npz"
+python -m pinndorama.solvers.punctures_3d.train \
+  --config "$cfg" --resume-checkpoint "$run/g21_core_prefix.npz" \
+  --output-dir "$run/g21_operator"
+```
+
 The independent physics validation panel contains 32 interior binaries and 32 binaries on each mass-ratio face. PCG64 seed 150940 generates distinct Latin hypercubes in log mass ratio and signed spins. Preparation verifies that all 96 inputs are disjoint from the training inputs and the TwoPunctures query table. The panel can be reused for G16 at the same separation and parameter bounds.
 
 ```bash

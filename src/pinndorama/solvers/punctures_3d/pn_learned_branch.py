@@ -181,7 +181,7 @@ def _proposals(cfg, source_checkpoint, proposals, rows):
     if (
         old
         or nodes != meta["history"][0]["nodes"]
-        or len(records) != cfg.wide.design_count + 27
+        or len(records) != cfg.wide.training_count
         or not np.array_equal(records[0]["theta"], parent[0]["theta"])
     ):
         raise ValueError("physics proposals do not match this completed spatial stage")

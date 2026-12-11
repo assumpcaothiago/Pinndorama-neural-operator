@@ -15,6 +15,14 @@ ACTIVE = (0, 4, 7)
 
 
 @dataclass(frozen=True)
+class ParameterRefinement:
+    count_per_face: int
+    low_spin_count: int
+    low_spin_abs_max: float
+    seed: int
+
+
+@dataclass(frozen=True)
 class WideBranch:
     q_range: tuple[float, float]
     light_spin_range: tuple[float, float]
@@ -23,6 +31,7 @@ class WideBranch:
     degree: int
     design_count: int
     design_seed: int
+    refinement: ParameterRefinement | None = None
 
     @property
     def bounds(self):
@@ -31,6 +40,11 @@ class WideBranch:
     @property
     def rank(self):
         return len(powers(self.degree))
+
+    @property
+    def training_count(self):
+        extra = 0 if self.refinement is None else 6*self.refinement.count_per_face + self.refinement.low_spin_count
+        return 27 + self.design_count + extra
 
 
 def settings(raw):
@@ -44,10 +58,23 @@ def settings(raw):
         raise ValueError("aligned family requires q>=1 and signed spins in [-1,1]")
     if type(raw["design_seed"]) is not int or raw["design_seed"] < 0:
         raise ValueError("design_seed must be a nonnegative integer")
+    refinement = None
+    if "parameter_refinement" in raw:
+        r = raw["parameter_refinement"]
+        if not isinstance(r, dict) or set(r) != {"count_per_face", "low_spin_count", "low_spin_abs_max", "seed"}:
+            raise ValueError("expected six face groups and a centered low-spin training group")
+        lim = config._positive(r["low_spin_abs_max"], "low_spin_abs_max")
+        if any(lo >= -lim or hi <= lim for lo, hi in box[1:]):
+            raise ValueError("the low-spin interval must lie strictly inside both spin ranges")
+        if type(r["seed"]) is not int or r["seed"] < 0:
+            raise ValueError("parameter refinement seed must be a nonnegative integer")
+        refinement = ParameterRefinement(config._positive_int(r["count_per_face"], "count_per_face"),
+                                         config._positive_int(r["low_spin_count"], "low_spin_count"),
+                                         lim, r["seed"])
     branch = WideBranch(*box, config._positive(raw["separation"], "separation"),
                         config._positive_int(raw["branch_degree"], "branch_degree"),
-                        config._positive_int(raw["design_count"], "design_count"), raw["design_seed"])
-    if branch.design_count + 27 < branch.rank:
+                        config._positive_int(raw["design_count"], "design_count"), raw["design_seed"], refinement)
+    if branch.training_count < branch.rank:
         raise ValueError("the joint design needs at least as many inputs as branch functions")
     return branch
 
@@ -70,7 +97,7 @@ def expand(branch, compact):
 
 
 def training_inputs(branch):
-    """27 tensor anchors followed by a PCG64 Latin hypercube sampled uniformly in log q and spins."""
+    """Preserve the original anchors and Latin hypercube prefix, then append configured strata."""
     count = branch.design_count
     rng = np.random.Generator(np.random.PCG64(branch.design_seed))
     ranks = np.column_stack([rng.permutation(count) for _ in range(3)])
@@ -83,7 +110,38 @@ def training_inputs(branch):
     values[:, 0] = np.exp(values[:, 0])
     # Preserve exact physical endpoints, including 10.0 after log -> exp.
     values = np.where(unit == 0, bounds[:, 0], np.where(unit == 1, bounds[:, 1], values))
+    if branch.refinement is not None:
+        values = np.vstack((values, _additional_inputs(branch)))
     return expand(branch, values)
+
+
+def _additional_inputs(branch):
+    spec = branch.refinement
+    rng = np.random.Generator(np.random.PCG64(spec.seed))
+    bounds = branch.bounds
+    log_bounds = bounds.copy()
+    log_bounds[0] = np.log(bounds[0])
+
+    def latin_box(box, count):
+        ranks = np.column_stack([rng.permutation(count) for _ in box])
+        unit = (ranks + rng.random(ranks.shape)) / count
+        return box[:, 0] + unit*(box[:, 1] - box[:, 0])
+
+    groups = []
+    for fixed in range(3):
+        free = [i for i in range(3) if i != fixed]
+        for bound in bounds[fixed]:
+            points = np.empty((spec.count_per_face, 3))
+            points[:, free] = latin_box(log_bounds[free], spec.count_per_face)
+            if fixed != 0:
+                points[:, 0] = np.exp(points[:, 0])
+            points[:, fixed] = bound
+            groups.append(points)
+    weak_box = log_bounds.copy()
+    weak_box[1:] = [-spec.low_spin_abs_max, spec.low_spin_abs_max]
+    weak = latin_box(weak_box, spec.low_spin_count)
+    weak[:, 0] = np.exp(weak[:, 0])
+    return np.vstack((*groups, weak))
 
 
 def validate_table_design(branch, rows):
