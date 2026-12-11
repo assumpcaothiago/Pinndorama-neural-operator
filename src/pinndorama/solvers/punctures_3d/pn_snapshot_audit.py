@@ -62,17 +62,19 @@ def spatial(net, cfg, case, grid, extra_stage=None):
     return u, grid["pde"]["J"][:, None, None]*lap, bc
 
 
-def amplitudes(cfg, parent, net, heads, row, base):
+def amplitudes(cfg, parent, net, heads, row, base, amplitude_stage=None):
     signature = pn_newton_branch.signature(cfg, parent, row, base)
     result = {}
     for arm, (hidden, head) in net.heads.items():
         result[arm] = np.asarray(pn_learned_branch.branch_values(cfg, dict(hidden=hidden, base_degree=net.base_degree), row) @ head)
     for arm in sensors.ARMS:
         result[arm] = np.asarray(sensors.predict_amplitudes(arm, heads, row, signature))
+    if amplitude_stage is not None:
+        result["amplitude_stage"] = np.asarray(amplitude_stage.adjust(row, result["conditioned"]))
     return result
 
 
-def evaluate_panel(cfg, parent, net, heads, table, excluded, kind, operators=None, extra_stage=None):
+def evaluate_panel(cfg, parent, net, heads, table, excluded, kind, operators=None, extra_stage=None, amplitude_stage=None):
     cases, source = pn_inputs.load_table(table)
     rows = np.array([c.inputs for c in cases])
     panel._verify_design(cfg, rows, kind)
@@ -100,7 +102,7 @@ def evaluate_panel(cfg, parent, net, heads, table, excluded, kind, operators=Non
                             np.linalg.norm(grid["w_bc_1d"][:, None]*state[2]))
         zero = norm(tuple(np.zeros_like(a) for a in frozen), np.zeros(2))
         record = {"frozen": float(norm(frozen, base.focus())/zero)}
-        for arm, amp in amplitudes(cfg, parent, net, heads, c.inputs, base).items():
+        for arm, amp in amplitudes(cfg, parent, net, heads, c.inputs, base, amplitude_stage).items():
             predictor = pn_snapshot_patch.prepare_amplitudes(cfg, parent, net, c.inputs, amp, c, base)
             state = tuple(f + (op @ amp) @ phase.T for f, op in zip(frozen, operators, strict=True))
             record[arm] = float(norm(state, predictor.focus())/zero)
@@ -115,6 +117,7 @@ def main(argv=None):
                 "excluded-table", "output-dir"):
         p.add_argument("--"+key, type=Path, required=True)
     p.add_argument("--overlap-stage", type=Path)
+    p.add_argument("--amplitude-stage", type=Path)
     args = p.parse_args(argv)
     cfg = pn_model.load_config(args.config)
     parent = pn_signed_spin_orbit.read(cfg, args.parent_checkpoint, for_training=True)
@@ -127,12 +130,17 @@ def main(argv=None):
         from . import pn_snapshot_overlap
         extra_stage = pn_snapshot_overlap.load(cfg, parent, args.decoder, args.sensor_head, args.overlap_stage)
         provenance["overlap_sha256"] = checkpoint.sha256(args.overlap_stage)
+    amplitude_stage = None
+    if args.amplitude_stage is not None:
+        from . import pn_snapshot_amplitudes
+        amplitude_stage = pn_snapshot_amplitudes.read(args.amplitude_stage, cfg, parent, args.decoder, args.sensor_head)
+        provenance["amplitude_stage_sha256"] = checkpoint.sha256(args.amplitude_stage)
     base_patch = patch_config.load(cfg.run.source_path.parent/cfg.run.global_operator.patch_config)
     for path, index, name in ((args.excluded_table, 1, "middle"), (args.mass_ratio_panel, 77, "weak77")):
         case = pn_inputs.load_table(path)[0][index]
         base = pn_signed_spin_orbit.prepare(cfg, parent, case.inputs)
         scores = {}
-        for arm, amp in amplitudes(cfg, parent, net, heads, case.inputs, base).items():
+        for arm, amp in amplitudes(cfg, parent, net, heads, case.inputs, base, amplitude_stage).items():
             prediction = pn_snapshot_patch.prepare_amplitudes(cfg, parent, net, case.inputs, amp, case, base)
             if extra_stage is not None:
                 prediction = extra_stage.prepare(prediction, amp)
@@ -141,7 +149,8 @@ def main(argv=None):
         atomic_json(args.output_dir/(name+"_flux.json"), dict(provenance=provenance, flux=scores))
     operators = None
     for kind, path in (("mass-ratio", args.mass_ratio_panel), ("spin-faces", args.spin_panel)):
-        out, operators = evaluate_panel(cfg, parent, net, heads, path, args.excluded_table, kind, operators, extra_stage)
+        out, operators = evaluate_panel(cfg, parent, net, heads, path, args.excluded_table, kind,
+                                        operators, extra_stage, amplitude_stage)
         atomic_json(args.output_dir/(kind+".json"), dict(provenance=provenance, **out))
         print(kind, out["rms"], flush=True)
 
