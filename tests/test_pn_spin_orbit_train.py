@@ -8,6 +8,21 @@ from pinndorama._paths import solver_config_dir
 from pinndorama.solvers.punctures_3d import config, pn_inputs, pn_model, pn_spin_orbit_train as trainer
 
 
+def test_signed_interaction_trainer_preserves_the_control_design():
+    from pinndorama.solvers.punctures_3d import pn_signed_spin_orbit, pn_spin_orbit
+
+    configs = solver_config_dir("punctures_3d")
+    original = pn_model.load_config(configs / "G22_wide_spin_orbit_interactions.toml")
+    signed = pn_model.load_config(configs / "G23_wide_signed_spin_orbit.toml")
+    assert trainer._operator(original) is pn_spin_orbit
+    assert trainer._operator(signed) is pn_signed_spin_orbit
+    np.testing.assert_array_equal(pn_model.training_inputs(original), pn_model.training_inputs(signed))
+    assert original.core == signed.core
+    assert original.run.architecture == signed.run.architecture
+    assert original.fourier_projection == signed.fourier_projection
+    assert original.table_path == signed.table_path
+
+
 def test_interaction_node_retry_authenticates_its_frozen_parent(tmp_path, monkeypatch):
     cfg = config.load(solver_config_dir("punctures_3d") / "G22_wide_spin_orbit_interactions.toml")
     case = pn_inputs.PNCase((4., 10., 0., 0., -.4, 0., 0., .6), .06, .0002)

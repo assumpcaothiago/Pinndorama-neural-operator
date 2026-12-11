@@ -54,6 +54,7 @@ class PNConfig:
     core: "pn_core.CoreSpec | None" = None
     core_path: Path | None = None
     fourier_projection: str = "uniform"
+    binary_prior: str | None = None
 
     @property
     def rank(self):
@@ -95,7 +96,9 @@ def load_config(path):
         config._exact_keys(raw, section="wide PN operator", required=common | {
             "q_range", "light_spin_range", "heavy_spin_range", "separation", "branch_degree",
             "design_count", "design_seed"} | ({"core_config"} if hybrid else set()),
-            optional={"fourier_projection", "parameter_refinement"} if hybrid else set())
+            optional={"fourier_projection", "parameter_refinement", "binary_prior"} if hybrid else set())
+        if "binary_prior" in raw and raw["binary_prior"] != "isolated_spin_boost_orbit":
+            raise ValueError("unrecognized binary_prior in the wide PN operator configuration")
         if raw.get("fourier_projection", "uniform") not in ("uniform", "relative_total_field"):
             raise ValueError("unknown wide Fourier readout projection")
         wide = pn_wide.settings(raw)
@@ -137,7 +140,7 @@ def load_config(path):
         raise ValueError("the PN target operator requires three-patch sampling and frozen spatial Fourier trunks")
     return PNConfig(path, run, raw["name"], tuple(center.tolist()), tuple(width.tolist()),
                     slope, pairs, raw["nrpypn_revision"], (path.parent / raw["pn_table"]).resolve(),
-                    wide, core, core_path, raw.get("fourier_projection", "uniform"))
+                    wide, core, core_path, raw.get("fourier_projection", "uniform"), raw.get("binary_prior"))
 
 
 def training_inputs(cfg):

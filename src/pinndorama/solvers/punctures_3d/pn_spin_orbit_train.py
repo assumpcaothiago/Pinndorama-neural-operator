@@ -17,12 +17,20 @@ from . import checkpoint, global_jax_fit, model, pn_core_fit, pn_fit, pn_model, 
 NODE_FORMAT = "pn_spin_orbit_interaction_node_v1"
 
 
-def _binary_fit(cfg, parent, case, patch, index):
+def _operator(cfg):
+    if cfg.binary_prior == "isolated_spin_boost_orbit":
+        from . import pn_signed_spin_orbit
+
+        return pn_signed_spin_orbit
     from . import pn_spin_orbit
 
+    return pn_spin_orbit
+
+
+def _binary_fit(cfg, parent, case, patch, index):
     # pn_fit adds its Fourier prefixes separately so it can use the configured
     # stage's own initialization and bandwidth on each continuation.
-    frozen = pn_spin_orbit.prepare(cfg, parent, case.inputs, correction_count=min(len(parent.corrections), 1))
+    frozen = _operator(cfg).prepare(cfg, parent, case.inputs, correction_count=min(len(parent.corrections), 1))
     if index is None:
         weights, diagnostics = pn_core_fit.fit(cfg.core, cfg, case, frozen_prefix=frozen)
         return {"weights": np.asarray(weights)}, diagnostics
@@ -116,9 +124,8 @@ def _publish(stage_path, final_path):
 
 
 def _fit(cfg, parent_path, output):
-    from . import pn_spin_orbit
-
-    parent = pn_spin_orbit.read(cfg, parent_path, for_training=True)
+    operator = _operator(cfg)
+    parent = operator.read(cfg, parent_path, for_training=True)
     parent_sha = parent.sha256
     count = len(parent.corrections)
     index = count-1 if count else None
@@ -133,7 +140,7 @@ def _fit(cfg, parent_path, output):
     path = output / f"checkpoint_stage_{number:02d}.npz"
     final = output / "checkpoint_final.npz"
     if path.exists():
-        saved = pn_spin_orbit.read(cfg, path)
+        saved = operator.read(cfg, path)
         if len(saved.corrections) != count+1 or saved.metadata["parent_checkpoint_sha256"] != parent_sha:
             raise ValueError("completed interaction stage belongs to a different parent")
         if not final.exists() or checkpoint.sha256(final) == parent_sha:
@@ -157,7 +164,7 @@ def _fit(cfg, parent_path, output):
         diag = note["diagnostics"]
         print(f"stage={number} node={i+1}/{len(cases)} train={diag['norm_final']:.9g} "
               f"shifted={diag['mid_norm_final']:.9g} elapsed={perf_counter()-started:.2f}s", flush=True)
-    parents = [pn_spin_orbit.prepare(cfg, parent, c.inputs) for c in cases]
+    parents = [operator.prepare(cfg, parent, c.inputs) for c in cases]
     probes = jnp.asarray(pn_model.projection_probes()).T
     frozen_fields = np.stack([np.asarray(f.point(*probes)) for f in parents])
     candidates = _candidates(cfg, index, nodes, design, inputs, frozen_fields)
@@ -172,7 +179,7 @@ def _fit(cfg, parent_path, output):
                 source_provenance=dict(pn_table_sha256=run_key["pn_table"],
                                        nrpypn_revision=cfg.nrpypn_revision),
                 seconds=perf_counter()-started)
-    digest = pn_spin_orbit.write_next(cfg, parent, accepted, info, parent_sha, path)
+    digest = operator.write_next(cfg, parent, accepted, info, parent_sha, path)
     _publish(path, final)
     print(f"completed_stage={number} sha256={digest}", flush=True)
     return path
