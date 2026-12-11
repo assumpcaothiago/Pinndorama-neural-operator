@@ -58,7 +58,7 @@ def metric(cfg, case, teacher, target_weights, frozen):
     return result
 
 
-def fit(rows, sensors, targets, metrics):
+def fit(rows, sensors, targets, metrics, *, pde_tangent=None):
     """Solve the seven-objective regression with fold-local standardization and physical ridge."""
     rows, sensors, targets, metrics = map(np.asarray, (rows, sensors, targets, metrics))
     n, width = targets.shape
@@ -71,6 +71,14 @@ def fit(rows, sensors, targets, metrics):
     if np.any(scale2 <= 0) or not np.isfinite(scale2).all():
         raise ValueError("cannot normalize a zero baseline objective")
     g = np.einsum("k,nkij->nij", 1/(7*scale2), metrics)
+    field_metric = g
+    if pde_tangent is not None:
+        hessian, gradient = map(np.asarray, pde_tangent)
+        if hessian.shape != g.shape or gradient.shape != targets.shape:
+            raise ValueError("expected one normalized Hamiltonian/Robin quadratic form per spatial readout")
+        # The field objective is centered on the local readout. The equation is
+        # linearized at zero increment and has its own, generally nonzero, affine term.
+        g = g + hessian
     mean = np.mean(g, axis=0)
     # Whiten natural spatial column scales before solving the coupled parameter/space regression.
     # The floor affects the preconditioner only; all spatial directions remain in the data term.
@@ -88,7 +96,10 @@ def fit(rows, sensors, targets, metrics):
     products = np.einsum("ni,nj->nij", z, z).reshape(n, rank*rank)
     K = (products.T @ whitened.reshape(n, width*width)).reshape(rank, rank, width, width)
     K = K.transpose(0, 2, 1, 3).reshape(rank*width, rank*width)
-    rhs = z.T @ np.einsum("ni,nij,jk->nk", targets, g, whitening)
+    force = np.einsum("ni,nij,jk->nk", targets, field_metric, whitening)
+    if pde_tangent is not None:
+        force -= gradient @ whitening
+    rhs = z.T @ force
     ridge = (branch.RIDGE*np.linalg.svd(z[:, 1:], compute_uv=False)[0])**2
     gbar = (whitened.mean(axis=0) + whitened.mean(axis=0).T)/2
     for j in range(1, rank):

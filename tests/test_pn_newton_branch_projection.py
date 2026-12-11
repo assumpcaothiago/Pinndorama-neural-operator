@@ -1,11 +1,13 @@
 """Fit the seven physical projection terms against a directly stacked residual system."""
 import numpy as np
+import pytest
 
 from pinndorama.solvers.punctures_3d import pn_newton_branch as branch
 from pinndorama.solvers.punctures_3d import pn_newton_branch_projection as projection
 
 
-def test_weighted_projection_matches_stacked_field_mass_and_outer_rows():
+@pytest.mark.parametrize("with_equation", [False, True])
+def test_weighted_projection_matches_stacked_field_mass_and_outer_rows(with_equation):
     rng = np.random.default_rng(62001)
     count, width = 50, 5
     rows = np.zeros((count, 8))
@@ -15,7 +17,10 @@ def test_weighted_projection_matches_stacked_field_mass_and_outer_rows():
     y = rng.normal(size=(count, width))
     local = rng.normal(size=(count, 7, 3, width))
     grams = np.einsum("nkri,nkrj->nkij", local, local)
-    head, info = projection.fit(rows, sensors, y, grams)
+    eq = rng.normal(size=(count, 8, width))
+    defect = rng.normal(size=(count, 8))
+    tangent = (np.einsum("nki,nkj->nij", eq, eq), np.einsum("nki,nk->ni", eq, defect)) if with_equation else None
+    head, info = projection.fit(rows, sensors, y, grams, pde_tangent=tangent)
     features = branch._features(head.arm, rows, sensors, head.sensor_mean, head.sensor_std, head.basis)
     z = (features-head.feature_mean) / head.feature_std
     scale2 = np.mean(np.sum(np.einsum("nkri,ni->nkr", local, y)**2, axis=2), axis=0)
@@ -26,6 +31,11 @@ def test_weighted_projection_matches_stacked_field_mass_and_outer_rows():
         system.append(np.kron(zi, l))
         target.append(l @ yi)
     average = np.einsum("nkri,nkrj->ij", scaled, scaled) / count
+    if with_equation:
+        for zi, mat, rhs in zip(z, eq, defect, strict=True):
+            system.append(np.kron(zi, mat))
+            target.append(-rhs)
+        average += np.einsum("nri,nrj->ij", eq, eq)/count
     penalty = np.sqrt(info["ridge_squared"]) * np.linalg.cholesky(average).T
     for i in range(1, len(z[0])):
         row = np.zeros(len(z[0]))

@@ -99,6 +99,12 @@ def test_coupled_full_azimuth_projection_and_guarded_fit(short, qref):
     projected = jac@delta
     np.testing.assert_allclose(projected@rhs, response@full, atol=3e-12, rtol=1e-11)
     np.testing.assert_allclose(projected@projected, response@response, atol=2e-12,rtol=1e-11)
+    from pinndorama.solvers.punctures_3d import pn_newton_equation_metric
+    H, g, norm = pn_newton_equation_metric.quadratic(*args)
+    zero_full, zero_response = jax.jvp(full_residual, (jnp.zeros_like(weights),), (delta,))
+    np.testing.assert_allclose(norm, np.linalg.norm(zero_full), rtol=2e-13)
+    np.testing.assert_allclose(1 + 2*g@delta + delta@H@delta,
+                               np.sum(np.asarray(zero_full+zero_response)**2)/norm**2, rtol=3e-12)
 
 
 def test_core_correction_preserves_frozen_field_and_coupled_mass_tangent():
