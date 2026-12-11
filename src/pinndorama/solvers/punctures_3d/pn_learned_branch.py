@@ -1,7 +1,8 @@
-"""Variable projection for a learned parameter branch on stage-one spatial physics proposals."""
+"""Fit a learned parameter branch and its frozen-feature Fourier correction heads."""
 
 import argparse
 from dataclasses import asdict, dataclass, replace
+import hashlib
 from pathlib import Path
 from time import perf_counter
 import tomllib
@@ -75,6 +76,7 @@ def _basis(x, fixed, hidden):
 def branch_values(cfg, stage, rows):
     """Evaluate the saved hidden-unit affine maps and the fixed Legendre functions."""
     base = replace(cfg.wide, degree=stage["base_degree"])
+    rows = jnp.asarray(rows, dtype=jnp.float64)
     fixed = pn_wide.branch_values(base, rows)
     return _basis(_inputs(cfg, rows), fixed, stage["hidden"])
 
@@ -193,6 +195,57 @@ def _proposals(cfg, source_checkpoint, proposals, rows):
     return parent[0]["theta"], weights, meta, sha
 
 
+def _field_probes(cfg, index, theta, weights):
+    geo = pn_model.geometry_for_input(cfg, cfg.center)
+    x0, x1, phi = jnp.asarray(pn_model.projection_probes()).T
+    env = 1 / jnp.hypot(1.0, coordinates.spherical_radius_from_xx(x0, x1, geo, xp=jnp))
+    spatial = cfg.run.architecture.stages[index]
+
+    def physical(w):
+        return env * model.eval_stage_contracted(x0, x1, phi, w, theta, spatial, geo, xp=jnp)
+
+    return np.asarray(jax.jit(jax.vmap(physical))(weights))
+
+
+def project_correction(cfg, stages, records, design, ridge):
+    """Fit accepted local corrections in the frozen branch, relative to each total field."""
+    index = len(stages)
+    spec = cfg.run.architecture.stages[index]
+    readout_size = model.readout_param_size(spec)
+    trunk_shape = (model.trunk_param_size(spec),)
+    theta = pn_model._float_array(records[0]["theta"], trunk_shape, "theta")
+    weights = []
+    for row in records:
+        if not np.array_equal(pn_model._float_array(row["theta"], trunk_shape, "theta"), theta):
+            raise ValueError("every learned-branch correction must share a spatial trunk")
+        eps = pn_model._float_array(row["eps"], (), "eps")
+        weights.append(eps * pn_model._float_array(row["W"], (readout_size,), "W"))
+    weights = np.stack(weights)
+    updates = _field_probes(cfg, index, theta, weights)
+    total = updates.copy()
+    for i, stage in enumerate(stages):
+        total += _field_probes(cfg, i, stage["theta"], stage["eps"] * (design @ stage["head"]))
+    norms = np.linalg.norm(total, axis=1)
+    nonzero = norms[norms > 0]
+    scales = np.median(nonzero) / np.maximum(norms, nonzero.min()) if nonzero.size else np.ones_like(norms)
+    head = np.asarray(_readout(design, weights, scales, ridge))
+    # Regress physical field values independently of the coefficient-space fit.
+    projected = design @ np.asarray(_readout(design, updates, scales, ridge))
+    actual = _field_probes(cfg, index, theta, design @ head)
+    discrepancy = np.max(np.abs(actual - projected))
+    scale = np.max(np.abs(projected))
+    if not np.isfinite(discrepancy) or discrepancy > 1e-10 + 1e-7 * scale:
+        raise ValueError(f"learned-head and direct physical-probe projections disagree by {discrepancy}")
+    residual = (actual - updates) * scales[:, None]
+    weighted_total = np.linalg.norm(total * scales[:, None])
+    report = dict(weighting="inverse_proposed_total_field_probe_norm", ridge=ridge,
+                  probes=total.shape[1], smallest_weight=float(scales.min()),
+                  largest_weight=float(scales.max()), max_abs_projection_disagreement=float(discrepancy),
+                  relative_total_field_error=float(np.linalg.norm(residual)/weighted_total) if weighted_total else 0.)
+    return {"theta": theta, "head": head, "eps": np.array(1.),
+            "hidden": stages[0]["hidden"], "base_degree": stages[0]["base_degree"]}, report
+
+
 def train(cfg, design_path, source_checkpoint, proposals, output):
     start = perf_counter()
     if Path(output).resolve() in {
@@ -203,16 +256,7 @@ def train(cfg, design_path, source_checkpoint, proposals, output):
     cases = pn_model.load_training_table(cfg)[0]
     rows = np.array([case.inputs for case in cases])
     theta, weights, meta, sha = _proposals(cfg, source_checkpoint, proposals, rows)
-    geo = pn_model.geometry_for_input(cfg, rows[0])
-    x0, x1, phi = jnp.asarray(pn_model.projection_probes()).T
-    env = 1 / jnp.hypot(1.0, coordinates.spherical_radius_from_xx(x0, x1, geo, xp=jnp))
-
-    def physical(w):
-        return env * model.eval_stage_contracted(
-            x0, x1, phi, w, theta, cfg.run.architecture.stages[0], geo, xp=jnp
-        )
-
-    fields = np.asarray(jax.jit(jax.vmap(physical))(weights))
+    fields = _field_probes(cfg, 0, theta, weights)
     hidden, head, fit = fit_hidden(cfg, spec, rows, fields, weights)
     candidate = {
         "theta": theta,
@@ -228,7 +272,7 @@ def train(cfg, design_path, source_checkpoint, proposals, output):
     history = {
         "stage": 1,
         "training_count": len(cases),
-        "field_probe_count": len(x0),
+        "field_probe_count": fields.shape[1],
         "fit": fit,
         "shared_guard": guard,
         "seconds": perf_counter() - start,
@@ -251,20 +295,48 @@ def train(cfg, design_path, source_checkpoint, proposals, output):
     return digest, history
 
 
+def _stage_digest(stage):
+    digest = hashlib.sha256()
+    for key in ("theta", "head", "eps", "hidden"):
+        if key in stage:
+            value = np.asarray(stage[key], dtype="<f8")
+            digest.update(checkpoint._json_bytes({"key": key, "shape": value.shape}))
+            digest.update(value.tobytes(order="C"))
+    return digest.hexdigest()
+
+
+def save_corrections(path, stages, history, parent_sha, previous):
+    """Store a single frozen parameter map and each independent spatial readout."""
+    if len(stages) < 2 or len(stages) != len(history):
+        raise ValueError("a corrected checkpoint requires its entire frozen history")
+    signatures = [_stage_digest(stage) for stage in stages]
+    old = previous.get("stage_array_sha256", [])
+    if signatures[:len(old)] != old:
+        raise ValueError("a learned-branch correction changed frozen stage arrays")
+    arrays = {"hidden": stages[0]["hidden"]}
+    for i, stage in enumerate(stages):
+        for key in ("theta", "head", "eps"):
+            arrays[f"s{i}_{key}"] = stage[key]
+    meta = {**previous, "schema_version": 2, "stage_count": len(stages),
+            "history": history, "parent_checkpoint_sha256": parent_sha,
+            "first_learned_checkpoint_sha256": previous.get("first_learned_checkpoint_sha256", parent_sha),
+            "stage_array_sha256": signatures, "correction_policy": "frozen_hidden_relative_total_field_v1"}
+    arrays["metadata_json"] = np.frombuffer(checkpoint._json_bytes(meta), np.uint8)
+    return checkpoint._atomic_write_npz(path, arrays), meta
+
+
 def load_arrays(cfg, meta, archive, *, for_resume):
     """Authenticate a standalone learned branch, including its spatial and parameter layouts."""
     from . import pn_residual_audit
 
     if cfg.wide is None or cfg.core is not None:
         raise ValueError("incompatible learned parameter family")
-    if (
-        meta.get("schema_version") != 1
-        or meta.get("stage_count") != 1
-        or meta.get("family") != {**pn_model._family(cfg), "branch": BRANCH}
-        or not isinstance(meta.get("history"), list)
-        or len(meta["history"]) != 1
-        or set(archive.files) != {"metadata_json", "theta", "hidden", "head", "eps"}
-    ):
+    version = meta.get("schema_version")
+    count = meta.get("stage_count")
+    if (version not in (1, 2) or type(count) is not int or not 1 <= count <= cfg.stage_count
+            or (version == 1 and count != 1) or (version == 2 and count < 2)
+            or meta.get("family") != {**pn_model._family(cfg), "branch": BRANCH}
+            or not isinstance(meta.get("history"), list) or len(meta["history"]) != count):
         raise ValueError("incompatible learned parameter stage metadata or arrays")
     pn_residual_audit.verified_config_hashes(cfg, meta)
     current = pn_model._scientific_settings(cfg)
@@ -280,15 +352,25 @@ def load_arrays(cfg, meta, archive, *, for_resume):
         if not pn_model._digest(meta.get(key), 64):
             raise ValueError("missing learned parameter branch provenance")
     spec = settings(meta["parameter_settings"])
-    spatial = cfg.run.architecture.stages[0]
-    shapes = dict(
-        theta=(model.trunk_param_size(spatial),),
-        hidden=(spec.hidden_width, 4),
-        head=(spec.rank, model.readout_param_size(spatial)),
-        eps=(),
-    )
-    stage = {key: pn_model._float_array(archive[key], shape, key) for key, shape in shapes.items()}
-    return [{**stage, "base_degree": spec.base_degree}]
+    prefixes = [""] if version == 1 else [f"s{i}_" for i in range(count)]
+    keys = {prefix + key for prefix in prefixes for key in ("theta", "head", "eps")}
+    if set(archive.files) != keys | {"metadata_json", "hidden"}:
+        raise ValueError("incompatible learned parameter stage arrays")
+    hidden = pn_model._float_array(archive["hidden"], (spec.hidden_width, 4), "hidden")
+    stages = []
+    for i, spatial in enumerate(cfg.run.architecture.stages[:count]):
+        prefix = "" if version == 1 else f"s{i}_"
+        shapes = dict(theta=(model.trunk_param_size(spatial),),
+                      head=(spec.rank, model.readout_param_size(spatial)), eps=())
+        stage = {key: pn_model._float_array(archive[prefix+key], shape, key) for key, shape in shapes.items()}
+        stage.update(hidden=hidden, base_degree=spec.base_degree)
+        stages.append(stage)
+    if version == 2 and (meta.get("correction_policy") != "frozen_hidden_relative_total_field_v1"
+                         or not pn_model._digest(meta.get("first_learned_checkpoint_sha256"), 64)
+                         or meta.get("stage_array_sha256") != [_stage_digest(stage) for stage in stages]
+                         or any(not pn_model._digest(row.get("proposal_sha256"), 64) for row in meta["history"][1:])):
+        raise ValueError("incompatible learned correction hashes or policy")
+    return stages
 
 
 def main(argv=None):

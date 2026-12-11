@@ -388,7 +388,8 @@ def node_stage(cfg, index, packed, node_index):
         rows = training_inputs(cfg)
         if not 0 <= node_index < len(rows):
             raise ValueError("PN training node index is outside the design")
-        return _effective([cfg.run.architecture.stages[index]], [packed], branch_values(cfg, rows[node_index]))[0]
+        branch = _query_branch(cfg, [packed], rows[node_index])
+        return _effective([cfg.run.architecture.stages[index]], [packed], branch)[0]
     if not 0 <= node_index < cfg.rank:
         raise ValueError("PN training node index is outside the design")
     return {**cfg.run.architecture.stages[index], "theta": packed["theta"],
@@ -410,8 +411,6 @@ def effective_stages(cfg, stages, inputs):
 def _query_branch(cfg, stages, values):
     if stages and "hidden" in stages[0]:
         from . import pn_learned_branch
-        if len(stages) != 1:
-            raise ValueError("later corrections require a fit from the learned first-stage prefix")
         return pn_learned_branch.branch_values(cfg, stages[0], jnp.asarray(values))
     return branch_values(cfg, values)
 
