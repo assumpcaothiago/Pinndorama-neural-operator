@@ -31,6 +31,9 @@ def build_parser() -> argparse.ArgumentParser:
             subparser.add_argument("--mass-ratio", type=float, help="Bare mass ratio m0/m1 for a schema-5 checkpoint")
             subparser.add_argument("--pn-inputs", type=float, nargs="+", metavar="PARAM",
                         help="Eight NRPyPN inputs, or q, light spin, heavy spin for a fixed-D aligned operator")
+            subparser.add_argument("--parent-checkpoint", type=Path, help="Frozen NRPyPN POD first stage")
+            subparser.add_argument("--sensor-head", type=Path, help="Conditioned POD amplitude weights")
+            subparser.add_argument("--chart-stage", type=Path, help="Optional additive chart restriction weights")
         if name == "punctures-2d-parametric":
             subparser.add_argument(
                 "--equal-spin-sz",
@@ -62,6 +65,11 @@ def main(argv: list[str] | None = None) -> int:
         command.extend(("--mass-ratio", repr(args.mass_ratio)))
     if args.solver == "punctures-3d" and args.pn_inputs is not None:
         command.extend(("--pn-inputs", *(repr(value) for value in args.pn_inputs)))
+    if args.solver == "punctures-3d":
+        for option in ("parent_checkpoint", "sensor_head", "chart_stage"):
+            path = getattr(args, option)
+            if path is not None:
+                command.extend(("--" + option.replace("_", "-"), str(path)))
     subprocess.run(command, cwd=REPO_ROOT, check=True)
     return 0
 

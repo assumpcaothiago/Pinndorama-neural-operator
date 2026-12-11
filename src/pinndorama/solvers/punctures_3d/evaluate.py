@@ -69,6 +69,9 @@ def evaluate_checkpoint(
     batch_size: int = 65536,
     mass_ratio: float | None = None,
     pn_inputs: tuple[float, ...] | None = None,
+    parent_checkpoint: str | Path | None = None,
+    sensor_head: str | Path | None = None,
+    chart_stage: str | Path | None = None,
 ) -> Path:
     """Write native and Cartesian points and u; schema 6 also returns both bare masses."""
 
@@ -85,14 +88,34 @@ def evaluate_checkpoint(
     if parametric != (mass_ratio is not None):
         raise ValueError("--mass-ratio is required for a mass-ratio operator and only applies to that family")
     masses = None
+    component_hashes = {}
+    snapshot_inputs = (parent_checkpoint, sensor_head, chart_stage)
+    if not pn_family and any(p is not None for p in snapshot_inputs):
+        raise ValueError("the additional snapshot weights require an NRPyPN POD decoder")
     if pn_family:
         import jax
         import json
-        from . import pn_model, pn_sensor_branch, pn_spin_orbit, pn_signed_spin_orbit
+        from . import pn_model, pn_sensor_branch, pn_spin_orbit, pn_signed_spin_orbit, pn_snapshot_patch
 
         with np.load(checkpoint_path, allow_pickle=False) as archive:
             kind = json.loads(archive["metadata_json"].tobytes()).get("format")
-        if kind in (pn_spin_orbit.FORMAT, pn_signed_spin_orbit.FORMAT):
+        if kind != pn_snapshot_patch.FORMAT and any(p is not None for p in snapshot_inputs):
+            raise ValueError("the additional snapshot weights require an NRPyPN POD decoder")
+        if kind == pn_snapshot_patch.FORMAT:
+            from . import pn_snapshot_charts, pn_snapshot_sensors
+            if parent_checkpoint is None or sensor_head is None:
+                raise ValueError("POD inference requires --parent-checkpoint and --sensor-head")
+            parent = pn_signed_spin_orbit.read(run, parent_checkpoint)
+            net, _ = pn_snapshot_patch.load(run, parent, checkpoint_path)
+            heads, _ = pn_snapshot_sensors.read(sensor_head, run, parent, checkpoint_path)
+            component_hashes.update(parent=parent.sha256, sensor_head=checkpoint.sha256(sensor_head))
+            stage = None
+            if chart_stage is not None:
+                stage = pn_snapshot_charts.load(run, parent, checkpoint_path, sensor_head, chart_stage)
+                component_hashes["chart_stage"] = checkpoint.sha256(chart_stage)
+            field_at = pn_snapshot_sensors.prepare(run, parent, net, heads, pn_inputs, "conditioned", stage).predict
+            checkpoint_hash = checkpoint.sha256(checkpoint_path)
+        elif kind in (pn_spin_orbit.FORMAT, pn_signed_spin_orbit.FORMAT):
             adapter = pn_signed_spin_orbit if kind == pn_signed_spin_orbit.FORMAT else pn_spin_orbit
             snapshot = adapter.read(run, checkpoint_path)
             checkpoint_hash = snapshot.sha256
@@ -195,6 +218,8 @@ def evaluate_checkpoint(
         f"Wrote {table.shape[0]} values to {output} "
         f"(checkpoint sha256={checkpoint_hash})"
     )
+    for name, digest in component_hashes.items():
+        print(f"{name} sha256={digest}")
     return output
 
 
@@ -214,6 +239,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mass-ratio", type=float, help="Bare mass ratio m0/m1 for a parametric 3D checkpoint")
     parser.add_argument("--pn-inputs", type=float, nargs="+", metavar="PARAM",
                         help="Eight NRPyPN inputs, or q, light spin, heavy spin for a fixed-D aligned operator")
+    parser.add_argument("--parent-checkpoint", type=Path, help="Frozen first stage for an NRPyPN POD decoder")
+    parser.add_argument("--sensor-head", type=Path, help="Conditioned amplitude weights trained for that decoder")
+    parser.add_argument("--chart-stage", type=Path, help="Additive three-chart restriction weights")
     return parser
 
 
@@ -230,6 +258,9 @@ def main(argv: list[str] | None = None) -> int:
             batch_size=args.batch_size,
             mass_ratio=args.mass_ratio,
             pn_inputs=args.pn_inputs,
+            parent_checkpoint=args.parent_checkpoint,
+            sensor_head=args.sensor_head,
+            chart_stage=args.chart_stage,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))

@@ -80,12 +80,13 @@ def read(path, cfg, parent, patch_path):
     return pack, meta
 
 
-def prepare(cfg, parent, net, pack, inputs, arm):
+def prepare(cfg, parent, net, pack, inputs, arm, spatial_stage=None):
     row = pn_model.validate_query(cfg, inputs)
     frozen = pn_signed_spin_orbit.prepare(cfg, parent, row)
     amp = predict_amplitudes(arm, pack, row, sensors.signature(cfg, parent, row, frozen))
     case = pn_signed_spin_orbit.momentum_case(parent, row)
-    return pn_snapshot_patch.prepare_amplitudes(cfg, parent, net, row, amp, case, frozen)
+    prediction = pn_snapshot_patch.prepare_amplitudes(cfg, parent, net, row, amp, case, frozen)
+    return prediction if spatial_stage is None else spatial_stage.prepare(prediction, amp)
 
 
 def main(argv=None):
