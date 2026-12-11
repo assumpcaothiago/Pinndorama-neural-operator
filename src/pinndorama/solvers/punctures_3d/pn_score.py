@@ -92,7 +92,10 @@ def score(args):
     else:
         if sensed or composite:
             if composite:
-                from . import pn_spin_orbit as adapter
+                if getattr(cfg, "binary_prior", None) == "isolated_spin_boost_orbit":
+                    from . import pn_signed_spin_orbit as adapter
+                else:
+                    from . import pn_spin_orbit as adapter
             else:
                 from . import pn_sensor_branch as adapter
             stages, meta, sha = adapter.load_for_scoring(cfg, args.checkpoint)

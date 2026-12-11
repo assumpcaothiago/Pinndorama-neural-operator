@@ -14,6 +14,8 @@ from pinndorama.solvers.punctures_3d import (
     pn_core,
     pn_inputs,
     pn_isolated_spin,
+    pn_isolated_boost,
+    pn_signed_spin_orbit as signed,
     pn_model,
     pn_sensor_branch,
     pn_spin_orbit,
@@ -21,7 +23,8 @@ from pinndorama.solvers.punctures_3d import (
 )
 
 
-def test_embedded_priors_independent_of_interaction_rank_and_total_mass_closure(tmp_path):
+@pytest.fixture
+def embedded_prior(tmp_path):
     root = solver_config_dir("punctures_3d")
     table = tmp_path / "input.json"
     table.write_text("{}")
@@ -76,6 +79,14 @@ def test_embedded_priors_independent_of_interaction_rank_and_total_mass_closure(
     path = tmp_path / "first.npz"
     sha = pn_spin_orbit.bootstrap(cfg, orbit, source, iso, path)
     assert pn_spin_orbit.bootstrap(cfg, orbit, source, iso, path) == sha
+    return cfg, orbit, branch, phi_stage, path, source, iso, sha, orbit_sha
+
+
+def test_embedded_priors_independent_of_interaction_rank_and_total_mass_closure(tmp_path, embedded_prior):
+    cfg, orbit, branch, phi_stage, path, source, iso, sha, orbit_sha = embedded_prior
+    table = cfg.table_path
+    rng = np.random.default_rng(197)
+    spec = cfg.run.architecture.stages[0]
     source.unlink()
     iso.unlink()
     state = pn_spin_orbit.read(cfg, path)
@@ -126,3 +137,65 @@ def test_embedded_priors_independent_of_interaction_rank_and_total_mass_closure(
     result = np.loadtxt(output)
     np.testing.assert_allclose(result[:, -3], value, atol=2e-13)
     np.testing.assert_allclose(result[:, -2:], np.tile(bare, (len(points), 1)), atol=2e-13)
+
+
+def test_signed_prior_uses_the_signed_pn_input_and_survives_source_removal(tmp_path, embedded_prior):
+    plain_cfg, _, _, _, path, source, iso, _, _ = embedded_prior
+    cfg = pn_model.load_config(solver_config_dir("punctures_3d") / "G23_wide_signed_spin_orbit.toml")
+    cfg = replace(cfg, table_path=plain_cfg.table_path, wide=plain_cfg.wide)
+    br_source = tmp_path / "boost.npz"
+    info = dict(
+        format=pn_isolated_boost.FORMAT,
+        schema_version=1,
+        conventions=pn_isolated_boost.CONVENTIONS,
+        config_sha256="1" * 64,
+        isolated_sha256=checkpoint.sha256(iso),
+    )
+    arrays = dict(
+        nodes=np.array([0.0, 1.0]),
+        centers=np.array([-0.1, 0.6]),
+        slopes=np.array([2.0, 2.0]),
+        weights=np.full((2, 1, 4), 0.04),
+    )
+    checkpoint._atomic_write_npz(
+        br_source, {**arrays, "metadata_json": np.frombuffer(checkpoint._json_bytes(info), np.uint8)}
+    )
+    base = tmp_path / "signed.npz"
+    digest = signed.bootstrap(cfg, plain_cfg, path, br_source, base)
+    with pytest.raises(ValueError, match="configured signed"):
+        signed.read(plain_cfg, base)
+    plain = pn_spin_orbit.read(plain_cfg, path)
+    for external in (br_source, path, source, iso):
+        external.unlink()
+    first = signed.read(cfg, base)
+    pts = np.vstack((pn_model.FOCI, [[0.3, 1.0, 0.2], [0.4, 0.5, 1.5], [0.6, 2.1, 0.7]]))
+    q = 4.0
+    plus = signed.prepare(cfg, first, [q, 0.6, -0.8])
+    minus = signed.prepare(cfg, first, [q, -0.6, 0.8])
+    common = pn_spin_orbit.prepare(plain_cfg, plain, [q, 0.6, -0.8])
+    # This fixture has a constant signed-momentum head, so the boost alone is exactly odd in both spins.
+    a, b, even = [np.asarray(obj.point(*pts.T)) for obj in (plus, minus, common)]
+    np.testing.assert_allclose((a + b) / 2, even, atol=4e-14)
+    assert np.max(abs(a - b)) > 1e-6
+    zero = signed.prepare(cfg, first, [q, 0.0, 0.0])
+    np.testing.assert_array_equal(zero.isolated.boost.point(*pts.T), np.zeros(len(pts)))
+    np.testing.assert_allclose(plus.masses(), pn_model.bare_masses(pn_model.target_masses(q), a[:2], 10.0))
+    corrected = tmp_path / "corrected.npz"
+    addition = {"head": np.full((cfg.rank, cfg.core.size), 2e-5), "eps": np.asarray(0.5)}
+    signed.write_next(cfg, first, addition, {"stage": 2}, digest, corrected)
+    saved = signed.read(cfg, corrected)
+    physical = pn_inputs.PNCase(tuple(plus.row), 0.056, 0.00015)
+    report = signed.audit_case(
+        cfg,
+        [saved, *saved.corrections],
+        physical,
+        (np.linspace(0.05, 0.95, 13), np.linspace(0.1, 3.0, 11), np.linspace(-2.8, 2.8, 9)),
+    )
+    assert len(report["rows"]) == 3 and report["independent_mass_difference"] < 1.0e-9
+    cfg.table_path.unlink()
+    replay = signed.prepare(cfg, signed.read(cfg, corrected), plus.row)
+    native = tmp_path / "points.tsv"
+    np.savetxt(native, pts, header="xx0 xx1 xx2")
+    output = tmp_path / "evaluated.tsv"
+    evaluate.evaluate_checkpoint(cfg, corrected, native, output, pn_inputs=plus.row, batch_size=3)
+    np.testing.assert_allclose(np.loadtxt(output)[:, -3], replay.point(*pts.T), atol=2e-13)

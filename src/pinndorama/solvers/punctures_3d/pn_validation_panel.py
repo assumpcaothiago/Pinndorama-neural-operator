@@ -100,7 +100,10 @@ def _summarize(rows):
 def score(cfg, checkpoint_path, panel, excluded, kind="mass-ratio", *, sensor_branch=False, spin_orbit=False):
     if sensor_branch or spin_orbit:
         if spin_orbit:
-            from . import pn_spin_orbit as adapter
+            if getattr(cfg, "binary_prior", None) == "isolated_spin_boost_orbit":
+                from . import pn_signed_spin_orbit as adapter
+            else:
+                from . import pn_spin_orbit as adapter
         else:
             from . import pn_sensor_branch as adapter
         stages, meta, sha = adapter.load_for_scoring(cfg,checkpoint_path)

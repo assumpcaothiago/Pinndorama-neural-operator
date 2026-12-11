@@ -89,7 +89,7 @@ def _correction(cfg, index, values):
     return {k: pn_model._float_array(values[k], sh, k) for k, sh in shapes.items()}
 
 
-def _save(path, state):
+def _save(path, state, *, extra_arrays=None):
     from . import pn_isolated_spin
 
     arrays = {"metadata_json": np.frombuffer(checkpoint._json_bytes(state.metadata), np.uint8)}
@@ -101,6 +101,10 @@ def _save(path, state):
     groups.extend((f"c{i}_", v) for i, v in enumerate(state.corrections))
     for prefix, data in groups:
         arrays.update({prefix + k: np.asarray(v) for k, v in data.items()})
+    if extra_arrays is not None:
+        if set(arrays) & set(extra_arrays):
+            raise ValueError("duplicate keys in spin-orbit checkpoint")
+        arrays.update(extra_arrays)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
@@ -167,64 +171,69 @@ def bootstrap(cfg, orbit_cfg, orbit_path, isolated_path, path):
     return _save(path, Snapshot(isolated, orbital_cfg, branch, stage, [], info, None))
 
 
-def read(cfg, path, *, for_training=False):
-    """Validate and reload all numeric weights. Evaluation does not need a training table."""
+def _read_arrays(cfg, f, digest, for_training, expected_format, extra_keys=()):
     from . import pn_isolated_spin
 
-    config.enable_jax_x64()
-    with np.load(path, allow_pickle=False) as f:
-        raw = f["metadata_json"]
-        if raw.shape != (raw.size,) or raw.dtype != np.uint8:
-            raise ValueError("invalid spin-orbit checkpoint metadata")
-        info = json.loads(raw.tobytes())
-        if (
-            info.get("format") != FORMAT
-            or info.get("schema_version") != 1
-            or info.get("orbital_sensor_format") != pn_sensor_branch.FORMAT
-        ):
-            raise ValueError("unrecognized spin-orbit checkpoint")
-        n = info["stage_count"]
-        if (
-            type(n) is not int
-            or not 1 <= n <= cfg.stage_count + 1
-            or len(info["history"]) != n
-            or not all(
-                pn_model._digest(info.get(k), 64)
-                for k in ("orbital_checkpoint_sha256", "isolated_checkpoint_sha256")
-            )
-            or (n == 1 and info["parent_checkpoint_sha256"] is not None)
-            or (n > 1 and not pn_model._digest(info["parent_checkpoint_sha256"], 64))
-        ):
-            raise ValueError("invalid spin-orbit checkpoint lineage")
-        table = info["identity"]["pn_table"]
-        if not pn_model._digest(table, 64) or info["identity"] != pn_wide_fit.identity(
-            cfg, checkpoint.sha256(cfg.table_path) if for_training else table
-        ):
-            raise ValueError("spin-orbit checkpoint scientific settings differ")
-        # The first packaged stage-one snapshot required matching interaction and orbital bases.
-        orbital = _orbital_config(
-            cfg,
-            info["orbital_core"],
-            info.get("orbital_degree", cfg.wide.degree),
-            info.get("orbital_trunk", cfg.run.architecture.stages[0]),
+    raw = f["metadata_json"]
+    if raw.shape != (raw.size,) or raw.dtype != np.uint8:
+        raise ValueError("invalid spin-orbit checkpoint metadata")
+    info = json.loads(raw.tobytes())
+    if (
+        info.get("format") != expected_format
+        or info.get("schema_version") != 1
+        or info.get("orbital_sensor_format") != pn_sensor_branch.FORMAT
+    ):
+        raise ValueError("unrecognized spin-orbit checkpoint")
+    n = info["stage_count"]
+    if (
+        type(n) is not int
+        or not 1 <= n <= cfg.stage_count + 1
+        or len(info["history"]) != n
+        or not all(
+            pn_model._digest(info.get(k), 64)
+            for k in ("orbital_checkpoint_sha256", "isolated_checkpoint_sha256")
         )
-        rank = pn_sensor_branch.Settings(**info["orbital_sensor"]).rank
-        keys = {"metadata_json"}
+        or (n == 1 and info["parent_checkpoint_sha256"] is not None)
+        or (n > 1 and not pn_model._digest(info["parent_checkpoint_sha256"], 64))
+    ):
+        raise ValueError("invalid spin-orbit checkpoint lineage")
+    table = info["identity"]["pn_table"]
+    if not pn_model._digest(table, 64) or info["identity"] != pn_wide_fit.identity(
+        cfg, checkpoint.sha256(cfg.table_path) if for_training else table
+    ):
+        raise ValueError("spin-orbit checkpoint scientific settings differ")
+    # The first packaged stage-one snapshot required matching interaction and orbital bases.
+    orbital = _orbital_config(
+        cfg,
+        info["orbital_core"],
+        info.get("orbital_degree", cfg.wide.degree),
+        info.get("orbital_trunk", cfg.run.architecture.stages[0]),
+    )
+    rank = pn_sensor_branch.Settings(**info["orbital_sensor"]).rank
+    keys = {"metadata_json", *extra_keys}
 
-        def take(prefix):
-            subset = {k.removeprefix(prefix): f[k] for k in f if k.startswith(prefix)}
-            keys.update(prefix + k for k in subset)
-            return subset
+    def take(prefix):
+        subset = {k.removeprefix(prefix): f[k] for k in f if k.startswith(prefix)}
+        keys.update(prefix + k for k in subset)
+        return subset
 
-        isolated = pn_isolated_spin.unpack(take("iso_"))
-        branch, stage = _orbit_arrays(orbital, take("orb_"), take("fourier_"), rank)
-        corrections = [_correction(cfg, i, take(f"c{i}_")) for i in range(n - 1)]
-        if keys != set(f.files):
-            raise ValueError("unexpected spin-orbit checkpoint payload")
-    return Snapshot(isolated, orbital, branch, stage, corrections, info, checkpoint.sha256(path))
+    isolated = pn_isolated_spin.unpack(take("iso_"))
+    branch, stage = _orbit_arrays(orbital, take("orb_"), take("fourier_"), rank)
+    corrections = [_correction(cfg, i, take(f"c{i}_")) for i in range(n - 1)]
+    if keys != set(f.files):
+        raise ValueError("unexpected spin-orbit checkpoint payload")
+
+    return Snapshot(isolated, orbital, branch, stage, corrections, info, digest)
 
 
-def write_next(cfg, parent, new_correction, stage_history, source_checkpoint_sha, path):
+def read(cfg, path, *, for_training=False):
+    """Validate and reload all numeric weights. Evaluation does not need a training table."""
+    config.enable_jax_x64()
+    with np.load(path, allow_pickle=False) as archive:
+        return _read_arrays(cfg, archive, checkpoint.sha256(path), for_training, FORMAT)
+
+
+def _append(cfg, parent, new_correction, stage_history, source_checkpoint_sha):
     if parent.sha256 != source_checkpoint_sha or not pn_model._digest(source_checkpoint_sha, 64):
         raise ValueError("spin-orbit correction parent checksum disagrees")
     idx = len(parent.corrections)
@@ -239,9 +248,11 @@ def write_next(cfg, parent, new_correction, stage_history, source_checkpoint_sha
         "stage_count": idx + 2,
         "history": [*parent.metadata["history"], stage_history],
     }
-    return _save(
-        path, replace(parent, corrections=[*parent.corrections, correction], metadata=info, sha256=None)
-    )
+    return replace(parent, corrections=[*parent.corrections, correction], metadata=info, sha256=None)
+
+
+def write_next(cfg, parent, new_correction, stage_history, source_checkpoint_sha, path):
+    return _save(path, _append(cfg, parent, new_correction, stage_history, source_checkpoint_sha))
 
 
 @lru_cache(maxsize=32)
@@ -348,8 +359,7 @@ def prepare(cfg, parent, row, *, correction_count=None):
     return Prepared(pn_isolated_spin.prepare(cfg, parent.isolated, row), geometry, row, tuple(cores), stages)
 
 
-def load_for_scoring(cfg, path):
-    state = read(cfg, path)
+def _score_record(state):
     pin = state.metadata["identity"]
     info = dict(
         source_provenance={"pn_table_sha256": pin["pn_table"]},
@@ -362,17 +372,23 @@ def load_for_scoring(cfg, path):
     return [state, *state.corrections], info, state.sha256
 
 
+def load_for_scoring(cfg, path):
+    return _score_record(read(cfg, path))
+
+
 def score_functions(cfg, prefix, row):
     field = prepare(cfg, prefix[0], row, correction_count=len(prefix) - 1)
     return field.predict, field.rings
 
 
-def audit_case(cfg, prefix, case, axes):
+def _audit_case(cfg, prefix, case, axes, prepare_field):
     from . import pn_residual_audit
 
-    prior = prepare(cfg, prefix[0], case.inputs, correction_count=0)
+    prior = prepare_field(cfg, prefix[0], case.inputs, correction_count=0)
     state = (
-        prepare(cfg, prefix[0], case.inputs, correction_count=len(prefix) - 1) if len(prefix) > 1 else prior
+        prepare_field(cfg, prefix[0], case.inputs, correction_count=len(prefix) - 1)
+        if len(prefix) > 1
+        else prior
     )
     # The prior contributes one prefix regardless of its internal component count.
     cores = state.cores[1:]
@@ -385,6 +401,10 @@ def audit_case(cfg, prefix, case, axes):
         core=prior,
         extra_cores=cores,
     )
+
+
+def audit_case(cfg, prefix, case, axes):
+    return _audit_case(cfg, prefix, case, axes, prepare)
 
 
 def main(argv=None):

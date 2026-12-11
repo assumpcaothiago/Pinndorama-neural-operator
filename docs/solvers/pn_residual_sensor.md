@@ -64,3 +64,21 @@ The first standalone G22 checkpoint has SHA-256 `57127c0a34b0c7409dd5bd270c5e2c2
 | q=6.78, light spin −0.9 (spin-face row 8) | 4.955e-3 | 1.080e-3 |
 
 At strong-spin A the inner/full discrepancies are 1.587e-3/7.570e-4 at TP60 and 1.618e-3/3.982e-4 at TP72. The TP72 heavy/light bare-mass errors are 2.510e-4 and 1.473e-2. The resolution dependence precludes a 1e-5 accuracy claim. The interaction corrections need to capture the signed-spin response which the isolated-spin prior omits.
+
+## Signed spin–momentum prior
+
+G23 adds the trained first-order isolated response to the cross product of each puncture’s linear momentum and spin. The signed response, its Cartesian Laplacian, its Robin trace and both focal values become part of the frozen prefix for every subsequent interaction correction. The companion-background scaling and heavy/light ordering match the isolated spin term.
+
+Supply the accepted first G22 checkpoint as `source` and the trained isolated boost checkpoint as `boost`. The bootstrap checks that the boost was trained on exactly the isolated-spin checkpoint embedded in `source`.
+
+```bash
+cfg=configs/punctures_3d/G23_wide_signed_spin_orbit.toml
+python -m pinndorama.solvers.punctures_3d.pn_signed_spin_orbit \
+  --config "$cfg" --source-config configs/punctures_3d/G22_wide_spin_orbit_interactions.toml \
+  --source-checkpoint "$source" --boost-checkpoint "$boost" \
+  --output "$run/checkpoint_stage_01.npz"
+```
+
+The standard native evaluator, TwoPunctures scorer and independent panel scorer use the same interfaces as G22. A fresh query supplies q and the two signed spins. The boost uses the embedded momentum head at the actual signed spins. The orbital field uses that same q at zero spins. Every physical equation and reference uses the original NRPyPN momenta. Across the 283 training and 192 independent panel inputs, substituting the exact momenta into the boost changed the combined field by at most 1.96e-7 in relative norm on 123 probes and either predicted bare mass by at most 5.63e-10.
+
+The signed first-stage snapshot `9cfa33bfdb91f649519396fb1c2834979ed900261b7f8febbff203631de88d1a` yields equation-panel RMS 0.03112 and 0.03255. Compared with G22, its TP48 inner field error decreases on each of the five open inputs with nonzero spins. Its q=10 A error is 0.001255 inside r<15 at TP48, 0.0006131 at TP60 and 0.0003325 at TP72. The signed contribution changes the full-domain errors little. A remaining task for trained interaction stages is to recover the spin-dependent far field and both bare masses.
