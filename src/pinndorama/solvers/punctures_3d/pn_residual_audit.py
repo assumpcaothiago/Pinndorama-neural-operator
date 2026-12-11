@@ -144,7 +144,8 @@ def _measure_effective(cfg, effective, case, axes, direct, *, core=None):
             raise ValueError(f"invalid equation norm at prefix {n}")
         rows.append(dict(prefix=n, combined=combined, interior=interior, robin=boundary,
                          combined_over_zero=combined/rows[0]["combined"] if n else 1.,
-                         min_psi=float(np.min(psi)), focus=focus.tolist(), bare=bare.tolist(),
+                         min_psi=float(np.min(psi)), min_u=float(np.min(u)), max_u=float(np.max(u)),
+                         focus=focus.tolist(), bare=bare.tolist(),
                          source_check_relative=float(source_difference),
                          interior_distribution=_interior_distribution(weighted, greens, case.targets)))
 

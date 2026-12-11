@@ -326,3 +326,17 @@ python -m pinndorama.reproducibility.evaluate punctures-3d \
 ```
 
 For a partial allocation, pass `--resume-checkpoint "$run/wide_output/checkpoint_partial.npz"` to the same training command. This archive contains the accepted prefix and the completed proposals of the active stage. For a per-stage accuracy comparison, select `checkpoint_stage_NN.npz`. The files ending in `_proposals.npz` are training archives.
+
+The independent physics validation panel contains 32 interior binaries and 32 binaries on each mass-ratio face. PCG64 seed 150940 generates distinct Latin hypercubes in log mass ratio and signed spins. Preparation verifies that all 96 inputs are disjoint from the training inputs and the TwoPunctures query table. The panel can be reused for G16 at the same separation and parameter bounds.
+
+```bash
+python -m pinndorama.solvers.punctures_3d.pn_validation_panel prepare \
+  --config "$cfg" --nrpypn-checkout "$pn_checkout" --exclude-pn-table "$run/pn_eval.json" \
+  --output "$run/pn_validation96.json"
+python -m pinndorama.solvers.punctures_3d.pn_validation_panel score \
+  --config "$cfg" --checkpoint "$run/wide_output/checkpoint_final.npz" \
+  --panel-table "$run/pn_validation96.json" --exclude-pn-table "$run/pn_eval.json" \
+  --output "$run/wide_panel_score.json"
+```
+
+The score measures each saved prefix on the shifted 83 × 73 × 43 native grid. It reports the distribution of the nonlinear residual relative to the zero field, both bare masses, the minimum conformal factor, and extrema of the regular field. TwoPunctures field accuracy is measured separately.
