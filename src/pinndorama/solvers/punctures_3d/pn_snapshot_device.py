@@ -38,7 +38,7 @@ def fit(matrix, targets, rows=None, values=None):
     return result/scale[:, None]
 
 
-def train(cfg, cases, spec, modes, x, t, slopes, offsets, coordinate_map=None):
+def train(cfg, cases, spec, modes, x, t, slopes, offsets, coordinate_map=None, *, corrector=None):
     c = [branch.corner(cases, q) for q in (1., 10.)]
     samples = [student._samples(cfg, case, branch.UnitRawField(), False, cfg.core.grid_stage-1) for case in c]
     scales = patch.chart_scales(cfg, c[0], "stock")
@@ -66,7 +66,8 @@ def train(cfg, cases, spec, modes, x, t, slopes, offsets, coordinate_map=None):
             designs.append(w*mat[:n])
             rhs.append(w*vals[:n])
         start = perf_counter()
-        answer = np.asarray(fit(jnp.concatenate(designs), jnp.concatenate(rhs), *limits))
+        matrix, target = jnp.concatenate(designs), jnp.concatenate(rhs)
+        answer = np.asarray(fit(matrix, target, *limits) if corrector is None else corrector(m, matrix, target, limits))
         if not np.isfinite(answer).all():
             raise FloatingPointError("invalid constrained three-patch solution")
         weights[f"m{m}"] = answer.reshape(len(answer), 1 if m == 0 else 2, len(modes))

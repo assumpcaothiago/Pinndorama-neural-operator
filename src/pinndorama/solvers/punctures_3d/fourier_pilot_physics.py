@@ -23,17 +23,22 @@ def _robin_modes(interp, ops):
             + ops["rob_cf"][:, None] * interp.modes(x, t))
 
 
-def _correction_field_operator(interp, ops, phi):
+def _correction_operator_modes(interp, ops):
     x, t = ops["xx0"], ops["xx1"]
     raw = interp.modes(x, t)
-    harmonics = real_harmonics(phi, interp.m_max)
     wavenumber = (np.arange(raw.shape[1]) + 1) // 2
     linear = ((ops["k_f"][:, None] - ops["k22"][:, None] * wavenumber**2) * raw
               + ops["k00"][:, None] * interp.modes(x, t, dx=2)
               + ops["k0"][:, None] * interp.modes(x, t, dx=1)
               + ops["k11"][:, None] * interp.modes(x, t, dy=2)
               + ops["k1"][:, None] * interp.modes(x, t, dy=1))
-    return (raw * ops["inv_s"][:, None]) @ harmonics, linear @ harmonics
+    return raw * ops["inv_s"][:, None], linear
+
+
+def _correction_field_operator(interp, ops, phi):
+    field, linear = _correction_operator_modes(interp, ops)
+    harmonics = real_harmonics(phi, interp.m_max)
+    return field @ harmonics, linear @ harmonics
 
 
 def _surface_increment(interp, geometry, xx0, xx1, phi, radius, weights):
