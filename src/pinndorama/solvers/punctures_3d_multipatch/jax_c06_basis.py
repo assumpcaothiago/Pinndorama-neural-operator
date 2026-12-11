@@ -149,6 +149,12 @@ def _constants(geometry, physics):
 
 def _geometry_features(params, xyz, geometry, physics, k_max, m_max):
     lengths, widths, units, centers = map(jnp.asarray, _constants(geometry, physics))
+    partition = jax_operator.partition_weights(xyz, geometry, physics.zPunc)
+    return geometry_features(params, xyz, lengths, widths, units, centers, partition, k_max, m_max)
+
+
+def geometry_features(params, xyz, lengths, widths, units, centers, partition, k_max, m_max, *, lift_lengths=None):
+    """Build the smooth shared-azimuth trunk with per-binary numerical chart scales."""
     x, y, z = xyz
     dz = z - centers
     r2 = x * x + y * y + dz * dz
@@ -171,8 +177,9 @@ def _geometry_features(params, xyz, geometry, physics, k_max, m_max):
         azimuth[m, "sin"] = imag
     reciprocal = lengths * inv
     # Retain the two-center radial gate from the preceding neural experiments.
-    lift = jnp.mean(reciprocal[:2]) * jnp.sqrt((1 + xyz @ xyz) / (1 + physics.zPunc**2))
-    weight = jax_operator.partition_weights(xyz, geometry, physics.zPunc) * lift
+    lift_factors = reciprocal[:2] if lift_lengths is None else lift_lengths * jax.lax.rsqrt(lift_lengths**2 + r2[:2])
+    lift = jnp.mean(lift_factors) * jnp.sqrt((1 + xyz @ xyz) / (1 + centers[0]**2))
+    weight = partition * lift
     return radial, jnp.stack(polar, axis=1), azimuth, reciprocal, weight
 
 

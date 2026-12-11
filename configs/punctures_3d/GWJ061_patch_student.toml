@@ -1,0 +1,8 @@
+seed = 150961
+n_core = 8
+n_outer = 10
+m_max = 10
+k_full = 4
+k_max = 10
+core_max = 0.22
+omega = 36.0

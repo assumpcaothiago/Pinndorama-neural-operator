@@ -152,6 +152,7 @@ def main(argv=None):
     parser.add_argument("--case-index", type=int, required=True)
     parser.add_argument("--fourier-stages", type=int, default=1)
     parser.add_argument("--core-grid-stage", type=int, choices=(1, 2, 3, 4))
+    parser.add_argument("--fourier-grid-stage", type=int, choices=(1, 2, 3, 4), default=1)
     args = parser.parse_args(argv)
     cfg = pn_model.load_config(args.config)
     parent = pn_signed_spin_orbit.read(cfg, args.checkpoint, for_training=True)
@@ -184,8 +185,8 @@ def main(argv=None):
                 _subtract_core(s, weights)
             correction = {}
         else:
-            if i == 1 and core_grid != 1:
-                samples = [_samples(cfg, case, teacher, shifted) for shifted in (False, True)]
+            if i == 1 and core_grid != args.fourier_grid_stage:
+                samples = [_samples(cfg, case, teacher, shifted, args.fourier_grid_stage-1) for shifted in (False, True)]
                 initial = [_norms(s) for s in samples]
                 for s in samples:
                     _subtract_core(s, core_weights)
@@ -195,6 +196,7 @@ def main(argv=None):
         head[0] = weights
         correction.update(head=head, eps=np.asarray(1.))
         history = dict(stage=i+2, single_case_inputs=case.inputs, teacher_sha256=teacher_sha, core_grid_stage=core_grid,
+                       fourier_grid_stage=args.fourier_grid_stage,
                        loss="relative_volume_correction_field_four_regions_two_foci_outer_monopole",
                        direction_relative_errors=_report(samples, initial))
         path = args.output_dir/f"single_case_stage_{i+2:02}.npz"
