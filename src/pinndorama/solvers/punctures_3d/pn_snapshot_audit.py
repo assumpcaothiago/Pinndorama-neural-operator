@@ -32,6 +32,7 @@ def cylindrical_ops(raw, rz, harmonic):
 
 
 def spatial(net, cfg, case, grid, extra_stage=None):
+    stages = extra_stage if isinstance(extra_stage, tuple) else (() if extra_stage is None else (extra_stage,))
     scales = patch.chart_scales(cfg, case, "stock")
     template = patch._template(net.spec)
     params = {**template, "c06_w": net.slopes, "c06_b": net.offsets}
@@ -42,8 +43,8 @@ def spatial(net, cfg, case, grid, extra_stage=None):
         f = patch._features(params, xyz, scales, nk, net.spec.m_max)
         value = jnp.concatenate([jnp.tensordot(patch.basis._columns(params, m, "cos", f, 1.), jnp.asarray(w),
                                               axes=1) for m, w in enumerate(net.modes)])
-        if extra_stage is not None:
-            delta = extra_stage.raw(xyz, scales)
+        for stage in stages:
+            delta = stage.raw(xyz, scales)
             value = value.at[:delta.shape[0]].add(delta)
         return value
     kernel = jax.jit(jax.vmap(lambda rz: cylindrical_ops(raw, rz, harmonic)))
@@ -117,6 +118,7 @@ def main(argv=None):
                 "excluded-table", "output-dir"):
         p.add_argument("--"+key, type=Path, required=True)
     p.add_argument("--overlap-stage", type=Path)
+    p.add_argument("--exterior-stage", type=Path)
     p.add_argument("--amplitude-stage", type=Path)
     args = p.parse_args(argv)
     cfg = pn_model.load_config(args.config)
@@ -125,11 +127,15 @@ def main(argv=None):
     heads, _ = sensors.read(args.sensor_head, cfg, parent, args.decoder)
     provenance = dict(parent_sha256=parent.sha256, decoder_sha256=checkpoint.sha256(args.decoder),
                       sensor_head_sha256=checkpoint.sha256(args.sensor_head))
-    extra_stage = None
+    stages = []
     if args.overlap_stage is not None:
         from . import pn_snapshot_overlap
-        extra_stage = pn_snapshot_overlap.load(cfg, parent, args.decoder, args.sensor_head, args.overlap_stage)
+        stages.append(pn_snapshot_overlap.load(cfg, parent, args.decoder, args.sensor_head, args.overlap_stage))
         provenance["overlap_sha256"] = checkpoint.sha256(args.overlap_stage)
+    if args.exterior_stage is not None:
+        from . import pn_snapshot_exterior
+        stages.append(pn_snapshot_exterior.load(cfg, parent, args.decoder, args.sensor_head, args.exterior_stage))
+        provenance["exterior_sha256"] = checkpoint.sha256(args.exterior_stage)
     amplitude_stage = None
     if args.amplitude_stage is not None:
         from . import pn_snapshot_amplitudes
@@ -142,15 +148,15 @@ def main(argv=None):
         scores = {}
         for arm, amp in amplitudes(cfg, parent, net, heads, case.inputs, base, amplitude_stage).items():
             prediction = pn_snapshot_patch.prepare_amplitudes(cfg, parent, net, case.inputs, amp, case, base)
-            if extra_stage is not None:
-                prediction = extra_stage.prepare(prediction, amp)
+            for stage in stages:
+                prediction = stage.prepare(prediction, amp)
             run, region = pn_inputs.case_configs(cfg.run, base_patch, case, prediction.masses())
             scores[arm] = pn_score._flux(run.geometry, region, prediction.rings)
         atomic_json(args.output_dir/(name+"_flux.json"), dict(provenance=provenance, flux=scores))
     operators = None
     for kind, path in (("mass-ratio", args.mass_ratio_panel), ("spin-faces", args.spin_panel)):
         out, operators = evaluate_panel(cfg, parent, net, heads, path, args.excluded_table, kind,
-                                        operators, extra_stage, amplitude_stage)
+                                        operators, tuple(stages), amplitude_stage)
         atomic_json(args.output_dir/(kind+".json"), dict(provenance=provenance, **out))
         print(kind, out["rms"], flush=True)
 

@@ -1,0 +1,6 @@
+inner_radius = 15.0
+radial_count = 48
+polar_degree = 4
+radial_cells = 256
+polar_nodes = 32
+ridge = 1e-7
