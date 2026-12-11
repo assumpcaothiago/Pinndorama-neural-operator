@@ -28,6 +28,7 @@ class CoreSpec:
     max_iterations: int
     short_widths_over_mass: tuple[float, ...] = ()
     reference_target_mass_ratio: float | None = None
+    sample_horizon: bool = False
 
     @property
     def size(self):
@@ -52,8 +53,8 @@ def load_config(path):
         raise ValueError("unexpected core axis or multipole layout")
     extra, qref = (), None
     if version == 2:
-        if raw["dipole_axes"] != ["x", "z"] or raw["sampling"] != "mass_scaled":
-            raise ValueError("schema 2 requires orbital-plane x,z dipoles and mass-scaled sampling")
+        if raw["dipole_axes"] != ["x", "z"] or raw["sampling"] not in ("mass_scaled", "single_hole_horizon"):
+            raise ValueError("expected orbital-plane x,z dipoles and an explicit puncture sampling rule")
         widths = raw["short_widths_over_target_mass"]
         if (not isinstance(widths, list) or not widths or any(type(w) not in (int, float) for w in widths)
                 or not np.isfinite(widths).all() or min(widths) <= 0 or np.any(np.diff(widths) <= 0)):
@@ -68,15 +69,32 @@ def load_config(path):
     for key in ("width_count", "grid_stage", "max_iterations"):
         if type(raw[key]) is not int or raw[key] < 1:
             raise ValueError(f"{key} must be a positive integer")
-    return CoreSpec(tuple(np.geomspace(lo, hi, raw["width_count"])), raw["grid_stage"], raw["max_iterations"], extra, qref)
+    return CoreSpec(tuple(np.geomspace(lo, hi, raw["width_count"])), raw["grid_stage"],
+                    raw["max_iterations"], extra, qref, raw.get("sampling") == "single_hole_horizon")
+
+
+def single_hole_horizon_radius(mass, chi):
+    """Usual quasi-isotropic Kerr horizon radius, used solely as a radial sampling scale."""
+    if not np.isfinite(mass) or mass <= 0 or not abs(chi) < 1:
+        raise ValueError("single-hole horizon sampling requires positive finite mass and |spin| < 1")
+    return .5*mass*np.sqrt((1-abs(chi))*(1+abs(chi)))
 
 
 def sampling_patch(spec, patch, case):
     """Apply the core configuration's three-patch sampling rule to this binary."""
     if spec.reference_target_mass_ratio is None:
         return patch
-    from . import pn_spatial_control
-    return pn_spatial_control.sampling_patch(patch, case, spec.reference_target_mass_ratio, "mass_scaled")
+    from . import global_sampling, pn_spatial_control
+    scaled = pn_spatial_control.sampling_patch(patch, case, spec.reference_target_mass_ratio, "mass_scaled")
+    if not spec.sample_horizon:
+        return scaled
+    # NRPyPN inputs list the light spin first, while the positive-z chart is heavy.
+    heavy, light = case.targets
+    return global_sampling.HorizonSampling(
+        scaled.geometry, scaled.physics, scaled.loss,
+        (heavy, single_hole_horizon_radius(heavy, case.inputs[7])),
+        (light, single_hole_horizon_radius(light, case.inputs[4])),
+    )
 
 
 def _radii(x0, x1, separation, geometry):

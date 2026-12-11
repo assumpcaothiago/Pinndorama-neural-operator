@@ -293,6 +293,24 @@ def midpoint_periodic_1d(centers: np.ndarray, lo: float, hi: float) -> np.ndarra
     )
 
 
+def focus_inner_shells(radial, mass, horizon_radius):
+    """Move M/2 to the estimated horizon and join the original map smoothly at M."""
+    if not 0 < horizon_radius <= mass/2 or not math.isfinite(mass):
+        raise ValueError("expected a positive finite mass and a horizon radius up to half that mass")
+    r, dr, d2r, center_factor = radial
+    k = 2*horizon_radius/mass
+    if k == 1:
+        return radial
+    # Quintic smoothstep gives zero first and second derivatives at both joins.
+    t = np.clip(2*r/mass - 1, 0., 1.)
+    scale = np.where(r >= mass, 1., k + (1-k)*t**3*(10 - 15*t + 6*t*t))
+    ds = (1-k)*(2/mass)*30*t**2*(1-t)**2
+    d2s = (1-k)*(2/mass)**2*60*t*(1-t)*(1-2*t)
+    first = scale + r*ds
+    second = 2*ds + r*d2s
+    return r*scale, dr*first, d2r*first + dr**2*second, center_factor/(scale*first)
+
+
 def build_patch_meridian_grid(
     patch: str,
     n_s: int,
@@ -304,6 +322,7 @@ def build_patch_meridian_grid(
     *,
     shifted: bool = False,
     sampling_width: float | None = None,
+    inner_horizon: tuple[float, float] | None = None,
 ) -> dict[str, Any]:
     """Build 2D meridian coordinates, Jacobians, and chart-independent row weights."""
 
@@ -327,9 +346,14 @@ def build_patch_meridian_grid(
     else:
         raise ValueError(f"unknown patch name: {patch!r}")
 
-    r_1d, dr_1d, d2r_1d, s_over_r_dr_1d = sinh_map_r_and_derivs(
+    radial = sinh_map_r_and_derivs(
         s_1d, length=length, width=width if sampling_width is None else sampling_width
     )
+    if inner_horizon is not None:
+        if patch == "ext" or inner_horizon[0] >= length:
+            raise ValueError("inner horizon sampling requires a puncture ball extending beyond one mass")
+        radial = focus_inner_shells(radial, *inner_horizon)
+    r_1d, dr_1d, d2r_1d, s_over_r_dr_1d = radial
     sin_1d = np.sin(th_1d)
     cos_1d = np.cos(th_1d)
 

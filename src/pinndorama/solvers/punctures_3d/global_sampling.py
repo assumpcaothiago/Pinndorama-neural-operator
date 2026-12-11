@@ -3,11 +3,23 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 
 from ..punctures_3d_multipatch import coordinates as patch_coordinates
+from ..punctures_3d_multipatch import config as patch_settings
 from . import multistage, operator
+
+
+@dataclass(frozen=True)
+class HorizonSampling:
+    """Per-binary spherical quadrature, including (target mass, horizon proxy) on each ball."""
+    geometry: patch_settings.Geometry
+    physics: patch_settings.Physics
+    loss: patch_settings.LossConfig
+    heavy: tuple[float, float]
+    light: tuple[float, float]
 
 
 def native_meridian(rho, z, geometry):
@@ -66,9 +78,12 @@ def build_global_patch_grid(run, stage_spec, patch_config, counts, *, shifted=Fa
         raise ValueError("both sampling balls must be interior to the global boundary")
 
     coords, volumes, active = [], [], []
+    horizons = ({"ball_0": patch_config.heavy, "ball_1": patch_config.light}
+                if isinstance(patch_config, HorizonSampling) else {})
     for chart, nr, nt in (("ball_0", br, bt), ("ball_1", br, bt), ("ext", er, et)):
         patch = patch_coordinates.build_patch_meridian_grid(
-            chart, nr, nt, nphi, g, z_punc, patch_config.loss, shifted=shifted
+            chart, nr, nt, nphi, g, z_punc, patch_config.loss, shifted=shifted,
+            inner_horizon=horizons.get(chart),
         )
         rho, z = patch["pu"]["rho"], patch["pu"]["z"]
         volume = patch["p_coverage"] * patch["J"] * patch["dxi"]
