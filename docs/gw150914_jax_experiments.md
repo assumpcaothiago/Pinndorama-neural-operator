@@ -1743,6 +1743,19 @@ At signed-trainer revision `cea1dcd` all 60 focused PN-family tests passed in 68
 
 **Full G23 H100 launch.** Slurm job `49988454` began on 11 December after the G22 job exited successfully. The handoff checked both local forward checkpoints against the G22 parent chain and every remote node hash. The signed run uses one H100 for both stages, the same 283 input rows, original and shifted grids, unsigned control schedule and six open field checks. The independent 96-case equation panels and all seven field regions are scored from the saved stage weights. The two final test binaries remain sealed.
 
+**Signed G23 H100 outcome.** Job `49988454` finished in 52 min 13 s. Both shared additive corrections accepted unit amplitude across the 283 training inputs. The original/shifted equation RMS ratios relative to each stage's own parent were .40040/.40105 at stage two and .79592/.80117 at stage three. The latter raised the individual shifted residual for 17 of 283 inputs. Retain stage one as the frozen comparator for GWJ-068. The later signed stages improve some binaries and worsen others.
+
+| Binary and reference | Stage 2 inner / full | Stage 2 heavy / light bare | Stage 3 inner / full | Stage 3 heavy / light bare |
+|---|---:|---:|---:|---:|
+| q=4 TP60 | 0.0004411 / 0.0005163 | 1.485e-05 / 3.181e-05 | 0.0003294 / 0.0003557 | 8.298e-05 / 5.76e-05 |
+| Weak q=10 TP48 | 0.003682 / 0.004532 | 1.316e-06 / 1.565e-05 | 0.002657 / 0.002249 | 3.686e-05 / 0.0001367 |
+| Same-sign face TP48 | 0.001109 / 0.000711 | 0.0003228 / 0.001242 | 0.004773 / 0.005305 | 0.0008534 / 0.002423 |
+| Strong A TP84 | 0.0005 / 0.000278 | 0.0004351 / 0.002007 | 0.0008723 / 0.0009112 | 0.001804 / 0.003689 |
+| Strong B TP60 | 0.0003478 / 0.000163 | 0.0002229 / 0.005397 | 0.001268 / 0.001448 | 0.0006019 / 0.003599 |
+| Equal nonspinning TP48 | 0.0001891 / 0.0001727 | 1.657e-06 / 9.879e-07 | 0.000106 / 8.857e-05 | 8.881e-06 / 1.613e-06 |
+
+The saved stage-two and stage-three SHA-256 values are `1d2d166f7177de39590b93d03abea0b6dafb7ac54a51437a57a65175f41770be` and `24f227c52dc877d5f5c835fcc32ab3cc57a05f786417fb6be82e0e1800d18ba5`. The final weights match stage three byte for byte. Both nonlinear panels, core and overlap errors, near-exterior errors, flux, timings and matched unsigned controls are under `runs/gwj/GWJ-038/h100_g23/`. Strong A/B and equal mass are training anchors. The three other listed binaries are outside the training design.
+
 ### GWJ-057B, quadratic momentum response at fixed isolated ADM mass
 
 Freeze G23. Train a reusable isolated response quadratic in the linear momentum using only the differentiated Hamiltonian. At each hole subtract the zero-spin boosted response evaluated at the same physical momentum, target mass and companion background. Both columns are evaluated in their own unperturbed bare-mass units. In the local spin frame the squared-momentum source and the terms from the signed first derivative require the azimuthal mean and `cos(2φ)`. The fit uses even angular degrees through twelve and the full compact radial half-line. Adding radial `r⁻³ log r` tails resolves the degree-two resonance of the unboosted momentum source. The unit physical amplitude was fixed before opening any binary reference.
