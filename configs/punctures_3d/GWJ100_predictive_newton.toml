@@ -1,0 +1,26 @@
+identity_spin = 0.9
+endpoint_power = 8
+m_max = 10
+azimuth_count = 40
+meridional_counts = [640]
+newton_steps = 3
+power = 3.44
+cheap_power = 2.5
+field_and_mass_tolerance = 1e-5
+minimum_improvement = 2.0
+audit_shape = [117, 113, 37]
+audit_offsets = [0.37, 0.68, 0.19]
+evaluation_shape = [256, 256, 64]
+radius = 1e6
+
+[case.strong_a]
+table = "pn_eval.json"
+index = 2
+reference = "cornerA96_tol1e9"
+refined_reference = "cornerA108_tol1e9"
+
+[case.same_sign_face]
+table = "pn_spin_faces96.json"
+index = 8
+reference = "openface8_72"
+refined_reference = "openface8_84"

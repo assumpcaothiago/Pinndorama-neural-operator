@@ -102,8 +102,8 @@ def initial_state(cfg, state, case, shape, *, meridional_axes=None, prepared=Non
 
 def native_steps(initial, m_max, count, *, mode_matrix=_raw_mode_matrix):
     """Yield cumulative raw fields using successive exact actions of the same discrete stencil."""
-    if count not in (1, 2):
-        raise ValueError("expected one or two native Newton steps")
+    if count not in (1, 2, 3):
+        raise ValueError("expected one, two or three native Newton steps")
     total_raw = None
     current = initial
     for step in range(count):
