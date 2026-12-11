@@ -11,10 +11,12 @@
 #include <string.h>
 
 extern void TP_solve(ID_persist_struct *par);
-extern int tp_solve_target_masses(ID_persist_struct *par, int mass_maxit, int accelerate, int outer_secant);
+extern int tp_solve_target_masses(ID_persist_struct *par, int mass_maxit, int accelerate,
+                                  int outer_secant, const REAL *initial_values);
 
 typedef struct {
   const char *output_path;
+  const char *initial_tp_binary;
   double bare_mass_0;
   double bare_mass_1;
   double target0, target1, adm_tol;
@@ -68,6 +70,7 @@ static void print_usage(FILE *stream, const char *program) {
           "  --adm-maxit INT      Maximum bare-mass updates in target mode (default 40)\n"
           "  --adm-anderson       Try safeguarded field extrapolation during target-mass iteration\n"
           "  --adm-secant         Update target masses by a two-mass outer secant on converged fields\n"
+          "  --initial-tp-binary FILE  Continue an independent target solve from same-physics TP coefficients\n"
           "  --quiet              Suppress TwoPunctures Newton/BiCGSTAB log output\n"
           "  -h, --help           Show this help message and exit\n",
           program);
@@ -140,6 +143,9 @@ static int parse_cli(const int argc, const char *argv[], solver_cli_options *opt
     if (strcmp(arg, "--output") == 0) {
       opts->output_path = val;
       opts->has_output = true;
+    } else if (strcmp(arg, "--initial-tp-binary") == 0) {
+      opts->initial_tp_binary = val;
+      opts->has_adm_option = true;
     } else if (strcmp(arg, "--bare-mass-0") == 0) {
       if (parse_double_arg(arg, val, &opts->bare_mass_0) != 0)
         return -1;
@@ -351,10 +357,37 @@ int main(const int argc, const char *argv[]) {
       par.Newton_maxit = 0;
     }
     TP_solve(&par);
-  } else if (tp_solve_target_masses(&par, opts.adm_maxit, opts.adm_anderson, opts.adm_secant) != 0) {
-    free_derivs(&par.v, ntotal);
-    free_derivs(&par.cf_v, ntotal);
-    return 1;
+  } else {
+    double *initial_values = NULL;
+    if (opts.initial_tp_binary) {
+      tp_binary_header previous;
+      double *coeffs = NULL;
+      if (!strcmp(opts.output_path, opts.initial_tp_binary) ||
+          tp_read_binary(opts.initial_tp_binary, &previous, &coeffs) != 0) return 1;
+      const double previous_vectors[] = {previous.P0_x, previous.P0_y, previous.P0_z, previous.P1_x, previous.P1_y, previous.P1_z,
+                                         previous.S0_x, previous.S0_y, previous.S0_z, previous.S1_x, previous.S1_y, previous.S1_z};
+      const double *vectors[] = {opts.P0, opts.P1, opts.S0, opts.S1};
+      bool same = previous.zPunc == opts.zPunc && previous.residual_inf <= previous.newton_tol &&
+                  previous.bare_mass_0 > 0. && previous.bare_mass_1 > 0. &&
+                  fabs(previous.mp_adm - opts.target0) <= opts.adm_tol &&
+                  fabs(previous.mm_adm - opts.target1) <= opts.adm_tol;
+      for (int j = 0; j < 12; j++) same = same && previous_vectors[j] == vectors[j / 3][j % 3];
+      if (same) initial_values = tp_refined_collocation(&previous, coeffs, n1, n2, n3);
+      free(coeffs);
+      if (!initial_values) {
+        fprintf(stderr, "TP continuation requires matching physics, converged targets and nondecreasing resolution.\n");
+        return 1;
+      }
+      par.mp = par.par_m_plus = previous.bare_mass_0;
+      par.mm = par.par_m_minus = previous.bare_mass_1;
+    }
+    int failed = tp_solve_target_masses(&par, opts.adm_maxit, opts.adm_anderson, opts.adm_secant, initial_values);
+    free(initial_values);
+    if (failed) {
+      free_derivs(&par.v, ntotal);
+      free_derivs(&par.cf_v, ntotal);
+      return 1;
+    }
   }
 
   /* Measure final spectral residual directly after TP_solve. */

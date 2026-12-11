@@ -93,6 +93,18 @@ Masses and errors are normalized by their respective targets. Individual
 updates are limited to half the current mass. It begins at the same cold
 initial field and target masses, and checks the same final tolerances.
 
+For resolution studies, `--initial-tp-binary FILE` initializes a target
+solve from an independently converged TwoPunctures binary for the same
+separation, momenta, spins and target ADM masses. Each resolution may stay
+fixed or increase. The driver zero-pads the Chebyshev and real Fourier
+coefficients of the compactified field, adjusts the Fourier Nyquist weight,
+and applies the native inverse transforms on the requested grid. It starts
+with the parent bare masses and solves the full fine-grid coupled equations.
+When using `pinndorama.reproducibility.pn_reference`, also pass
+`--initial-tp-reference FILE` for the parent sidecar. This authenticates
+the PN case and parent target report and records the parent file digests in
+the new target report. Use distinct input and output paths.
+
 Because Chebyshev second-derivative float64 roundoff scales as $\mathcal{O}(N^2 \epsilon_{\mathrm{mach}})$
 and floors `||F(v)||_inf` near `1e-14`–`1e-13` for $N \ge 48$, `--newton-tol`
 defaults to `1e-12`. `tp_reader` uses the exact same CLI and `# x y z uu` output

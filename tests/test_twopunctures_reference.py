@@ -245,6 +245,25 @@ def test_target_adm_mass_mode_and_pn_provenance(tmp_path, monkeypatch):
             np.testing.assert_allclose(fast["bare_masses"], record["bare_masses"], atol=5e-10, rtol=0.)
             np.testing.assert_allclose(evaluate_tpspec01_cancellation_free(accelerated, points), u_target,
                                        rtol=5e-9, atol=3e-10)
+        transfer_check = tmp_path / "check_transfer"
+        subprocess.run([shutil.which("cc") or "gcc", "-I", str(build), str(Path(__file__).with_name("twopunctures_refinement_check.c")),
+                        str(build/"TP_refine.o"), str(build/"TwoPunctures/TP_utilities.o"), "-lm",
+                        "-o", str(transfer_check)], check=True)
+        subprocess.run([str(transfer_check)], check=True)
+        init = dict(initial_tp_binary=spectral, initial_tp_reference=sidecar)
+        fields, masses = [], []
+        for mode in ("cold", "continued"):
+            path = tmp_path / f"fine_{mode}.bin"
+            _, info = pn_reference.generate(cfg, pn_table=table, case_index=0, tp_solver=build/"tp_solver",
+                                            output=path, reference_output=path.with_suffix(".toml"),
+                                            npoints=(10, 12, 8), newton_tol=2e-10, adm_tol=2e-10, quiet=True,
+                                            **(init if mode == "continued" else {}))
+            masses.append(info["bare_masses"])
+            fields.append(evaluate_tpspec01_cancellation_free(path, points))
+        assert info["tp_continuation"]["tp_binary_sha256"] == tp.binary_sha256
+        np.testing.assert_allclose(fields[0], fields[1], atol=4e-10, rtol=5e-9)
+        np.testing.assert_allclose(masses[0], masses[1], atol=5e-10, rtol=0.)
+        assert subprocess.run([*cmd, "--initial-tp-binary", str(spectral)]).returncode != 0
         hdr = load_tp_binary_header(fixed)
         np.testing.assert_allclose((hdr.mp_adm, hdr.mm_adm), case.targets, rtol=0., atol=1e-9)
         record["target_adm_masses"][0] += 1e-4

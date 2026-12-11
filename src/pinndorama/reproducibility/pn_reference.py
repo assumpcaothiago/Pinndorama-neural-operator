@@ -10,7 +10,7 @@ from time import perf_counter
 from ..solvers.punctures_3d import pn_inputs, pn_model
 from .compare import atomic_json
 from .reference import sha256_file
-from .twopunctures import assert_same_tp_physics, write_tp_reference_metadata
+from .twopunctures import assert_same_tp_physics, load_tp_reference_metadata, write_tp_reference_metadata
 
 
 def _case_physics(tp, case, adm_tol):
@@ -45,8 +45,9 @@ def authenticate_target(tp, case, *, pn_table, report, expected_revision):
 
 
 def generate(cfg, *, pn_table, case_index, tp_solver, output, reference_output, npoints,
-             newton_tol, adm_tol, newton_maxit=25, adm_maxit=40, quiet=False, adm_anderson=False, adm_secant=False):
-    """Use the TP spectral Newton solve, starting at zero field and the two target masses."""
+             newton_tol, adm_tol, newton_maxit=25, adm_maxit=40, quiet=False, adm_anderson=False, adm_secant=False,
+             initial_tp_binary=None, initial_tp_reference=None):
+    """Run an independent TP solve from zero or a matching authenticated TP spectrum."""
     rows, provenance = pn_inputs.load_table(pn_table)
     if provenance["nrpypn_revision"] != cfg.nrpypn_revision:
         raise ValueError("PN momenta came from a different NRPyPN revision")
@@ -77,6 +78,21 @@ def generate(cfg, *, pn_table, case_index, tp_solver, output, reference_output, 
         cmd.append("--adm-anderson")
     if adm_secant:
         cmd.append("--adm-secant")
+    continuation = None
+    if initial_tp_binary is not None or initial_tp_reference is not None:
+        if initial_tp_binary is None or initial_tp_reference is None:
+            raise ValueError("supply both initial TP binary and initial TP reference for continuation")
+        initial = Path(initial_tp_binary).expanduser().resolve()
+        initial_sidecar = Path(initial_tp_reference).expanduser().resolve()
+        initial_report = initial.with_suffix(".pn_target.json")
+        if {initial, initial_sidecar, initial_report} & {binary, sidecar, report}:
+            raise ValueError("continuation outputs must be distinct from their source")
+        parent = load_tp_reference_metadata(initial_sidecar, initial)
+        parent_record = authenticate_target(parent, case, pn_table=pn_table, report=initial_report,
+                                            expected_revision=cfg.nrpypn_revision)
+        continuation = dict(tp_binary_sha256=parent.binary_sha256, tp_sidecar_sha256=sha256_file(initial_sidecar),
+                            tp_target_report_sha256=sha256_file(initial_report), bare_masses=parent_record["bare_masses"])
+        cmd.extend(["--initial-tp-binary", str(initial)])
     start = perf_counter()
     subprocess.run(cmd, check=True)
     seconds = perf_counter() - start
@@ -88,6 +104,8 @@ def generate(cfg, *, pn_table, case_index, tp_solver, output, reference_output, 
                 adm_tol=adm_tol, p_t=case.p_t, p_r=case.p_r, tp_binary_sha256=tp.binary_sha256,
                 tp_sidecar_sha256=sha256_file(sidecar), tp_solver_sha256=sha256_file(exe),
                 tp_solve_seconds=seconds, command=cmd)
+    if continuation is not None:
+        item["tp_continuation"] = continuation
     atomic_json(report, item)
     return tp, item
 
@@ -104,6 +122,8 @@ def main(argv=None):
     parser.add_argument("--newton-maxit", type=int, default=25)
     parser.add_argument("--adm-maxit", type=int, default=40)
     parser.add_argument("--quiet", action="store_true")
+    parser.add_argument("--initial-tp-binary", type=Path, help="Independent TP spectrum used for grid refinement")
+    parser.add_argument("--initial-tp-reference", type=Path, help="Authenticated metadata for the initial TP spectrum")
     method = parser.add_mutually_exclusive_group()
     method.add_argument("--adm-anderson", action="store_true", help="Use safeguarded Anderson target-mass acceleration")
     method.add_argument("--adm-secant", action="store_true", help="Fit both bare masses with an outer secant on converged fields")
@@ -112,7 +132,8 @@ def main(argv=None):
              tp_solver=args.tp_solver, output=args.output, reference_output=args.reference_output,
              npoints=(args.npoints_A, args.npoints_B, args.npoints_phi), newton_tol=args.newton_tol,
              adm_tol=args.adm_tol, newton_maxit=args.newton_maxit, adm_maxit=args.adm_maxit,
-             quiet=args.quiet, adm_anderson=args.adm_anderson, adm_secant=args.adm_secant)
+             quiet=args.quiet, adm_anderson=args.adm_anderson, adm_secant=args.adm_secant,
+             initial_tp_binary=args.initial_tp_binary, initial_tp_reference=args.initial_tp_reference)
 
 
 if __name__ == "__main__":

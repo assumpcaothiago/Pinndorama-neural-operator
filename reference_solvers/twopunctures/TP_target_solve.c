@@ -1,5 +1,5 @@
 /* Bounded target-ADM iteration using the pinned TwoPunctures Newton and
- * spectral endpoint routines. No field or bare-mass estimate is imported. */
+ * spectral endpoint routines. */
 #include "BHaH_defines.h"
 #include "TP_utilities.h"
 #include "TwoPunctures.h"
@@ -108,7 +108,8 @@ static void update_secant_masses(ID_persist_struct *par, mass_secant *state, int
   par->mm = par->par_m_minus = (x[1] + change1 / scale) * target[1];
 }
 
-int tp_solve_target_masses(ID_persist_struct *par, int mass_maxit, int accelerate, int outer_secant) {
+int tp_solve_target_masses(ID_persist_struct *par, int mass_maxit, int accelerate,
+                           int outer_secant, const REAL *initial_values) {
   const int na = par->npoints_A, nb = par->npoints_B, np = par->npoints_phi;
   const int n = na * nb * np;
   const REAL b = par->par_b, target0 = par->target_M_plus, target1 = par->target_M_minus;
@@ -120,7 +121,8 @@ int tp_solve_target_masses(ID_persist_struct *par, int mass_maxit, int accelerat
   allocate_derivs(&u, n);
   allocate_derivs(&par->v, n);
   allocate_derivs(&par->cf_v, n);
-  for (int j = 0; j < n; j++) par->v.d0[j] = 0.;
+  if (initial_values) memcpy(par->v.d0, initial_values, n * sizeof(REAL));
+  else memset(par->v.d0, 0, n * sizeof(REAL));
   int status = 1, mass_updates = 0, newton_steps = 0;
   mass_secant secant = {.jac = {{1., 0.}, {0., 1.}}};
   while (true) {

@@ -47,5 +47,7 @@ typedef struct {
 int tp_validate_header(const tp_binary_header *header);
 int tp_write_binary_atomic(const char *path, const tp_binary_header *header, const double *coeffs);
 int tp_read_binary(const char *path, tp_binary_header *header, double **coeffs_out);
+double *tp_refined_collocation(const tp_binary_header *source, const double *coeffs,
+                               int npoints_A, int npoints_B, int npoints_phi);
 
 #endif /* TP_BINARY_FORMAT_H */

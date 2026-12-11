@@ -34,7 +34,7 @@ TP_CORE_SRCS = \
 
 TP_CORE_OBJS = $(TP_CORE_SRCS:.c=.o)
 
-SOLVER_OBJS = $(TP_CORE_OBJS) TP_binary_io.o TP_target_solve.o solver_main.o
+SOLVER_OBJS = $(TP_CORE_OBJS) TP_binary_io.o TP_refine.o TP_target_solve.o solver_main.o
 READER_OBJS = $(TP_CORE_OBJS) TP_binary_io.o reader_main.o
 
 all: tp_solver tp_reader
