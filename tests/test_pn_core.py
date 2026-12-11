@@ -1,0 +1,83 @@
+from dataclasses import replace
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from pinndorama._paths import solver_config_dir
+from pinndorama.solvers.punctures_3d import config, coordinates, pn_core, pn_core_fit, pn_inputs, pn_model
+from pinndorama.solvers.punctures_3d_multipatch import config as patch_config
+
+
+CONFIG = solver_config_dir("punctures_3d")
+config.enable_jax_x64()
+
+
+def test_core_regular_jets_and_foci_match_cartesian_automatic_differentiation():
+    spec = pn_core.load_config(CONFIG / "GWJ038_core_profiles.toml")
+    assert spec.size == 40
+    geometry = pn_model.load_config(CONFIG / "G13_pn_target.toml").run.geometry
+    # Use a separation different from the template; the inference graph must follow the input.
+    q, sep = 9., 12.
+    b = sep/2
+    weights = .07*jnp.sin(jnp.arange(spec.size) + .2)
+    centers = jnp.repeat(jnp.array([b,-b]), len(spec.widths_over_mass))
+    widths = (pn_model.target_masses(q)[:,None] * jnp.asarray(spec.widths_over_mass)).ravel()
+
+    def cartesian(pos):
+        d2 = pos[0]**2 + pos[1]**2 + (pos[2]-centers)**2
+        den = jnp.sqrt(widths**2+d2)
+        channels = jnp.concatenate((widths/den, .5*widths**3*(3*pos[1]**2-d2)/den**5))
+        return channels @ weights
+
+    x = np.array([0., .004, .21, 1.])
+    t = np.array([0., np.pi-.015, 1.83, .85])
+    phi = np.array([.67, 1.23, 2.9, -2.5])
+    query = replace(geometry,bScale=b)
+    pos = np.column_stack(coordinates.xx_to_cart(x,t,phi,query))
+    prefix = pn_core.Prefix(spec, weights, q, sep, geometry)
+    grid = dict(pde=dict(xx0=x, xx1=t), rob=dict(xx0=x, xx1=t), xx2_1d=phi)
+    u, lap, robin = prefix.grid_state(grid)
+    truth = jax.vmap(cartesian)(pos)
+    np.testing.assert_allclose(np.diag(u), truth, rtol=2e-11, atol=5e-13)
+    np.testing.assert_allclose(pn_core.field(spec, weights, q, sep, geometry, x, t, phi),truth,atol=5e-13)
+    np.testing.assert_allclose(pn_core.field(spec, weights, q, sep, geometry, x, t, phi, rings=True),u,atol=5e-13)
+    hess = jax.vmap(jax.hessian(cartesian))(pos)
+    lap_ref = np.trace(hess, axis1=1,axis2=2) * coordinates.volume_element_from_xx(x,t,query)
+    np.testing.assert_allclose(np.diag(lap), lap_ref, rtol=4e-10, atol=3e-12)
+    grad = jax.vmap(jax.grad(cartesian))(pos)
+    radial = np.einsum("ij,ij->i",pos,grad)
+    np.testing.assert_allclose(np.diag(robin), (1 + np.linalg.norm(pos,axis=1))*(truth+radial),
+                               rtol=5e-10,atol=1e-12)
+    focus = jax.vmap(cartesian)(jnp.array([[0.,0.,b],[0.,0.,-b]]))
+    np.testing.assert_allclose(prefix.focus(), focus, atol=5e-13)
+    bare = np.asarray(pn_core.bare(spec,weights,q,sep))
+    np.testing.assert_allclose((1+focus)*bare+np.prod(bare)/(2*sep),pn_model.target_masses(q),atol=1e-13)
+
+
+def test_coupled_full_azimuth_projection_and_guarded_fit():
+    spec = pn_core.CoreSpec((.18,.65,2.),1,3)
+    cfg = pn_model.load_config(CONFIG / "G13_pn_target.toml")
+    opt = replace(cfg.run.global_operator,patch_counts=((15,12,27,17),))
+    cfg = replace(cfg,run=replace(cfg.run,global_operator=opt))
+    case = pn_inputs.PNCase((4.,10.,0.,0.,.44,0.,0.,-.62),.046,.0004)
+    weights, diag = pn_core_fit.fit(spec,cfg,case)
+    history = np.asarray(diag["history"])
+    assert diag["accepted_steps"] >= 1
+    assert np.all(np.diff(history,axis=0) < 0)
+    assert weights.dtype == np.float64
+    run, patch = pn_inputs.case_configs(cfg.run,patch_config.load(cfg.run.source_path.parent/opt.patch_config),case)
+    train = pn_core_fit._equation(spec,run,patch,opt.patch_counts[0],run.architecture.stages[0],case,False)
+    q,sep = case.inputs[:2]
+    args = (train,pn_core._focus_basis(spec,q,sep),pn_model.target_masses(q),sep)
+    delta = .02*jnp.cos(jnp.arange(spec.size))
+
+    def full_residual(w):
+        _, r, _, bc = pn_core_fit._values(w,*args)
+        return jnp.concatenate(((train["wi"][:,None]*r).ravel(), (train["wb"][:,None]*bc).ravel()))
+
+    full, response = jax.jvp(full_residual,(weights,),(delta,))
+    jac, rhs = pn_core_fit._projected_system(weights,*args)
+    projected = jac@delta
+    np.testing.assert_allclose(projected@rhs, response@full, atol=3e-12, rtol=1e-11)
+    np.testing.assert_allclose(projected@projected, response@response, atol=2e-12,rtol=1e-11)

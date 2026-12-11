@@ -1,0 +1,10 @@
+# Regular global core features for the aligned-spin PN family.
+schema_version = 1
+axis = "orbital_angular_momentum_y"
+multipoles = [0, 2]
+width_min_over_target_mass = 0.03
+width_max_over_target_mass = 3.0
+width_count = 10
+# Select the fourth three-patch quadrature in the PN template; the weights start at zero.
+grid_stage = 4
+max_iterations = 50
