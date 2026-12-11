@@ -2565,6 +2565,20 @@ The independent replay recovered all seven region scores from GWJ-086 on every o
 
 On the same two open GWJ-087 binaries, continue the authenticated strong A 96 × 96 × 28 spectrum to 108 × 108 × 28 and the same-sign omitted face from 72 × 72 × 24 to 84 × 84 × 24. Preserve each angular bandwidth, original binary inputs, target ADM masses, spectral Newton tolerance (1e-9 and 2e-11 respectively), 2e-11 ADM tolerance and the safeguarded secant closure. Cap each CPU solve at 60 minutes. No model field initializes the reference solver. Check independent spectral field differences on the historical grid, both signed bare-mass changes, achieved ADM masses and the shift in the G86 and G87 errors. A timed-out or unconverged reference supplies no accepted spectrum. Configuration is `configs/punctures_3d/GWJ092_open_reference_refinement.toml`; compute-node launcher, per-case logs, binary digests and independent target receipts are in project scratch `GWJ-092-open-refinement/`.
 
+**Strong A completed.** The 108 × 108 × 28 reference reached both target masses to within 8e−15 in 2064.09 s, with maximum equation residual 1.54e−10. Its signed heavy/light bare-mass changes relative to TP96 are −3.908e−7/−1.573e−5. The 96-to-108 inner/full field shifts are 8.818e−7/8.889e−7 and the light-core shift is 3.942e−6. Independent replay verified the binary and receipt SHA-256 in both scoring paths. Full regional data are in `runs/gwj/GWJ-038/g92_verified/score_strong_a.json` and `runs/gwj/GWJ-038/g95_verified/strong_a/cornerA108_tol1e9.json`.
+
+| Fixed quantity compared against strong-A TP108 | Inner field | Full field | Heavy bare mass | Light bare mass |
+|---|---:|---:|---:|---:|
+| GWJ-086 three-stage forward operator | 1.159e−4 | 1.083e−4 | 6.780e−5 | 6.043e−5 |
+| 160-grid equation solve, step one | 4.862e−5 | 4.766e−5 | 5.802e−6 | 9.201e−4 |
+| 256-grid equation solve, step two | 2.092e−5 | 2.034e−5 | 1.203e−6 | 4.393e−4 |
+| 384-grid equation solve, step two | 4.762e−6 | 4.654e−6 | 2.419e−7 | 1.000e−4 |
+| 512-grid equation solve, step two | 1.408e−6 | 1.462e−6 | 6.218e−8 | 2.947e−5 |
+| 512 field predicted from 160+256, step two | 3.698e−7 | 5.586e−7 | 6.626e−7 | 1.100e−5 |
+| 512 field predicted from 256+384, step two | 4.376e−8 | 5.203e−7 | 3.885e−8 | 9.085e−7 |
+
+The reference's light-mass change still exceeds the 1e−5 acceptance tolerance. The last row's apparent agreement is sensitive to further spectral refinement. The directly measured blind 512 test in GWJ-095 remains the relevant accuracy control for training-target cost.
+
 ### GWJ-093, isolated bare-mass spin coordinates in the fourth amplitude stage
 
 GWJ-088 concentrates its omitted bare-mass errors near the highest spin magnitudes. Freeze the GWJ-086 stage-three sensor-conditioned operator and preserve the GWJ-088 cubic kernel, affine tail, ridge, output normalization, 10,000-binary equation dataset, all four training folds, native targets and three-patch spatial weights. Change only the two signed spin coordinates used for the fourth stage's training centers and inference queries. Use the signed square root of the isolated-hole bare-mass deficit normalized to one at spin magnitude .9, following GWJ-059. The previous 283-case GWJ-059 trial reduced held-out field errors but worsened the exact-spin-face equation panel. The larger design now provides 1,280 omitted points with an exact limiting spin. Compare their field-mode and mass errors, weak and strong groups, all six open TwoPunctures fields, both independent equation panels and both flux checks with GWJ-088. Reserve TwoPunctures data for evaluation.
