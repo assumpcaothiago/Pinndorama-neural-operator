@@ -1369,6 +1369,20 @@ The unprojected per-binary corrections and their shared predictions separate two
 
 All five development inner/full errors decreased from stage three. Against the finer q=10 A TP60 field, stage four scores 0.07923 inner and 0.08233 full, with relative heavy/light mass errors 0.12522/0.14340. This stage remains less accurate on this binary than the first-stage core. Replaying the stage-three weak-spin score from the isolated source at `7a88613` reproduced both masses, flux, and all seven field regions to an absolute tolerance of 2e-13 plus relative tolerance of 3e-12. The remaining stage continues from this accepted shared prefix.
 
+**GWJ-040 closed, all five stages.** The H100 job completed in 1 h 17 min 19 s with exit code zero. All twelve NPZ files passed checksums on both MareNostrum and the Mac. The final prefix SHA-256 is `7fd1ce665a62b82ed6b6c3ecbadb58c44e7058c6ec4435ddeb308a92b172845a`; the standalone final checkpoint is `1ad26aa4c4fcc627568e4f36a0752884902417fc777953153a8e333611a05cc0`. Reloading the two checkpoints reproduced identical arrays and training history. A fresh process at the pinned replay revision reproduced the full historical weak-spin evaluation including flux and masses.
+
+| Binary | Final TP48 inner / full field L2 | Heavy / light relative mass error | Flux / source |
+|---|---:|---:|---:|
+| Equal mass, zero spin | 0.07407 / 0.07766 | 0.001694 / 0.000103 | 1.08011 |
+| q=4 | 0.002046 / 0.0003933 | 0.000510 / 0.000459 | 1.00028 |
+| q=10, corner A | 0.07938 / 0.08280 | 0.12421 / 0.19142 | 0.97779 |
+| q=10, corner B | 0.07404 / 0.08020 | 0.09739 / 0.18539 | 0.96557 |
+| q=10, weak-spin row 77 | 0.21587 / 0.23766 | 0.003679 / 0.003401 | 1.24320 |
+
+The final Fourier stage took 1,537.2 s. Its independently fitted local proposals reduced the shifted RMS residual to 0.2887 of its starting value. The shared quarter step reached 0.9931, with 134 of the 283 case residuals increasing. The interior/mass-ratio panel finished at RMS/worst 0.22490/0.65223 and the signed-spin panel at 0.18668/0.34252. The two independently converged q=10 A TP60 fields both give 0.07807 inner field error, 0.08127 full-domain and 0.14472 light-mass error. The first core prefix is more accurate on both strong-spin anchors and weak-spin row 77. The fifth prefix is most accurate at q=4 in inner field L2. None of the five prefixes qualifies for a held-out acceptance test. Keep the authenticated G16 proposals and prefixes as controls for the 116-channel, mass-adaptive G17 run and the shared correction branch experiments.
+
+Retrieve the 151-file evaluation archive at `GWJ-040-500482d/g16_evaluations_b5e7e962a2f1.tar.gz` in the campaign scratch directory. Its local and remote SHA-256 is `b5e7e962a2f14fc31e53a1e5d323bacfd8bc84acdc2aa054602f6128c2348fcf`. All five scored stage checkpoints, archived proposals and final model remain in `GWJ-040-500482d/job-49984032/output/` alongside their manifest. The evaluation archive contains the PN tables, open reference fields and metadata, regional and equation scores, forward replay and score scripts.
+
 ### GWJ-040Q and GWJ-040R, per-query and shared corrections from the frozen G16 core
 
 GWJ-040Q repeated the first two ordinary Fourier fits for one input at a time, using the shared G16 stage-one core and freezing every accepted correction. The signed spins, target masses, seeds, collocation and nonlinear guards match G16. At the q=10 strong-spin training anchor (row 24), the first local fit reproduced the H100 proposal's two equation norms within 5e-12. The local timings were 15–16 s for the first correction and 21 s for the second with two controls running concurrently. The following are volume-weighted relative errors on the historical grid.
