@@ -1,0 +1,9 @@
+schema_version = 1
+comparison = "stencil_order"
+orders = [2, 4]
+m_max = 10
+base = [96, 96, 32]
+fine = [160, 160, 40]
+refined = [256, 256, 48]
+audit_shape = [117, 113, 37]
+audit_offsets = [0.37, 0.68, 0.19]

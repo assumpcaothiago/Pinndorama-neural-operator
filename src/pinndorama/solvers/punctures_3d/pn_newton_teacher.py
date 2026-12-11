@@ -4,6 +4,7 @@ import argparse
 from dataclasses import replace
 import json
 from pathlib import Path
+from typing import NamedTuple
 import time
 import tomllib
 
@@ -11,6 +12,7 @@ import jax
 import numpy as np
 
 from . import checkpoint, multistage, pn_model, pn_residual_audit, pn_signed_spin_orbit, pn_spin_orbit
+from .defect_pilot import _raw_mode_matrix
 from .fourier_pilot import real_fourier_basis
 from .fourier_pilot_field import PilotInterpolator
 from .pn_newton_modes import solve_modes
@@ -57,10 +59,25 @@ def mass_response(closure_jacobian, focus_columns):
     return dm, float(np.linalg.cond(schur))
 
 
-def iterates(cfg, state, case, shape, m_max, count):
-    """Yield cumulative native fields while carrying the exact discrete actions of accepted increments."""
-    if count not in (1, 2):
-        raise ValueError("expected one or two native Newton steps")
+class NativeState(NamedTuple):
+    x: np.ndarray
+    t: np.ndarray
+    phi: np.ndarray
+    geometry: object
+    grid: dict
+    u: np.ndarray
+    lap: np.ndarray
+    boundary: np.ndarray
+    coefficient: np.ndarray
+    green: np.ndarray
+    targets: np.ndarray
+    separation: float
+    focus: np.ndarray
+    masses: np.ndarray
+
+
+def initial_state(cfg, state, case, shape):
+    """Sample the analytic frozen field and exact source just once on this native grid."""
     col = cfg.run.collocation
     bounds = [(col.xx0_min, col.xx0_max), (col.xx1_min, col.xx1_max), (col.xx2_min, col.xx2_max)]
     if not np.allclose(bounds, [(0., 1.), (0., np.pi), (-np.pi, np.pi)], rtol=0, atol=1e-14):
@@ -73,23 +90,32 @@ def iterates(cfg, state, case, shape, m_max, count):
     run = replace(cfg.run, geometry=prepared.geometry,
                   physics=replace(cfg.run.physics, **case.source_parameters(masses)))
     grid, u, lap, boundary, coefficient, green = _parent_data(run, prepared, (x, t, phi))
+    return NativeState(x, t, phi, run.geometry, grid, u, lap, boundary, coefficient, green,
+                       targets, separation, base_focus, masses)
+
+
+def native_steps(initial, m_max, count, *, mode_matrix=_raw_mode_matrix):
+    """Yield cumulative raw fields using successive exact actions of the same discrete stencil."""
+    if count not in (1, 2):
+        raise ValueError("expected one or two native Newton steps")
     total_raw = None
+    current = initial
     for step in range(count):
-        raw, du, delta_lap, final_robin, delta_focus, corrected_masses, diagnostics = _step(
-            x, t, phi, run.geometry, grid, u, lap, boundary, coefficient, green,
-            targets, separation, base_focus, masses, m_max)
+        raw, du, delta_lap, final_robin, delta_focus, masses, diagnostics = _step(
+            *current, m_max, mode_matrix=mode_matrix)
         total_raw = raw if total_raw is None else total_raw + raw
-        yield x, t, total_raw, diagnostics
+        yield current.x, current.t, total_raw, diagnostics
         if step + 1 < count:
-            u = u + du
-            lap = lap + delta_lap
-            boundary = final_robin
-            base_focus = base_focus + delta_focus
-            masses = corrected_masses
+            current = current._replace(u=current.u+du, lap=current.lap+delta_lap, boundary=final_robin,
+                                       focus=current.focus+delta_focus, masses=masses)
+
+
+def iterates(cfg, state, case, shape, m_max, count, *, mode_matrix=_raw_mode_matrix):
+    return native_steps(initial_state(cfg, state, case, shape), m_max, count, mode_matrix=mode_matrix)
 
 
 def _step(x, t, phi, geometry, grid, u, lap, boundary, coefficient, green,
-          targets, separation, base_focus, masses, m_max):
+          targets, separation, base_focus, masses, m_max, *, mode_matrix=_raw_mode_matrix):
     jac = np.asarray(jax.jacfwd(pn_model.bare_masses, 1)(targets, base_focus, separation))
     psi = 1.0 + (green @ masses)[:, None] + u
     if not np.isfinite(psi).all() or np.min(psi) <= 0:
@@ -105,6 +131,7 @@ def _step(x, t, phi, geometry, grid, u, lap, boundary, coefficient, green,
     robin_rhs[:, :, 0] = boundary
     modes, linear_columns, robin_columns, history = solve_modes(
         grid, x[1]-x[0], t[1]-t[0], reaction, rhs, robin_rhs, m_max,
+        mode_matrix=mode_matrix,
     )
     focal = focal_response(modes, x, t, geometry)
     dm, condition = mass_response(jac, focal)

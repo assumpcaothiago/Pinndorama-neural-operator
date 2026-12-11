@@ -7,7 +7,7 @@ from .defect_pilot import _raw_mode_matrix
 from .fourier_pilot import real_fourier_basis
 
 
-def solve_modes(grid, h0, h1, reaction, cell_rhs, boundary_rhs, m_max):
+def solve_modes(grid, h0, h1, reaction, cell_rhs, boundary_rhs, m_max, *, mode_matrix=_raw_mode_matrix):
     """Solve A v = −rhs for each last-axis column, including its Robin data.
 
     Return raw modes (column, harmonic, radial incl. ghost, polar), physical
@@ -31,7 +31,7 @@ def solve_modes(grid, h0, h1, reaction, cell_rhs, boundary_rhs, m_max):
     blocks = []
     for m in range(m_max + 1):
         channels = slice(0, 1) if m == 0 else slice(2*m-1, 2*m+1)
-        matrix = _raw_mode_matrix(grid, h0, h1, mean, m)
+        matrix = mode_matrix(grid, h0, h1, mean, m)
         blocks.append((channels, matrix, splu(matrix)))
     initial = np.linalg.norm(rhs, axis=(0, 2))
     denominator = np.where(initial > 0, initial, 1.0)

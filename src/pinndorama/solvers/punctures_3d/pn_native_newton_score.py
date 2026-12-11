@@ -21,11 +21,17 @@ def score(args):
     _, info, _ = pn_spin_orbit._score_record(model)
     case, _ = pn_model.authenticated_case(cfg, info, args.pn_table, args.case_index)
     frozen = pn_signed_spin_orbit.prepare(cfg, model, case.inputs)
-    identity = dict(format=pn_native_newton.FORMAT, inputs=list(case.inputs), case_index=args.case_index, cumulative=True,
+    identity = dict(inputs=list(case.inputs), case_index=args.case_index, cumulative=True,
                     config_sha256=checkpoint.sha256(cfg.path), parent_sha256=model.sha256,
                     pn_table_sha256=checkpoint.sha256(args.pn_table), settings_sha256=checkpoint.sha256(args.settings))
     with args.settings.open("rb") as f:
         settings = tomllib.load(f)
+    order_comparison = settings.get("comparison") == "stencil_order"
+    if order_comparison:
+        from .pn_native_order import FORMAT
+        identity["format"] = FORMAT
+    else:
+        identity["format"] = pn_native_newton.FORMAT
     pilots = []
     previous = None
     for step, path in enumerate(args.fields, start=1):
@@ -33,10 +39,13 @@ def score(args):
             if set(f.files) != {"xx0", "xx1", "raw_modes", "metadata_json"} or f["metadata_json"].dtype != np.uint8:
                 raise ValueError("invalid native target archive layout")
             meta = json.loads(bytes(f["metadata_json"]))
-            if any(meta.get(k) != v for k, v in dict(**identity, steps=step, previous_output_sha256=previous).items()):
+            expected = dict(**identity, steps=step, previous_output_sha256=previous)
+            if order_comparison:
+                expected.update(spatial_order=2*step, steps=1)
+            if any(meta.get(k) != v for k, v in expected.items()):
                 raise ValueError("native target source, order or lineage mismatch")
             shape, bandwidth = meta["grid_shape"], meta["m_max"]
-            if shape not in (settings["fine"], settings["refined"]) or bandwidth != settings["m_max"]:
+            if shape not in [settings[k] for k in ("base", "fine", "refined") if k in settings] or bandwidth != settings["m_max"]:
                 raise ValueError("invalid target grid shape or bandwidth")
             if step == 2 and shape != pilots[0][2]["grid_shape"]:
                 raise ValueError("successive solutions must use the same grid")
@@ -77,7 +86,7 @@ def score(args):
         flux = global_score._measure_flux(run.geometry, audit_grid, counts, field=rings, surface_field=frozen.rings,
                                          surface_increment=partial(_surface_increment, pilot))
         flux["flux_over_source"] = flux["minus_outward_flux_over_4pi"]/flux["source_integral_over_4pi"]
-        results.append(dict(sha256=digest, fields=fields, **mass, flux=flux))
+        results.append(dict(sha256=digest, fields=fields, **mass, flux=flux, **({"spatial_order": meta["spatial_order"]} if order_comparison else {})))
     return dict(source=identity, tp_sha256=tp.binary_sha256, historical_grid=[256,256,64], steps=results)
 
 
