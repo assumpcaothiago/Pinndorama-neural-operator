@@ -113,6 +113,12 @@ evaluation, reference-data validation, and error norms. The
 [technical reference](docs/technical_reference.tex) gives the equations,
 sampling rules, losses, and optimizer details.
 
+## Sharing plots and files
+
+When sharing a plot or any other file, include its full filesystem path as
+copyable text alongside the clickable link. This lets the recipient open the
+file even when their terminal cannot follow the link.
+
 ## Development and Dependencies
 
 Solver code is under `src/pinndorama/`, configurations under `configs/`,
