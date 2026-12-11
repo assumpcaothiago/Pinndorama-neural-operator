@@ -1,0 +1,16 @@
+# Fixed 64/16 panel. Spin band order is weak, moderate, light-only high, heavy-only high, both high.
+seed = 96086
+weak_limit = 0.3
+strong_limit = 0.8
+fit = [8, 8, 16, 16, 16]
+omit = [2, 2, 4, 4, 4]
+# First omitted member of each listed band also receives an independent 512-grid solve.
+audit_omitted_bands = [2, 4]
+identity_spin = 0.9
+endpoint_power = 8
+target_meshes = [160, 256]
+target_steps = 2
+prediction_mesh = 512
+extrapolation_power = 2.5
+ridge_in_spacing_cubes = 0.00001
+amplitude_floor_fraction = 1.0e-12

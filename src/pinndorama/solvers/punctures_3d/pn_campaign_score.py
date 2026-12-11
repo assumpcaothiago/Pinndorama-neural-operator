@@ -170,6 +170,19 @@ def run(args):
         pairs[pair_name] = name, combined, tail[1], charts
         pair_dirs[pair_name] = directory / "second"
         history[pair_name] = dict(history[name], **hashes)
+    if args.fidelity_dir is not None:
+        from . import pn_fidelity_stage
+        if args.fourth_stage_dir is None or args.composition_dir or args.second_band_dir is not None:
+            raise ValueError("paired fidelity scoring requires its original fourth-stage control")
+        stages = {"stage_04": stages["stage_04"]}
+        history = {"stage_04": history["stage_04"]}
+        for arm in pn_fidelity_stage.ARMS:
+            directory = args.fidelity_dir / arm
+            pack, spatial, hashes = pn_fidelity_stage.authenticate_scoring(
+                cfg, parent, args.decoder, args.fourth_stage_dir, stages["stage_04"][0], directory)
+            stages[arm] = pack, spatial
+            stage_directories[arm] = directory
+            history[arm] = hashes
     patch = patch_config.load(cfg.run.source_path.parent / cfg.run.global_operator.patch_config)
     scores = {}
     for rec in plan["reference"]:
@@ -234,6 +247,7 @@ def main(argv=None):
         p.add_argument("--" + key, type=Path, required=True)
     p.add_argument("--fourth-stage-dir", type=Path, help="score the fourth stage against the frozen third stage")
     p.add_argument("--second-band-dir", type=Path, help="score the additional 24 spatial modes against stage three")
+    p.add_argument("--fidelity-dir", type=Path, help="score three matched fifth-stage fidelity fits with stage four")
     p.add_argument("--composition-dir", type=Path, action="append", default=[],
                    help="score both the 24- and 48-mode forward fields in an authenticated composition")
     args = p.parse_args(argv)

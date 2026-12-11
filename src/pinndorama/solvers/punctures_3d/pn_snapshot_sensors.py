@@ -16,6 +16,7 @@ ARMS = ("linear", "conditioned")
 FORMAT = "pinndorama_pod_residual_readout_v1"
 MULTISTAGE_FORMAT = "pinndorama_pod_local_gain_stages_v1"
 CUBIC_FORMAT = "pinndorama_pod_cubic_amplitude_stage_v1"
+FIDELITY_FORMAT = "pinndorama_pod_fidelity_stage_v1"
 
 
 @jax.jit
@@ -98,16 +99,19 @@ def predict_amplitudes(arm, pack, inputs, reading):
             if key + "weights" in pack:
                 extra = local_gain_features(x, pack[key + "centers"], pack[key + "width"])
                 amplitude = amplitude + (extra @ pack[key + "weights"]) * pack[key + "scale"]
-        if "stage4_weights" in pack:
-            amplitude = amplitude + cubic_increment(cubic_coordinates(x, inputs, pack), amplitude, pack["stage4_centers"],
-                                                     pack["stage4_weights"], pack["stage4_affine"], pack["stage4_floor"])
+        for level in (4, 5):
+            name = f"stage{level}_"
+            if name+"weights" in pack:
+                amplitude = amplitude + cubic_increment(cubic_coordinates(x, inputs, pack), amplitude,
+                    pack[name+"centers"], pack[name+"weights"], pack[name+"affine"], pack[name+"floor"])
     return amplitude
 
 
 def read(path, cfg, parent, patch_path, *, fold=-1):
     with np.load(path, allow_pickle=False) as f:
         meta = json.loads(bytes(f["metadata_json"]))
-        if (meta["format"] not in (FORMAT, MULTISTAGE_FORMAT, CUBIC_FORMAT) or meta["decoder_sha256"] != checkpoint.sha256(patch_path)
+        if (meta["format"] not in (FORMAT, MULTISTAGE_FORMAT, CUBIC_FORMAT, FIDELITY_FORMAT)
+                or meta["decoder_sha256"] != checkpoint.sha256(patch_path)
                 or meta["config_sha256"] != checkpoint.sha256(cfg.path) or meta["parent_sha256"] != parent.sha256
                 or meta["rank"] != branch.RANK or meta["ridge"] != sensors.RIDGE or meta["fold"] != fold
                 or f["metadata_json"].dtype != np.uint8):
@@ -117,15 +121,16 @@ def read(path, cfg, parent, patch_path, *, fold=-1):
             n = 3+branch.RANK*(4 if arm == "conditioned" else 1)
             shapes.update({arm+"_"+k: s for k, s in dict(mean=(n,), std=(n,), bias=(branch.RANK,),
                                                           head=(n, branch.RANK)).items()})
-        if meta["format"] in (MULTISTAGE_FORMAT, CUBIC_FORMAT):
+        if meta["format"] != FORMAT:
             stages = meta["stage_count"]
-            if type(stages) != int or stages not in ((4,) if meta["format"] == CUBIC_FORMAT else (2, 3)):
+            counts = {MULTISTAGE_FORMAT: (2, 3), CUBIC_FORMAT: (4,), FIDELITY_FORMAT: (5,)}
+            if type(stages) != int or stages not in counts[meta["format"]]:
                 raise ValueError("invalid number of saved additive branch stages")
             for level in range(2, min(stages, 3) + 1):
                 count = (3 if level == 2 else 5) ** 3
                 shapes.update({f"stage{level}_" + k: s for k, s in dict(
                     centers=(count, 3), width=(1,), scale=(branch.RANK,), weights=(9 * count, branch.RANK)).items()})
-            if stages == 4:
+            if stages >= 4:
                 count = meta["training_count"]
                 if type(count) != int or count not in (7506, 7507, 10000):
                     raise ValueError("unexpected cubic branch training count")
@@ -139,6 +144,13 @@ def read(path, cfg, parent, patch_path, *, fold=-1):
                                   stage4_spin_coeff=parent.isolated.weights[:, 0].shape)
                 elif mapping != "raw":
                     raise ValueError("unknown cubic spin coordinates")
+            if stages == 5:
+                count = meta["fidelity_fit_count"]
+                if (count != 64 or meta["fidelity_arm"] not in ("coarse_only", "increment_only", "high_defect")
+                        or fold != -1 or meta["training_count"] != 10000):
+                    raise ValueError("unexpected fidelity-stage training contract")
+                shapes.update(stage5_centers=(count, 3), stage5_weights=(count, branch.RANK),
+                              stage5_affine=(4, branch.RANK), stage5_floor=(1,))
         if set(f.files) != {*shapes, "metadata_json"}:
             raise ValueError("unexpected residual readout layout")
         pack = {k: pn_model._float_array(f[k], s, k) for k, s in shapes.items()}
