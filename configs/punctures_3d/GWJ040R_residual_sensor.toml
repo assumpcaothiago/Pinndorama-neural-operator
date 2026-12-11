@@ -1,0 +1,3 @@
+schema_version = 1
+rank = 32
+relative_ridge = 0.0001

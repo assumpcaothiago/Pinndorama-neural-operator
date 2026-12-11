@@ -87,15 +87,26 @@ def evaluate_checkpoint(
     masses = None
     if pn_family:
         import jax
-        from . import pn_model
+        import json
+        from . import pn_model, pn_sensor_branch
 
-        stages, _, checkpoint_hash = pn_model.load(run, checkpoint_path)
+        with np.load(checkpoint_path, allow_pickle=False) as archive:
+            sensed = json.loads(archive["metadata_json"].tobytes()).get("format") == pn_sensor_branch.FORMAT
+        if sensed:
+            branch, stages, _, checkpoint_hash = pn_sensor_branch.read(run, checkpoint_path)
+            prepared = pn_sensor_branch.prepare(run, branch, stages, pn_inputs)
+            def field_at(batch):
+                return pn_sensor_branch.forward(run, prepared, *batch.T)
+        else:
+            stages, _, checkpoint_hash = pn_model.load(run, checkpoint_path)
+            def field_at(batch):
+                return pn_model.predict(run, stages, pn_inputs, batch)
         xx0, xx1, xx2 = load_coordinates(coordinates_path)
         _validate_domain(xx0, xx1, xx2, run.run.collocation)
         points = np.column_stack((xx0, xx1, xx2))
         fields = []
         for start in range(0, len(points), batch_size):
-            result = jax.device_get(pn_model.predict(run, stages, pn_inputs, points[start:start + batch_size]))
+            result = jax.device_get(field_at(points[start:start + batch_size]))
             fields.append(np.asarray(result.field).ravel())
             masses = np.asarray(result.bare_masses)
         solution = np.concatenate(fields)

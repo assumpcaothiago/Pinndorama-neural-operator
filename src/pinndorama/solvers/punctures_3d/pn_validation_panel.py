@@ -97,8 +97,16 @@ def _summarize(rows):
                     and all(np.isfinite([r["min_u"], r["max_u"], r["min_psi"]]).all() for r in rows)))
 
 
-def score(cfg, checkpoint_path, panel, excluded, kind="mass-ratio"):
-    stages, meta, sha = pn_model.load(cfg, checkpoint_path, for_resume=True)
+def score(cfg, checkpoint_path, panel, excluded, kind="mass-ratio", *, sensor_branch=False):
+    if sensor_branch:
+        from . import pn_sensor_branch
+        stages, meta, sha = pn_sensor_branch.load_for_scoring(cfg,checkpoint_path)
+        if meta["source_provenance"]["pn_table_sha256"] != checkpoint.sha256(cfg.table_path):
+            raise ValueError("panel requires the original residual-branch training design")
+        measure = pn_sensor_branch.audit_case
+    else:
+        stages, meta, sha = pn_model.load(cfg, checkpoint_path, for_resume=True)
+        measure = pn_residual_audit._measure
     cases, source = pn_inputs.load_table(panel)
     rows = np.array([c.inputs for c in cases])
     _verify_design(cfg, rows, kind)
@@ -111,7 +119,7 @@ def score(cfg, checkpoint_path, panel, excluded, kind="mass-ratio"):
     start = perf_counter()
     for i, case in enumerate(cases):
         pn_model.validate_query(cfg, case.inputs)
-        result = pn_residual_audit._measure(cfg, stages, case, axes)
+        result = measure(cfg, stages, case, axes)
         prefix_rows = result["rows"]
         # The per-binary report retains enough detail to inspect every tail case.
         keys = ("prefix", "combined", "combined_over_zero", "interior", "robin", "min_psi",
@@ -143,6 +151,7 @@ def main(argv=None):
     prepare.add_argument("--nrpypn-checkout",type=Path,required=True)
     evaluate.add_argument("--panel-table",type=Path,required=True)
     evaluate.add_argument("--checkpoint",type=Path,required=True)
+    evaluate.add_argument("--sensor-branch",action="store_true",help="Score a residual-conditioned wide operator")
     args = parser.parse_args(argv)
     cfg = pn_model.load_config(args.config)
     if args.action == "prepare":
@@ -157,7 +166,8 @@ def main(argv=None):
             candidate.replace(args.output)
         print(f"Prepared {len(rows)} independent binaries in {args.output}",flush=True)
     else:
-        result = score(cfg,args.checkpoint,args.panel_table,args.exclude_pn_table,args.panel_type)
+        result = score(cfg,args.checkpoint,args.panel_table,args.exclude_pn_table,args.panel_type,
+                       sensor_branch=args.sensor_branch)
         atomic_json(args.output,result)
         for group, stats in result["groups"].items():
             print(group,[r["residual_ratio_rms"] for r in stats],flush=True)

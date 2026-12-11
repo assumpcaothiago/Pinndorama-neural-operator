@@ -81,6 +81,7 @@ def _check_points(field, sampled, values):
 def score(args):
     config.enable_jax_x64()
     cfg = pn_model.load_config(args.config)
+    sensed = getattr(args, "sensor_branch", False)
     if args.spatial_control:
         from . import pn_spatial_control
         stages, meta, sha = pn_spatial_control.load(cfg, args.checkpoint, args.pn_table, args.case_index)
@@ -88,9 +89,14 @@ def score(args):
         is_training = True
         predictor, ring_predictor, query = pn_spatial_control.predict, pn_spatial_control.predict_rings, case
     else:
-        stages, meta, sha = pn_model.load(cfg, args.checkpoint)
+        if sensed:
+            from . import pn_sensor_branch
+            stages, meta, sha = pn_sensor_branch.load_for_scoring(cfg, args.checkpoint)
+        else:
+            stages, meta, sha = pn_model.load(cfg, args.checkpoint)
+            predictor, ring_predictor = pn_model.predict, pn_model.predict_rings
         case, is_training = pn_model.authenticated_case(cfg, meta, args.pn_table, args.case_index)
-        predictor, ring_predictor, query = pn_model.predict, pn_model.predict_rings, case.inputs
+        query = case.inputs
     tp = load_tp_reference_metadata(args.tp_reference_config, args.tp_binary)
     report = pn_reference.authenticate_target(tp, case, pn_table=args.pn_table, report=args.reference_report,
                                               expected_revision=cfg.nrpypn_revision)
@@ -129,10 +135,14 @@ def score(args):
                    "learned_scale": float(pn_aligned_head.amplitude(cfg, coeff, four))}
         prefixes.append((scaled, {**aligned, "prediction_sha256": head_sha}))
     sampled, points = _point_samples(native)
+    def evaluators(prefix):
+        if sensed:
+            return pn_sensor_branch.score_functions(cfg, prefix, query)
+        return partial(predictor, cfg, prefix, query), partial(ring_predictor, cfg, prefix, query)
+
     for n, (prefix, variant) in enumerate(prefixes, start=1):
-        prediction = partial(predictor, cfg, prefix, query)
-        rings = partial(ring_predictor, cfg, prefix, query)
         start = perf_counter()
+        prediction, rings = evaluators(prefix)
         field = global_score._field(rings, native.xx0_2d, native.xx1_2d, native.xx2_1d)
         values, masses = jax.device_get(prediction(points))
         forward_seconds = perf_counter() - start
@@ -143,6 +153,7 @@ def score(args):
             # Repeat with loaded weights and warm executable. Stop after CPU
             # arrays materialize; include model-to-host copies but no TP or diagnostics.
             start = perf_counter()
+            prediction, rings = evaluators(prefix)
             repeated = global_score._field(rings, native.xx0_2d, native.xx1_2d, native.xx2_1d)
             _, repeated_masses = jax.device_get(prediction(points))
             stage["warm_field_and_masses_seconds"] = perf_counter() - start
@@ -191,6 +202,7 @@ def main(argv=None):
     parser.add_argument("--radius", type=comparison._positive_float, default=1e6)
     parser.add_argument("--time-forward", action="store_true", help="Repeat and time warmed field and mass evaluation")
     variant = parser.add_mutually_exclusive_group()
+    variant.add_argument("--sensor-branch", action="store_true", help="Score a saved residual-conditioned PN operator")
     variant.add_argument("--aligned-head", type=Path, help="Also score a saved four-input correction to this parent")
     variant.add_argument("--spatial-control", action="store_true", help="Score an independently fitted single binary")
     score(parser.parse_args(argv))
