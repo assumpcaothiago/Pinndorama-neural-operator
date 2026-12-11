@@ -57,3 +57,21 @@ def test_weighted_residual_map_reproduces_dense_ridge():
     h = np.linalg.lstsq(np.vstack((a, lam*np.eye(14))),
                         np.vstack(((y-bias)*weight[:, None], np.zeros((14, 6)))), rcond=None)[0]
     np.testing.assert_allclose(head, h, rtol=1e-11, atol=3e-14)
+
+
+def test_device_qr_preserves_hard_focal_and_outer_conditions():
+    import jax.numpy as jnp
+    from pinndorama.solvers.punctures_3d import pn_newton_student as student, pn_snapshot_device as device
+
+    rng = np.random.default_rng(146)
+    columns = rng.normal(size=(91, 13))*np.geomspace(1e-4, 1e2, 13)
+    desired = rng.normal(size=(91, 5))
+    constraints = rng.normal(size=(3, 13))*np.geomspace(1e-4, 1e2, 13)
+    values = rng.normal(size=(3, 5))
+    for args in ((), (constraints, values)):
+        ref = student._fit(columns, desired, *args)
+        result = np.asarray(device.fit(jnp.asarray(columns), jnp.asarray(desired),
+                                       *(jnp.asarray(x) for x in args)))
+        np.testing.assert_allclose(columns @ result, columns @ ref, rtol=1e-11, atol=1e-13)
+        if args:
+            np.testing.assert_allclose(constraints @ result, values, rtol=1e-12, atol=2e-14)
