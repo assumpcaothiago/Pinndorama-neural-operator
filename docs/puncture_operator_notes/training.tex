@@ -1,178 +1,208 @@
 \documentclass[11pt,a4paper]{article}
 \usepackage[T1]{fontenc}
-\usepackage[margin=24mm,top=23mm,bottom=24mm,headheight=14pt]{geometry}
-\usepackage{amsmath,amssymb,booktabs,array,tabularx,graphicx}
-\usepackage{newtxtext,newtxmath,microtype,tikz,fancyhdr}
-\usepackage[colorlinks=true,linkcolor=teal!55!black,urlcolor=teal!55!black]{hyperref}
-\hypersetup{pdftitle={A parametric field and bare-mass operator for binary puncture initial data},pdfauthor={Pinndorama}}
-\definecolor{ink}{HTML}{1B383E}
-\definecolor{patch}{HTML}{307880}
-\definecolor{shell}{HTML}{A65C36}
-\pagestyle{fancy}\fancyhf{}
-\fancyhead[L]{\small\textsc{Pinndorama}}\fancyhead[R]{\small Binary puncture initial data}
-\fancyfoot[R]{\small\thepage}\renewcommand{\headrulewidth}{0.3pt}
-\setlength{\parindent}{0pt}\setlength{\parskip}{5pt plus 1pt minus 1pt}
-\setlength{\tabcolsep}{4.8pt}\renewcommand{\arraystretch}{1.15}
-\newcommand{\topic}[1]{\par\smallskip\textbf{#1.}\enspace\ignorespaces}
-\newcommand{\eqn}[1]{Eq.~\eqref{#1}}
-\newcommand{\RR}{\mathcal R}
-\newcommand{\Bop}{\mathcal B}
-\newcommand{\tp}{\mathrm{TP}}
-\newcommand{\HH}{\mathrm H}
-\newcommand{\LL}{\mathrm L}
-\newcommand{\lam}{\boldsymbol\lambda}
-\newcommand{\xx}{\boldsymbol x}
-\newcommand{\ee}[2]{#1{\times}10^{#2}}
+\usepackage[top=23mm,bottom=23mm,left=25mm,right=25mm,headheight=14pt]{geometry}
+\usepackage{amsmath,amssymb,booktabs,array,tabularx,newtxtext,newtxmath,microtype,tikz,fancyhdr}
+\usepackage[colorlinks=true,linkcolor=teal!50!black,urlcolor=teal!50!black]{hyperref}
+\hypersetup{pdftitle={Training a parametric solver for binary puncture initial data},pdfauthor={Pinndorama}}
+\definecolor{patch}{HTML}{367B82}
+\pagestyle{fancy}\fancyhf{}\fancyhead[L]{\small\textsc{Pinndorama}}
+\fancyhead[R]{\small Binary puncture initial data}\fancyfoot[R]{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parindent}{1.2em}\setlength{\parskip}{3pt plus 1pt minus 1pt}
+\setlength{\tabcolsep}{4pt}\renewcommand{\arraystretch}{1.17}
 \newcolumntype{Y}{>{\raggedright\arraybackslash}X}
-\newcommand{\campaign}{https://github.com/assumpcaothiago/Pinndorama-neural-operator/blob/382fafe789c674b4e2b93d07feeaeb0302f15cfa/docs/gw150914_jax_experiments.md}
+\newcommand{\Hh}{\mathrm H}\newcommand{\Ll}{\mathrm L}
+\newcommand{\x}{\boldsymbol x}\newcommand{\p}{\boldsymbol p}
+\newcommand{\R}{\mathcal R_H}\newcommand{\B}{\mathcal B}
+\newcommand{\norm}[1]{\left\lVert#1\right\rVert}
+\newcommand{\scin}[2]{#1{\times}10^{#2}}
+\newcommand{\head}[1]{\par\smallskip\noindent\textbf{#1.}\enspace\ignorespaces}
+\newcommand{\logurl}{https://github.com/assumpcaothiago/Pinndorama-neural-operator/blob/382fafe789c674b4e2b93d07feeaeb0302f15cfa/docs/gw150914_jax_experiments.md}
 \begin{document}
 \thispagestyle{plain}
-{\color{ink}\small\scshape Pinndorama \hfill Numerical methods \enspace/\enspace 11 December 2026\par}
-\vspace{3mm}
-{\color{ink}\LARGE\bfseries A parametric field and bare-mass operator\\ for binary puncture initial data\par}
-\medskip
-We seek a map from a quasi-circular binary to its regular conformal field
-and two bare masses in one forward evaluation. The present operator learns
-a reduced basis from numerical solutions of the constraints and predicts
-its coefficients from binary parameters and probes of a known approximate
-field. A separate spectral solution measures accuracy. This note describes
-the saved two-band operator (GWJ-094), the experiments that locate its
-largest errors, and the status of the \(10^{-5}\) accuracy target.
+\noindent{\small\scshape Pinndorama \hfill Numerical methods \quad December 2026}\par
+\vspace{2mm}
+\noindent{\LARGE\bfseries Training a parametric solver for\\binary puncture initial data\par}
 
-\section{Binary family and constraint}
-Set \(G=c=1\) and use the sum of the two target puncture-end ADM masses
-\(M=M_\HH+M_\LL=1\) as the unit of length. At separation \(D=10M\),
-\(\lam=(q,\chi_\LL,\chi_\HH)\) ranges over \([1,10]\times[-0.9,0.9]^2\).
-The heavy and light punctures lie at \(z=+D/2\) and \(-D/2\), with
-\(M_\HH=qM/(1+q)\) and \(M_\LL=M/(1+q)\). In the solver frame
-\(\boldsymbol S_i=M_i^2\chi_i\hat{\boldsymbol y}\),
-\(\boldsymbol P_\LL=(-p_t,0,p_r)\), and \(\boldsymbol P_\HH=-\boldsymbol P_\LL\).
-NRPyPN supplies the quasi-circular radial and tangential momenta for each
-input. These angular momenta use the target masses. The total ADM mass at
-the outer asymptotic end is a separate observable. \hyperlink{pnref}{[1]}
+\section{Overview of the calculation}
+We approximate the map from the mass ratio and two signed spins of a quasi-circular binary to the regular
+conformal field \(u(\x)\) and the two bare masses at fixed separation. The field can be requested at
+arbitrary spatial points. A conventional elliptic solver computes a new field for each binary. Here we do
+most of that work before prediction. We construct an approximate field \(u_0\) from simpler puncture
+solutions, solve a linearized Hamiltonian constraint to improve it for a set of binaries, and train a
+model to predict the improvement for a new binary.
 
-For conformally flat, maximal vacuum data, let \(r_i=|\xx-\xx_i|\) and
-\(\tilde A^{ab}\) be the sum of the two Bowen--York momentum and spin
-tensors. For one puncture, dropping the hole index and setting
-\(\boldsymbol n=(\xx-\xx_i)/r_i\), the contribution is
-\begin{equation}
- \tilde A_i^{ab}=\frac{3}{2r_i^2}\big[P^a n^b+P^b n^a
- -(\delta^{ab}-n^a n^b)(\boldsymbol P\cdot\boldsymbol n)\big]
- +\frac{3}{r_i^3}\big[n^a(\boldsymbol S\times\boldsymbol n)^b+
- n^b(\boldsymbol S\times\boldsymbol n)^a\big].
-\end{equation}
-Their sum analytically satisfies the momentum constraint off the punctures.
-Writing \(Q=\tilde A_{ab}\tilde A^{ab}/8\), the remaining constraint is
-\begin{equation}
- \psi=1+\frac{m_\HH}{2r_\HH}+\frac{m_\LL}{2r_\LL}+u,\qquad
- \RR_H=\nabla^2u+Q\psi^{-7}=0 . \label{eq:pde}
-\end{equation}
-The unknown \(u\) is finite at each puncture and decays as \(1/r\), with
-\(r=|\xx|\) from the binary midpoint. For the equation fit we use the
-divergence form in the flat reference metric \(g\), with \(J=\sqrt{\det g}\),
-and impose a scaled Robin condition at the outer surface,
-\begin{equation}
- J\RR_H=\partial_a(Jg^{ab}\partial_b u)+JQ\psi^{-7},\qquad
- \Bop u=(1+r)(r\partial_r u+u)=0 . \label{eq:reg}
-\end{equation}
-Here \(\partial_r\) is the spherical radial derivative at fixed direction.
-The learned spatial increments take the form \(E(r)f(\xx)\) with
-\(E(r)=(1+r^2)^{-1/2}\), so a bounded raw monopole can represent the tail.
+The distinction between \emph{solving the equation} and \emph{fitting the model} is important. The
+10,000-binary calculation uses numerical training data. Each training example is derived from a field
+correction computed from the constraint equations with a finite-difference solver. For each binary we
+express its correction in a common set of spatial functions. The targets for the parametric fit are the
+coefficients in this expansion. This is supervised training with equation-generated targets. In a direct
+physics-informed fit one would differentiate the predicted field and vary its weights to reduce the
+resulting constraint violation. We use that procedure for parts of the starting approximation.
+TwoPunctures supplies an independent accuracy check; none of its fields or bare masses enters a fit.
 
-\topic{Two masses from one field} At each internal end the ADM identity is
+Let \(\p=(q,\chi_\Ll,\chi_\Hh)\) denote a binary. The model used for the comparisons in this note evaluates
 \begin{equation}
- M_i=(1+u_i)m_i+\frac{m_\HH m_\LL}{2D},\qquad u_i=u(\xx_i).
- \label{eq:mass}
+ u_{\rm pred}(\x;\p)=u_0(\x;\p)+\sum_{k=1}^{48}
+                \widehat a_k(\p)\,\varphi_k(\x).
+ \label{eq:model}
 \end{equation}
-For \(a_i=1+u_i,\ C=2Da_\HH a_\LL,\ s_i=C+M_j-M_i\), \(j\ne i\),
-the positive root of \(x_i^2+s_i x_i-CM_i=0\) gives \(m_i=x_i/a_i\).
-We rationalize the root when \(s_i\ge0\). Thus a forward field predicts
-both masses algebraically. Satisfying \eqn{eq:mass} to roundoff checks
-internal consistency; independent mass accuracy measures the focal field.
+Each \(\varphi_k\) is a spatial function learned once and shared by all binaries. The numbers \(\widehat
+a_k\) change with the binary. In the language of the deep operator network (DeepONet) [3], the
+\emph{trunk} evaluates the spatial functions and the \emph{branch} computes their coefficients. The
+spatial and parameter fits principally determine linear expansion coefficients. Nonlinearity in the map
+comes from the starting field, its residual readings, and prescribed nonlinear functions of position and
+parameters. The input here is three numbers; no sampled input function or externally supplied initial
+field is required. The bare masses follow from the values of the same predicted field at the punctures.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{30mm}YY@{}}
+\toprule
+Part of calculation & Quantity determined & Equation or fitting criterion\\\midrule
+One training binary & A numerical correction \(\delta u\) to \(u_0\) & Solve the linearized constraint,
+boundary condition and two mass conditions.\\
+Many correction fields & The functions \(\varphi_k\) & Minimize the field error of a common spatial
+expansion, then approximate its functions on three spherical charts.\\
+Many parameter triples & A rule for predicting the coefficients \(\widehat a_k\) & Minimize weighted
+squared differences from the numerical projection coefficients.\\
+An independent binary & Accuracy of the assembled prediction & Compare \(u_{\rm pred}\) and both bare
+masses with an independent TwoPunctures solve.\\
+\bottomrule
+\end{tabularx}\end{center}
+The calculation below describes the saved, double-precision operator GWJ-094. We use a training binary to
+illustrate how its numerical targets were made and independent binaries to measure its accuracy.
 
 \newpage
-\section{Generating a training field from the equations}
-\topic{Starting field} The prior \(u_0(\xx;\lam)\) combines two
-equation-trained isolated spinning punctures, a learned binary orbital
-contribution at zero spin, and the signed first-order response of each
-spinning puncture to its linear momentum. The isolated fits exploit spin
-reversal and Kelvin inversion symmetry about half the isolated bare mass.
-They use 41 spin magnitudes, radial tanh features, and even Legendre
-degrees through \(\ell=12\). Factoring out \(\chi^2\) gives a regular
-zero-spin limit. A companion-dependent conformal background rescales the
-two isolated fields before superposition. The first-order boost responds
-to the cross term proportional to
-\(\boldsymbol n_i\!\cdot(\boldsymbol P_i\times\boldsymbol S_i)/r_i^5\),
-where \(\boldsymbol n_i=(\xx-\xx_i)/r_i\). Its isolated solve uses
-31 spin magnitudes and odd angular degrees through eleven. The subsequent
-training field captures the remaining binary interaction.
+\section{Physical inputs, unknowns and boundary conditions}
+We assume vacuum, conformal flatness, maximal slicing and Bowen--York extrinsic curvature. The two holes
+have opposite linear momenta in the orbital plane. Their spins are parallel or antiparallel to the orbital
+angular momentum. Set \(G=c=1\) and use \(M=M_\Hh+M_\Ll=1\) to measure lengths, where \(M_i\) is the
+target ADM mass of the internal asymptotic end at puncture \(i\). The ADM mass at spatial infinity is a
+distinct physical quantity. We fix the coordinate separation at \(D=10M\), take \(1\le
+q=M_\Hh/M_\Ll\le10\), and vary \(-0.9\le\chi_\Ll,\chi_\Hh\le0.9\) independently. The training therefore
+covers three free parameters; separation, spin tilts and independent momentum perturbations lie outside
+its scope.
 
-\topic{Native equation grid} Set \(b=D/2\). Before additional endpoint
-refinement, the SinhSymTP coordinates \((s,\theta,\phi)\) have
-\begin{align}
- A(s)&=A_{\max}\frac{\sinh(s/w)}{\sinh(1/w)},&
- \rho&=A\sin\theta,& z&=\sqrt{A^2+b^2}\cos\theta ,
- \label{eq:prolate}
-\end{align}
-with \(s\in[0,1]\), \(w=0.07\), \(A_{\max}=10^6M\), and
-\((x,y)=\rho(\cos\phi,\sin\phi)\). Every coarse snapshot uses
-\(160\times160\times40\) cell centers. Smooth endpoint maps applied
-before \eqn{eq:prolate} cluster the inner radial spacing according to the
-smaller hole scale and each polar endpoint according to its own hole.
-The length proxy is the isolated quasi-isotropic Kerr horizon coordinate
-\(h_i=\tfrac12 M_i\sqrt{1-\chi_i^2}\). It requires only the inputs.
-The map limits the endpoint slope to \(\min(1,\sqrt{h_i/h_*})\),
-where \(h_*\) is the equal-mass, \(|\chi|=0.9\) value. \hyperlink{kerrref}{[2]}
+In our coordinates the heavy hole lies at \(z=+D/2\), the light hole at \(z=-D/2\), and the orbital
+angular momentum points in the \(+y\) direction. Consequently \(M_\Hh=qM/(1+q)\), \(M_\Ll=M/(1+q)\), and
+\(\boldsymbol S_i=\chi_i M_i^2\hat{\boldsymbol y}\). NRPyPN supplies the radial and tangential momenta
+\(p_r,p_t\) from the target masses, separation and spins [1]. The convention in the elliptic solver is
+\(\boldsymbol P_\Ll=(-p_t,0,p_r)\), \(\boldsymbol P_\Hh=-\boldsymbol P_\Ll\). Quasi-circular here
+specifies that prescription for the initial momenta.
 
-\topic{One coupled Newton step} Close the masses of \(u_0\) with
-\eqn{eq:mass}, form \(\psi_0\), and set \(V=7Q\psi_0^{-8}\).
-With momenta and spins held fixed, the physical-space linearization is
+Let \(r_i=|\x-\x_i|\), let \(r=|\x|\) be measured from the midpoint, and write \(Q=\tilde A_{ab}\tilde
+A^{ab}/8\), using the \emph{sum} of the two Bowen--York tensors before contraction. For \(\boldsymbol
+n_i=(\x-\x_i)/r_i\), the contribution from hole \(i\) is
+\begin{equation}
+ \tilde A_i^{ab}=\frac{3}{2r_i^2}
+ \left[P_i^a n_i^b+P_i^b n_i^a-(\delta^{ab}-n_i^a n_i^b)
+ (\boldsymbol P_i\cdot\boldsymbol n_i)\right]
+ +\frac{6}{r_i^3}n_i^{(a}(\boldsymbol S_i\times\boldsymbol n_i)^{b)} .
+\end{equation}
+The contraction includes spin--momentum and inter-hole cross terms. The puncture ansatz and Hamiltonian
+constraint are
+\begin{equation}
+ \psi=1+\frac{m_\Hh}{2r_\Hh}+\frac{m_\Ll}{2r_\Ll}+u,\qquad
+ \R[u,m]=\nabla^2 u+Q\psi^{-7}=0 . \label{eq:pde}
+\end{equation}
+The specified spins and momenta solve the momentum constraint analytically off the punctures. The unknown
+field \(u\) is finite at the punctures and decays as \(1/r\). The numerical equation uses the divergence
+form \(J\R=\partial_a(Jg^{ab}\partial_b u)+JQ\psi^{-7}\), where \(g\) is the flat reference metric in the
+chosen coordinates and \(J=\sqrt{\det g}\). On the outer coordinate surface we impose
+\begin{equation}
+ \B u=(1+r)(r\partial_r u+u)=0 . \label{eq:robin}
+\end{equation}
+The radial derivative is at fixed spherical direction. All radii appearing in numerical factors such as
+\(1+r\) are in units of \(M\).
+
+\head{How a field predicts the bare masses} The mass parameters \(m_i\) in \(\psi\) differ from the
+specified internal-end ADM masses. Taking the puncture limit gives
+\begin{equation}
+ M_i=m_i[1+u(\x_i)]+\frac{m_\Hh m_\Ll}{2D} . \label{eq:mass}
+\end{equation}
+Given two field values, these equations determine the positive bare masses. For \(A_i=1+u(\x_i)\), set
+\(C=2DA_\Hh A_\Ll\) and \(s_i=C+M_j-M_i\) for \(j\ne i\). The physical root gives
+\(m_i=2CM_i/[A_i(\sqrt{s_i^2+4CM_i}+s_i)]\). For example, at \(q=4,\ \chi_\Ll=0.45,\ \chi_\Hh=-0.60\), the
+targets are \(0.8M\) and \(0.2M\). The saved model gives \(u(\x_\Hh)=0.210636,\ u(\x_\Ll)=0.120514\); its
+masses are \(0.656111M\) and \(0.173413M\). Substitution of the unrounded values recovers the target
+masses to roundoff. Only an independent solve can establish the errors of the predicted bare masses. No
+independently adjustable mass outputs or mass-label penalty are needed in Eq.~\eqref{eq:model}.
+
+\newpage
+\section{Construction of the numerical training examples}
+\head{The starting approximation} At the parameters of each binary we superpose two previously fitted
+isolated spinning-puncture fields. The companion is represented locally by a constant conformal
+background. We add a previously fitted zero-spin binary field describing the orbital contribution and the
+first-order response of each spinning hole to its momentum. The momentum response has a source
+proportional to \(\boldsymbol n_i\cdot(\boldsymbol P_i\times\boldsymbol S_i)/r_i^5\), where \(\boldsymbol
+n_i=(\x-\x_i)/r_i\). Together these terms define \(u_0\). The companion background about hole \(i\) is
+\(1+m_j^{(u=0)}/(2D)\), where the masses in this approximation are obtained by setting \(u=0\) in
+Eq.~\eqref{eq:mass}. The zero-spin orbital contribution is evaluated at the requested mass ratio. Higher
+orders in momentum and the remaining interaction between the holes are among the contributions that the
+new calculation must recover.
+
+The isolated spin fit uses an equation-residual loss. For example, with its meridional cell centers
+indexed by \(j\), outer angles by \(l\), and native spherical Jacobian \(J_s=r^2(dr/ds)\sin\theta\), it
+minimizes
+\begin{equation}
+ {\cal L}_{\rm iso}=
+ \frac1{N_{\rm int}}\sum_j (J_s\mathcal R_{\rm iso})_j^2+
+ \frac1{N_{\rm out}}\sum_l (\B u)_l^2 . \label{eq:iso}
+\end{equation}
+Here \(\mathcal R_{\rm iso}\) is Eq.~\eqref{eq:pde} for a single, unboosted spinning hole. The radial tanh
+functions respect inversion symmetry; even Legendre polynomials through degree 12 describe the angular
+dependence. The fits cover 41 spin magnitudes, factoring out \(\chi^2\) near zero. The first-order boost
+is obtained separately by least squares on the linearized single-hole equation at 31 spin magnitudes with
+odd angular degrees through eleven. All parameters of \(u_0\) are held fixed in the subsequent binary
+training.
+
+\head{One correction for one binary} Compute \(u_0\), obtain \(m_i^0\) from Eq.~\eqref{eq:mass}, and
+evaluate the full binary residual with the tabulated NRPyPN momenta. Let \(\psi_0=\psi[u_0,m^0]\) and
+\(V=7Q\psi_0^{-8}\). One coupled Newton step solves
 \begin{equation}
  (\nabla^2-V)\delta u - V\sum_i\frac{\delta m_i}{2r_i}
-       =-\RR_H[u_0],\qquad \Bop\delta u=-\Bop u_0 . \label{eq:newton}
+       =-\R[u_0,m^0],\qquad \B\delta u=-\B u_0 . \label{eq:newton}
 \end{equation}
-The implementation discretizes its \(J\)-weighted form for the raw
-field. Fourth-order meridional differences and ghost-cell parity at
-the focal and polar faces respect the half-turn factor \((-1)^m\).
-At a given meridional point the raw correction has the expansion
-\begin{equation}
- \delta f(s,\theta,\phi)=c_0(s,\theta)+
- \sum_{m=1}^{10}\big[c_m(s,\theta)\cos m\phi+
- d_m(s,\theta)\sin m\phi\big],\qquad \delta u=E\,\delta f .
-\end{equation}
-The 21 real channels encode periodicity exactly. Multiplication
-by \(V(\phi)\) couples them. Meridional factorizations for its azimuthal
-mean precondition the solve; the full angular product is reconstructed on
-rings and projected back at each iteration. The Robin row is imposed on
-the outer face.
+The discrete system includes \(J\) in each interior row and the linearization of both mass identities.
+Three linear solves give the response to the residual and to each mass variation. Evaluating those
+responses at both punctures leaves a \(2\times2\) system for \(\delta m_i\). We add \(\delta u\) to
+\(u_0\) and recompute the masses from the nonlinear identities. The solution of Eq.~\eqref{eq:newton} is
+the numerical \emph{training target}. It has finite-grid error and remaining nonlinear error after one
+step.
 
-Solve once for the defect and once for each bare-mass response. The two
-focal values of these three solutions and the derivative of \eqn{eq:mass}
-reduce the remaining coupling to a \(2\times2\) Schur system. Add the
-resulting increment and reclose both masses nonlinearly. The training
-snapshot is this finite-grid \(\delta u\). A second Newton step addresses
-linearization error; a finer grid addresses discretization error. An extra
-branch-training stage can use the same snapshot without performing either.
+\head{A saved example} For the training binary \(q=10,\ \chi_\Ll=+0.9,\ \chi_\Hh=-0.9\), the computed
+correction at the heavy and light punctures was \(+0.0007560\) and \(+0.040764\). The associated light
+bare mass changed from \(0.0320386M\) to \(0.0315849M\). On that equation mesh the root-mean-square (RMS)
+of \(J\R\) decreased from \(5.41\times10^{-3}\) to \(5.02\times10^{-5}\). The field correction throughout
+the domain is the data supplied by this example. Its projections onto the shared spatial functions give
+the 48 numbers the model attempts to predict. The residual values describe how well the discrete equation
+was solved; they are neither coefficient labels nor independent field errors.
 
 \newpage
-\section{Spatial sampling and overlap}
-Three sets of points enter at different places. Equating their resolutions
-would misidentify which approximation limits the operator.
-\begin{center}\small
-\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{32mm}Y@{}}
-\toprule
-Operation & Sampling and dependence on binary parameters\\\midrule
-Equation snapshot & A horizon-adapted native SinhSymTP grid for each binary
-(\S2). Both foci lie on the symmetry axis.\\
-Projection of a snapshot & A common physical quadrature on two puncture balls
-and one midpoint-centered exterior. The template uses
-\(q=10,\ \chi_\LL=\chi_\HH=+0.9\); azimuth is integrated mode by mode.
-Common points give different binaries the same projection metric.\\
-Spline fit of spatial modes & Shared radial and polar samples in each spherical
-chart. The first group of modes uses \(384\times128\) points per chart and
-the second \(192\times64\). The prescribed chart maps and their blending
-radii are fixed across the parameter family.\\\bottomrule
-\end{tabularx}\end{center}
+\section{Spatial grids and the common field expansion}
+The binary equation solve uses one coordinate system with foci at the two punctures. In the native
+SinhSymTP coordinates \(s,\theta,\phi\),
+\begin{equation}
+ A=10^6 M\frac{\sinh(s/0.07)}{\sinh(1/0.07)},\qquad
+ \rho=A\sin\theta,\qquad z=\sqrt{A^2+(D/2)^2}\cos\theta .
+ \label{eq:grid}
+\end{equation}
+Here \(s\in[0,1]\), \(\rho=\sqrt{x^2+y^2}\), and \(\phi\) is the usual azimuth about the separation axis.
+Each binary uses \(160\times160\times40\) cell centers, with nonuniform spacing in \(s,\theta\) and
+uniform spacing in \(\phi\). We use the isolated quasi-isotropic horizon radius
+\(h_i=M_i\sqrt{1-\chi_i^2}/2\) solely as a length estimate [2]. A smooth coordinate map reduces the inner
+radial spacing according to the smaller \(h_i\) and the polar spacing at each focus according to its own
+\(h_i\). The endpoint slope is \(\min(1,\sqrt{h_i/h_*})\), with \(h_*\) taken at equal mass and
+\(|\chi|=0.9\). For the \(q=10\) example above the estimates are \(0.1981M\) and \(0.01981M\),
+respectively. Fourth-order meridional differences and reflection with a half-turn in azimuth impose
+regularity across the coordinate faces. On each ring we retain the constant plus sine and cosine through
+\(m=10\). The reaction coefficient \(V(\phi)\) couples these harmonics. Inverting meridional blocks with
+the azimuthally averaged \(V\) accelerates the iteration; the residual includes the full angular product.
+
+For comparing training fields we use a second, common quadrature in physical space. It consists of a ball
+about each puncture and a midpoint-centered exterior. We use the same points for every binary, drawn from
+the adapted three-chart grid of the \(q=10,\ \chi_\Ll=\chi_\Hh=+0.9\) case. A common quadrature lets us
+take inner products between fields computed on different native grids.
 
 \begin{center}
 \begin{tikzpicture}[x=.32cm,y=.32cm,font=\small]
@@ -201,251 +231,260 @@ radii are fixed across the parameter family.\\\bottomrule
 \end{scope}
 \end{tikzpicture}
 \end{center}
-{\small\textbf{Figure 1.} Meridional section at \(D=10M\), with the light
-hole on the left. Selected coordinate curves show the geometry. Shading
-marks the two overlap annuli. Only part of the exterior is drawn.}
+{\small\textbf{Figure 1.} Selected coordinate curves in a meridional plane, in units of \(M\). Left, the
+grid on which Eq.~\eqref{eq:newton} is solved. Right, the spherical charts used for projection and for
+describing the learned field. Shading marks their overlaps.}
 
-\topic{Where resolution changes} Each ball has full weight to local radius
-\(1.8M\), then tapers to zero at \(3.7M\). The exterior supplies the
-complement; the three \(C^6\) weights sum to one. At \(q=10\) and
-\(|\chi_i|=0.9\), \(h_\HH=0.198M\) and \(h_\LL=0.0198M\), despite
-the equal support radii. The shared radial sampling is much finer in the
-light core than its support radius alone suggests. Halfway through its
-outward-facing overlap, adjacent first-band radial samples are \(0.054M\)
-apart in the local chart and \(0.310M\) apart in the exterior.
-
-For a local weight \(w\), the Laplacian of \(wu_i+(1-w)u_e\) contains
-\(2\nabla w\cdot\nabla(u_i-u_e)+(u_i-u_e)\Delta w\) in addition to the
-weighted chart Laplacians. Smooth blending preserves continuity, but
-accuracy in the overlap also requires both charts to resolve the field and
-its gradient. Shifted quadrature and overlap-specific errors test this.
-
-A controlled sampling alternative would keep one sphere about each puncture
-and use the native SinhSymTP mesh in the exterior. Only the spheres would
-carry weight deep in the cores; both sampling rules would contribute
-through the transition with their physical-volume and partition weights.
-Refitting the same modes at equal total point count would isolate the
-effect of moving the samples. Changing the mesh of the finite-difference
-equation solve would additionally require a consistent interface stencil.
-
-\newpage
-\section{From equation snapshots to shared spatial functions}
-\topic{Physical projection} The rank reduction uses the method of
-snapshots. Its inner product gives appreciable weight to both near-hole
-regions \(r_i<3M_i\), the inner binary domain \(r<15M\), and the exterior
-\(r\ge15M\). Here \(M_i\) in the regional radii are the template masses.
-For regular correction fields \(f,g\) the metric has the structure
+\head{Which spatial functions are retained} From the original 283 numerical corrections \(\delta u_n\),
+choose 24 functions spanning the subspace \(S\) that minimizes
 \begin{equation}
- \langle f,g\rangle_*=
- \sum_{\Omega}\frac{\int_\Omega fg\,dV}{\int_\Omega E^2\,dV}
- +\sum_i f(\xx_i)g(\xx_i)+c_\infty(f)c_\infty(g).
+ {\cal L}_{\rm space}(S)=\sum_n
+ \frac{\|\delta u_n-P_S\delta u_n\|_*^2}{\|\delta u_n\|_*^2} .
  \label{eq:pod}
 \end{equation}
-The last functional is the angular mean of \(f/E\) on the outer surface.
-The physical quadrature includes the Jacobian and the partition of unity.
-The regional terms intentionally overlap. The azimuthal mean of a product
-weights nonzero real sine and cosine channels by \(1/2\). The focal and
-monopole terms retain information that a volume norm can suppress.
-
-Form the Gram matrix of the 283 original correction snapshots after
-normalizing each by its own norm. Its leading 24 eigenvectors give a
-proper orthogonal decomposition (POD) of spatial shapes.
-Project the unscaled corrections to recover physical amplitudes. A second
-24-dimensional basis is extracted from the residual orthogonal to the first.
-For the 9,717 additional binaries, the first-band projections, energy,
-foci, and outer monopole were retained. Complementary projections are
-estimated from the stored products against five original bases. The
-unmeasured energy bounds that estimate. The original 283 fields permit
-direct projections onto both bands.
-
-\topic{Separated representation} For two bands of spatial functions
-\(\Phi_{bk}\) and predicted amplitudes \(a_{bk}\), the saved field is
-\begin{equation}
- u_{\rm op}(\xx;\lam)=u_0(\xx;\lam)
-       +E(r)\sum_{b=1}^2\sum_{k=1}^{24}a_{bk}(\lam)\,
-          \Phi_{bk}(\xx),\qquad
- \Phi_{bk}=\sum_{\alpha=\HH,\LL,e}w_\alpha\,F_{\alpha bk}.
- \label{eq:forward}
-\end{equation}
-Here \(\Phi_{bk}\) is a \emph{raw} mode, with \(E\Phi_{bk}\) approximating
-the physical POD function. This is a DeepONet-style branch--trunk
-contraction specialized to a finite-dimensional family of physical inputs.
-The 48 amplitudes count spatial patterns. Each pattern has its own
-azimuthal expansion about the common separation axis. \hyperlink{deepref}{[3]}
-
-\topic{Regular three-chart decoder} A base readout combines frozen tanh
-radial features with polar functions and real azimuthal harmonics through
-\(m=10\). It is fitted using samples from the strong-spin \(q=1\) and
-\(q=10\) geometries. Local factors such as
-\((x+\mathrm i y)^m/(L_\alpha^2+r_\alpha^2)^{m/2}\) enforce the
-axis behavior. Both focal values and the outer raw monopole constrain the
-fit. A tensor-product cubic spline then fits each chart's remaining mode
-error for \(m\le4\), including sine and cosine amplitudes with the factor
-\(\sin^m\theta_\alpha\). Its coordinates are
-\begin{equation}
- t_\alpha=\frac{\log[1+(r_\alpha/\ell_\alpha)^2]}
-                   {\log[1+(R_\alpha/\ell_\alpha)^2]},\qquad
- v_\alpha=(1+\cos\theta_\alpha)/2 .
-\end{equation}
-Here \(r_\alpha,\theta_\alpha\) are measured from the chart center,
-\(R_\alpha\) is its outer radius, and \(L_\alpha\) sets the regularization
-length in the tanh trunk. The two local \(\ell_\alpha\) are one tenth of the smallest respective
-horizon proxy in the design; the exterior uses \(D/40\). The spline grids
-are \(192\times64\) and \(96\times32\) coefficients per chart for bands one
-and two. Each active chart fits the entire restriction in its overlap.
-The exterior fit also sees its masked interior. Tapers preserve the focal
-and asymptotic constraints when the spline increments are added.
+Here \(P_S\) is orthogonal projection. The norm measures field error in four physical regions and includes
+the two puncture values and the outer monopole (Appendix~\ref{app:fits}). Dividing by the correction norm
+assigns equal importance to each training binary when selecting the spatial shapes. The puncture and
+outer-boundary terms give the basis sensitivity to the bare masses and the \(1/r\) tail. Diagonalizing the
+matrix of inner products of the normalized fields gives the minimizing subspace, the usual proper
+orthogonal decomposition. The next 24 eigenvectors of this same normalized ensemble supply modes 25
+through 48. We explicitly orthogonalize them against the first 24. The 48 coefficients of a binary
+describe entire spatial patterns. The azimuthal index \(m\) describes angular structure \emph{within} each
+pattern.
 
 \newpage
-\section{Multistage training in parameter space}
-\topic{What is amplified} In the 1D prototype, the RMS equation residual
-of the frozen prefix sets the next correction's output scale. Early stages
-can fit nonlinear hidden features by variable projection and
-Levenberg--Marquardt; later stages refine linear readouts. The fixed-binary
-C06 solve used radial tanh features, polar expansions and real Fourier
-modes with successively refined resolution and bandwidth. Its relative
-field error inside \(15M\) fell from \(1.97\times10^{-3}\) after one
-stage to \(7.55\times10^{-7}\) after five on GW150914. This is the
-fixed-case benchmark. In the parametric run, the quantity rescaled at
-each new branch stage is the unresolved \emph{amplitude} of an
-equation-derived snapshot. Additional stages reduce regression error;
-the snapshot resolution and the spatial span set independent limits.
+\section{Training the spatial and parameter functions}
+\head{A field at arbitrary coordinates} The basis just constructed is known on the native grid. To
+evaluate it at new points, we fit each spatial function on the three spherical charts. A smooth partition
+of unity combines their predictions. Each hole has weight one to local radius \(1.8M\) and zero beyond
+\(3.7M\); the exterior weight is the complement. Both radii are fixed at this separation. We represent
+each physical function as \(E(r)\) times a bounded function, where \(E=(1+r^2)^{-1/2}\). The spatial fit
+first determines linear coefficients of prescribed radial tanh functions and regular polar/Fourier factors
+through \(m=10\), using samples from the strong-spin \(q=1\) and \(q=10\) grids. It minimizes weighted
+squared field differences subject to agreement at both punctures and in the outer angular mean for the
+axisymmetric part.
 
-\topic{Parameter design} The 10,000 binaries include 27 anchors and
-256 original interior cases. The expansion adds 7,157 Latin-hypercube
-interior cases, 320 cases on each of six faces, and 640 cases with both
-spin magnitudes at most 0.3. Sampling uses \(\log q\) and the two signed
-spins. Four folds of the first-band fit omit each of the 9,973 non-anchor
-binaries once. For the complementary-band comparison the original 283
-dictionary inputs are shared and the 9,717 additional binaries are
-cross-validated. Separate development binaries test the whole map.
+A cubic spline on each chart then fits the remaining spatial error for \(m\le4\). The first 24 functions
+use \(192\times64\) radial and polar coefficients per chart, fitted on \(384\times128\) samples. The
+second 24 use \(96\times32\) coefficients and \(192\times64\) samples. These are the \emph{third} set of
+points in the workflow. In a chart centered on the separation axis, a typical mode is expanded as
+\(E(r)[c_0(r_\alpha,\theta_\alpha)+\sum_{m>0}(c_m\cos m\phi+d_m\sin m\phi)]\). All three charts share
+\(\phi\); the sine and cosine amplitudes depend on the local radius and polar angle. The fitted chart
+functions are blended before differentiating the total field. Thus \(\nabla^2 u_{\rm pred}\) contains
+derivatives of the blending weights and is sensitive to disagreement between charts in their overlaps. The
+prescribed maps and spatial coefficients serve every binary. For a new binary we reuse those spatial
+functions and recompute the starting field and the 48 amplitudes.
 
-\topic{Branch inputs and fits} For each query the frozen prior is evaluated
-at 96 residual probes. Three radii per puncture (\(0.12,0.5,2.5\) times its
-target mass) and two exterior radii (\(8M,22M\)) are sampled at three
-polar directions and four azimuths. These length-scaled defects can be
-computed from the parameters and saved prior. The exact NRPyPN momenta
-enter the equation targets and external checks. The forward prior and
-sensors use an embedded regression for the momenta.
-\begin{center}\small
-\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{26mm}Y@{}}
-\toprule
-Branch stage & Fit with the earlier predictor frozen\\\midrule
-1. Conditioned fit & Predict the 24 amplitudes by ridge regression on
-the scaled parameters, 24 whitened principal components of the 96
-standardized residual probes, and parameter--probe products.\\
-2 and 3. Local fits & Fit the remaining amplitude discrepancy with
-\(3^3\), then \(5^3\), Gaussian centers in parameter space. Each gate
-modulates a constant and eight probe components. Normalize the remaining
-components by their weighted training RMS and restore their physical scale
-when adding the increment.\\
-4. Cubic fit & For the first band, fit the remaining discrepancy with
-kernels \(\|p-p_n\|^3\) centered at the training inputs \(p_n\), an affine
-tail, and the polynomial side conditions. Scale each correction by the
-norm of the preceding amplitude prediction with a finite floor.\\\bottomrule
-\end{tabularx}\end{center}
-Here \(p\) comprises normalized \(\log q\) and both signed spins.
-For stages 2 and 3, let \(a^*_{nk}\) be the projected coefficient of
-binary \(n\) in spatial mode \(k\), and \(e_{nk}=a^*_{nk}-a^{\rm prev}_{nk}\).
-With normalized row weights \(\omega_n\propto1/\max(\|a^*_n\|,\epsilon)\)
-and a positive numerical floor \(\epsilon\), the scale and update are
+\head{What is fitted across binaries} For binary \(n\), the target for mode \(k\) is the coefficient
+\(a_{nk}=\langle\delta u_n,\varphi_k^{\rm native}\rangle_*\) in the numerical basis, before its
+approximation on the charts. First-group targets are measured directly. All 48 targets are measured
+directly for the original 283 fields. For the additional 9,717 binaries, only inner products against five
+previously chosen mode sets and summary quantities were retained. The second group of 24 targets is
+therefore estimated from those products. The unresolved part of the field energy bounds that
+approximation.
+
+The coefficient model receives the three physical parameters and 96 measurements of the Hamiltonian
+residual of the \emph{starting field}. A residual reading near the lighter puncture, for example, tells
+whether the starting approximation violates the constraint near that puncture. It can help distinguish
+binaries requiring different local corrections. All 96 can be computed for an unseen binary. For binary
+\(n\), collect functions of its three parameters and residual readings in a row \(F_n\) (specified in
+the next section). The first fit determines a matrix of coefficients \(W\) by regularized least squares,
 \begin{equation}
- \sigma_k=\sqrt{N^{-1}\sum_n(\omega_n e_{nk})^2},\qquad
- a^{\rm new}_k=a^{\rm prev}_k+\sigma_k\,g_k(p,\text{probes}).
+ {\cal L}_1(b,W)=
+ \sum_n w_n^2\big\|a_n-b-F_nW\big\|_2^2+\gamma_1\|W\|_F^2 .
+ \label{eq:main}
 \end{equation}
-Ridge regression fits \(g_k\) to \(e_{nk}/\sigma_k\) using these row weights.
-Small unresolved components thus enter the fit at comparable scale.
-The saved GWJ-094 uses all four stages for band one and the separately
-trained three-stage head for band two. Spatial and parameter stages can
-therefore be tested independently. A forward query evaluates the probes
-once, contracts the two sets of coefficients with the learned spatial
-modes at requested points and both foci, then applies \eqn{eq:mass}.
-This requires no query-specific optimization. Snapshot generation was
-distributed over CPUs; repeated fixed-shape branch fits used JAX float64
-on one H100. The 10,000-binary three-stage campaign took 18 min 44 s in
-its preparation, fitting and scoring allocation, with existing dictionaries
-and prior already available.
+Here \(a_n\) is a vector of 24 numerical coefficients, \(b\) is an unpenalized constant vector, and
+\(\|W\|_F^2\) sums the squared entries of \(W\). A separate fit is made for each group. We choose \(w_n\)
+inversely proportional to \(\|a_n\|_2\), so that large-amplitude binaries do not dominate. The last term
+limits poorly determined weights. The target on the right-hand side of this regression is a numerical
+field projection. Neither a TwoPunctures field, a reference bare mass, nor the residual of the predicted
+field appears in Eq.~\eqref{eq:main}.
+
+\head{What a direct residual loss would measure} To train the shared model on the equation itself, one
+would evaluate \(u_{\rm pred}\) on interior points \(j\) and outer points \(l\) for each binary \(n\), and
+minimize, for example,
+\begin{equation}
+ {\cal L}_{\rm direct}=
+ \sum_{n,j} W_{nj}\big(J\R[u_{\rm pred},m_{\rm pred}]\big)_{nj}^{\,2}
+ +\sum_{n,l}W^B_{nl}\big(\B u_{\rm pred}\big)_{nl}^{\,2} .
+ \label{eq:direct}
+\end{equation}
+The positive quadrature weights specify the sampling and relative influence of the two terms. The masses
+in the source would be recomputed from the current predicted field. Each training input then needs
+parameters and collocation coordinates; the desired equation and Robin residuals are both zero. No
+precomputed binary solution is needed to define this loss. Adding it to refine the present weights would
+retain the numerical examples used earlier. Training without such examples throughout would also require
+learning the spatial functions and their parameter dependence without their numerical projection targets.
+Equation~\eqref{eq:direct} is a proposed alternative for the shared model. The reported parameter fits
+used Eq.~\eqref{eq:main} and its successive corrections.
 
 \newpage
-\section{Validation and priorities for refinement}
-An independent TwoPunctures solve \hyperlink{tpref}{[4]} uses the same centers, momenta, spins,
-and target ADM masses and iterates its own bare masses. Its spectral
-field is reserved for evaluation. For a region \(\Omega\) we report
-\(\epsilon_\Omega=\big[\int_\Omega(u_{\rm op}-u_\tp)^2dV/
-\int_\Omega u_\tp^2dV\big]^{1/2}\), and for each hole
-\(\epsilon_{m_i}=|m_i/m_{i,\tp}-1|\).
-The historical quadrature has \(256\times256\times64\) cell centers through
-\(10^6M\); selected inputs are rescored at \(320\times320\times80\).
-We also report each core, each overlap, and the near exterior inside
-\(15M\). Nonlinear residuals on independent parameter panels and the
-integral identity \(-\oint\nabla u\cdot d\boldsymbol S=\int Q\psi^{-7}dV\)
-check equation and tail consistency.
+\section{Successive fits and prediction for a new binary}
+The full training set contains 10,000 distinct binaries. The initial 283 comprise 27 fixed anchor points
+and 256 interior samples. We added 7,157 interior Latin-hypercube samples, 320 samples on each of the six
+faces of the parameter box, and 640 samples with both spin magnitudes below or equal to 0.3. The
+coordinates sampled are \(\log q,\chi_\Ll,\chi_\Hh\). The extra training points on the faces sample the
+extremes of the range; the low-spin subset resolves binaries where the spin contribution to the field is
+small. Each example is generated once. A fit uses the rows of the training set together in a linear
+algebra solve; its iterations do not draw a new set of binaries.
+
+After the first fit we hold its weights fixed and compute the error of every predicted coefficient. At
+stage \(j\), for binary \(n\) and mode \(k\), define \(e_{nk}=a_{nk}-\widehat a^{(j-1)}_{nk}\). For stages
+2 and 3 we divide each column of errors by its weighted RMS \(s_k\), fit the scaled discrepancy by least
+squares, and multiply by \(s_k\) when adding the new prediction:
+\begin{equation}
+ s_k^2=\frac{1}{N}\sum_n (w_ne_{nk})^2,\qquad
+ \widehat a^{(j)}_k(\p)=\widehat a^{(j-1)}_k(\p)+s_k\,g_{jk}(\p).
+ \label{eq:stage}
+\end{equation}
+If all remaining errors in one coefficient decrease tenfold, its \(s_k\) decreases by the same factor. The
+next fit therefore sees comparable numerical values. The 1D prototype instead set the size of each new
+field correction from the residual of the previous field. Applied to the fixed GW150914 calculation with
+tanh, polar and Fourier functions, that earlier approach reached \(1.97\times10^{-3}\) inner field error
+after one stage and \(7.55\times10^{-7}\) after five (C06). Here the rescaled quantity is the coefficient
+error against a finite-grid target. The functions \(g_{jk}\) also receive the starting-field residual
+readings. The table describes how the allowed dependence on the inputs changes as the discrepancy becomes
+smaller.
 
 \begin{center}\small
-\begin{tabular}{@{}rrrrrrrr@{}}
+\begin{tabularx}{\linewidth}{@{}lY@{}}
 \toprule
-\(q\) & \(\chi_\LL\) & \(\chi_\HH\) & TP & \(\epsilon_{r<15M}\) &
-\(\epsilon_{\rm full}\) & \(\epsilon_{m_\HH}\) & \(\epsilon_{m_\LL}\)\\\midrule
-\multicolumn{8}{@{}l}{\itshape Omitted development binaries}\\
-4 & +.45 & $-.60$ & 60 & \(\ee{7.15}{-6}\) & \(\ee{6.99}{-6}\) & \(\ee{2.56}{-6}\) & \(\ee{6.94}{-6}\)\\
-10 & +.018 & $-.036$ & 60 & \(\ee{2.33}{-5}\) & \(\ee{1.94}{-5}\) & \(\ee{1.18}{-7}\) & \(\ee{1.70}{-6}\)\\
-6.78 & $-.90$ & $-.48$ & 72 & \(\ee{1.41}{-4}\) & \(\ee{1.18}{-4}\) & \(\ee{1.66}{-6}\) & \(\ee{5.34}{-4}\)\\
-\midrule
-\multicolumn{8}{@{}l}{\itshape Training anchors}\\
-1 & 0 & 0 & 48 & \(\ee{4.67}{-7}\) & \(\ee{5.51}{-7}\) & \(\ee{1.52}{-7}\) & \(\ee{2.11}{-7}\)\\
-10 & +.90 & $-.90$ & 96 & \(\ee{5.65}{-5}\) & \(\ee{4.64}{-5}\) & \(\ee{6.19}{-6}\) & \(\ee{9.37}{-4}\)\\
-10 & $-.90$ & +.90 & 60 & \(\ee{3.43}{-4}\) & \(\ee{3.29}{-4}\) & \(\ee{2.35}{-5}\) & \(\ee{7.57}{-3}\)\\
+Stage & Input dependence of the term being fitted\\\midrule
+1 & Linear in the scaled binary parameters, 24 principal components of the 96 residual readings, and their
+pairwise parameter--component products.\\
+2 & A different linear correction in eight residual components for each of \(3^3\) regions in the
+parameter box. Overlapping Gaussian weights blend these corrections smoothly.\\
+3 & Repeat with \(5^3\) Gaussian centers to resolve finer parameter dependence.\\
+4 & For the first 24 amplitudes only, fit the remaining error with a cubic radial basis function centered
+at each training binary and an affine term. This final term depends on the three scaled parameters.\\
 \bottomrule
-\end{tabular}
-\end{center}
-{\small\textbf{Table 1.} Forward-only GWJ-094 errors. TP denotes the
-meridional spectral resolution of the reference. The first two rows use
-the finer evaluation quadrature. Displayed parameters are rounded.}
+\end{tabularx}\end{center}
+The saved model adds both groups of 24 to the same \(u_0\), once. In the first-group tests, the relative
+error of the numerical correction over 9,973 cases omitted in turn from four fits decreased from
+\(0.03499\) to \(0.02202\), \(0.01425\), and \(0.01070\) after stages 1 through 4. The 27 anchors entered
+every fit. For the second group of modes, all 283 original basis-building binaries were retained and the
+9,717 new ones were omitted in turn. These are errors relative to the \emph{correction}, measured in the
+projection norm. They do not estimate the relative error of the final \(u\) against an independent
+elliptic solution.
 
-\topic{Locating the error} Four fields distinguish the approximation errors
-on an omitted binary. They are the complete numerical snapshot plus prior, its native POD projection,
-the chart representation with those same amplitudes, and the learned
-forward prediction. At weak-spin \(q=10\), the light-overlap discrepancy
-against TP60 goes from \(2.28\times10^{-6}\) for the native projection
-to \(3.60\times10^{-5}\) on the charts. At \(q=6.78\) the complete
-coarse numerical field already differs from TP72 by \(1.29\times10^{-4}\)
-inside \(15M\). The flux/source ratios for the forward \(q=4\) and weak
-\(q=10\) fields are 0.999945 and 0.999995. A global flux can thus be
-accurate despite a localized field discrepancy.
+At prediction time we construct \(u_0\), evaluate its 96 residual readings, compute the 48 coefficients,
+and evaluate Eq.~\eqref{eq:model} at the requested points and both punctures. The starting approximation
+and its readings use a saved fit to the NRPyPN momenta. The offline binary equations and reference solves
+use NRPyPN's tabulated values directly. No new elliptic solve is required for this prediction. An optional
+subsequent Newton correction starts from the \emph{predicted} field and incurs a separate numerical solve.
+The offline field generation was distributed over CPUs; the shared coefficient fits used JAX in double
+precision on an H100.
 
-\topic{Refinement} Replacing each spin in the cubic head by a signed
-square root of the isolated bare-mass deficit reduced the first-band relative
-correction RMS on 9,973 omissions from 0.0107 to 0.00416. A later fit
-reduced complementary-amplitude RMS from 0.110 to 0.0269, while the
-inner field error on weak \(q=10\) stayed near \(2\times10^{-5}\).
-To test finite-grid bias, another stage used 64 fit cases and 16 omissions
-with two Newton steps at 160 and 256 meridional cells per direction.
-Signed extrapolation estimated the finite-512 field; two omitted inputs
-received direct 512-grid checks. A
-radial-refinement test doubles first-band spline and sample counts at
-fixed polar resolution; a sampling-only comparison could instead redistribute
-the same points through the overlaps. Optional per-query Newton corrections
-are timed separately. On one \(q=10\) anchor, a \(256^2\times40\) correction
-from GWJ-094 took 29 s locally and reached \(8.23\times10^{-6}\) inner
-field error, with \(5.54\times10^{-5}\) light-mass error against TP108.
-Refining this reference itself from TP96 to TP108 changed the light mass
-by \(1.57\times10^{-5}\) relative, which limits an accuracy claim at that scale.
-The held-out \(10^{-5}\) field and both-mass goal remains open. Two final
-acceptance binaries were still sealed at this snapshot.
+\newpage
+\section{Independent accuracy and implications for training}
+TwoPunctures [4] solves the same physical problem, including its own iteration on bare masses to achieve
+the target ADM masses. We integrate the regular field error using the Euclidean volume element,
+\begin{equation}
+ \epsilon_\Omega=\left[\frac{\int_\Omega(u_{\rm pred}-u_{\rm TP})^2\,dV}
+ {\int_\Omega u_{\rm TP}^2\,dV}\right]^{1/2},\qquad
+ \epsilon_{m_i}=\left|\frac{m_{i,\rm pred}}{m_{i,\rm TP}}-1\right|.
+ \label{eq:error}
+\end{equation}
+The evaluation grid has \(256\times256\times64\) cell centers through \(10^6M\); selected cases use
+\(320\times320\times80\). We measure each core, each overlap and the near exterior inside \(15M\), as well
+as the whole inner and full domains. Table~\ref{tab:results} uses the forward prediction with all weights
+fixed. Here and in the spatial projection, \(dV=d^3x=J\,d^3\xi\) is Euclidean background volume in the
+reference coordinates; no factor of \(\psi^6\) enters.
 
-{\small\emph{Record.} \href{\campaign}{Pinned experiment log},
-GWJ-086 (design), 088--094 (operator), 097 (error attribution),
-099--103 (refinements).}
+\begin{table}[h!]\centering\small
+\begin{tabular}{@{}rrrcrrrr@{}}\toprule
+\(q\)& \(\chi_\Ll\)& \(\chi_\Hh\)& TP & \(\epsilon_{r<15M}\)&\(\epsilon_{\rm
+full}\)&\(\epsilon_{m_\Hh}\)&\(\epsilon_{m_\Ll}\)\\\midrule
+\multicolumn{8}{@{}l}{\emph{Omitted development binaries}}\\
+4&+.45&$-.60$&60&\(\scin{7.15}{-6}\)&\(\scin{6.99}{-6}\)&\(\scin{2.56}{-6}\)&\(\scin{6.94}{-6}\)\\
+10&+.018&$-.036$&60&\(\scin{2.33}{-5}\)&\(\scin{1.94}{-5}\)&\(\scin{1.18}{-7}\)&\(\scin{1.70}{-6}\)\\
+6.78&$-.90$&$-.48$&72&\(\scin{1.41}{-4}\)&\(\scin{1.18}{-4}\)&\(\scin{1.66}{-6}\)&\(\scin{5.34}{-4}\)\\\midrule
+\multicolumn{8}{@{}l}{\emph{Binaries also present in training}}\\
+1&0&0&48&\(\scin{4.67}{-7}\)&\(\scin{5.51}{-7}\)&\(\scin{1.52}{-7}\)&\(\scin{2.11}{-7}\)\\
+10&+.90&$-.90$&96&\(\scin{5.65}{-5}\)&\(\scin{4.64}{-5}\)&\(\scin{6.19}{-6}\)&\(\scin{9.37}{-4}\)\\
+10&$-.90$&+.90&60&\(\scin{3.43}{-4}\)&\(\scin{3.29}{-4}\)&\(\scin{2.35}{-5}\)&\(\scin{7.57}{-3}\)\\\bottomrule\end{tabular}
+\caption{Relative errors of the saved operator. TP is the meridional spectral resolution of the reference.
+The first two rows use the finer evaluation quadrature; displayed parameters are
+rounded.}\label{tab:results}
+\end{table}
 
-\smallskip
-{\small\setlength{\parskip}{1pt}
-\textbf{References}\par
-\hypertarget{pnref}{[1]} J.~Healy et al.,
-\href{https://arxiv.org/abs/1702.00872}{Post-Newtonian quasicircular initial orbits for numerical relativity} (2017).\par
-\hypertarget{kerrref}{[2]} Y.~T.~Liu, Z.~B.~Etienne and S.~L.~Shapiro,
-\href{https://arxiv.org/abs/1001.4077}{Evolution of near-extremal-spin black holes} (2010), Sec.~II.\par
-\hypertarget{deepref}{[3]} L.~Lu et al.,
-\href{https://doi.org/10.1038/s42256-021-00302-5}{Learning nonlinear operators via DeepONet} (2021).\par
-\hypertarget{tpref}{[4]} M.~Ansorg, B.~Br\"ugmann and W.~Tichy,
-\href{https://arxiv.org/abs/gr-qc/0404056}{A single-domain spectral method for black hole puncture data} (2004).\par}
+\head{What limits accuracy} On the weak-spin \(q=10\) binary, supplying coefficients taken directly from
+that binary's numerical field gives a light-hole overlap error of \(2.28\times10^{-6}\) using the native
+spatial functions. Using the same coefficients with the three-chart approximation gives
+\(3.60\times10^{-5}\). This isolates an error in representing the spatial functions. At \(q=6.78\) the
+numerical field used as the target already has inner error \(1.29\times10^{-4}\) against TP72. More
+accurate regression on those targets alone cannot remove that discrepancy systematically. Checks on two
+independent 96-binary panels evaluate the nonlinear residual. Comparing \(-\oint\nabla u\cdot d\boldsymbol
+S\) with \(\int Q\psi^{-7}dV\) also tests the outer monopole; their ratios are 0.999945 and 0.999995 at
+\(q=4\) and weak \(q=10\).
+
+\head{What has been tried} Refinements separately change the spin coordinate of the coefficient fit, the
+radial resolution of the first group's spatial representation, or the accuracy of the numerical training
+corrections. For the latter, two Newton steps on each of the 160 and 256 meridional meshes supplied an
+extrapolation to 512 cells per direction. Of 80 binaries already in the coarse training set, 64 fitted
+this additional correction and 16 were omitted from that fit. Two omitted binaries were solved directly at
+512 for a check. The \(10^{-5}\) held-out field and both-mass criterion remains open. At the high-spin
+\(q=10\) training example, refining the independent reference from TP96 to TP108 changed the light bare
+mass by \(1.57\times10^{-5}\) relative. Open reference results guide development. Two final acceptance
+binaries remain reserved. A local test of a separate Newton step from the saved operator at the high-spin
+training example took 29 s on a \(256\times256\times40\) mesh. It gave \(8.23\times10^{-6}\) inner field
+error and \(5.54\times10^{-5}\) light-mass error against TP108. Those figures include an elliptic solve at
+prediction time.
+
+
+\newpage
+\appendix
+\section{Specification of the fits}\label{app:fits}
+\head{Spatial norm and local fits} For a physical correction error \(v\), let \(\Omega\) run over the two
+balls \(r_i<3M_i\) (masses of the common quadrature binary), the binary region \(r<15M\), and \(r\ge15M\).
+We use
+\begin{equation}
+ \|v\|_*^2=\sum_\Omega
+ \frac{\int_\Omega v^2\,dV}{\int_\Omega E(r)^2\,dV}
+ +v(\x_\Hh)^2+v(\x_\Ll)^2+
+ \big\langle v/E\big\rangle_{\rm outer}^2 .
+\end{equation}
+Overlapping physical regions intentionally receive both contributions. Real sine and cosine coefficients
+with \(m>0\) each contribute one half of their square to the azimuthal mean. The tanh fit uses the volume
+part of this norm on its two sampling geometries. It enforces agreement in both puncture values and in the
+angular mean of the physical field on the outer surface. On each chart the spline fit works on the
+remaining error divided by \(E\). It first fits in polar angle on each shell (weight \(\sin\theta\) in the
+squared error), then fits the resulting coefficients in the radial coordinate. Both solves use a ridge
+parameter \(10^{-6}\) times the largest singular value of their respective design matrix, squared in the
+normal equations. All exterior fitting rows are used, including those inside the balls. At evaluation only
+the smooth partition weights determine the exterior contribution.
+
+The radial spline coordinate is \(\log[1+(r_\alpha/\ell_\alpha)^2]/\log[1+(R_\alpha/\ell_\alpha)^2]\),
+with chart radius \(R_\alpha\); the polar coordinate is \((1+\cos\theta_\alpha)/2\). Each local
+\(\ell_\alpha\) is one tenth the smallest corresponding horizon estimate over the parameter range. The
+exterior uses \(D/40\). Factors \(\sin^m\theta_\alpha\) enforce axis regularity, central tapers preserve
+the puncture values and an outer taper preserves the long-range constraint.
+
+\head{Coefficient weights} Use scaled parameters \(p=(2\log_{10}q-1,\chi_\Ll/0.9,\chi_\Hh/0.9)\). The 96
+residual readings are taken at \(0.12,0.5,2.5\) individual masses about each puncture and \(8M,22M\) about
+the midpoint, with three polar directions and four azimuths per shell. They measure the starting field's
+physical residual times the squared local length scale. Standardize the 96 columns on the training fold,
+then take 24 principal components scaled to unit variance. Stage 1 uses these components, \(p\), and their
+products (99 features). The row weight is \({\rm median}_n\|a_n\|_2/\|a_n\|_2\); features are centered
+with weights \(w_n^2\) and divided by their unweighted standard deviations. For the weighted feature
+matrix \(X\), \(\gamma_1=(10^{-3}s_{\max}(X))^2\).
+
+For stages 2 and 3, normalize the inverse-amplitude row weights to unit RMS. Divide each column of
+residual coefficients by its \(s_k\) in Eq.~\eqref{eq:stage}. Gaussian weights sum to one with width 0.8
+times the spacing of their centers. Multiply each by a constant and the first eight residual components.
+After scaling the weighted feature columns to unit RMS, minimize
+\(\|XC-Y\|_F^2+10^{-6}\operatorname{tr}(X^TX)\|C\|_F^2\), with \(Y_{nk}=w_ne_{nk}/s_k\). A zero column
+uses unit scale.
+
+For stage 4, form \(d_n=(a_n-\widehat a_n)/t_n\) with \(t_n=\max(\|\widehat a_n\|,10^{-12}{\rm
+median}_l\|\widehat a_l\|,10^{-30})\). Solve \((K+\eta I)C+PB=d,\ P^TC=0\), where \(K_{nl}=\|p_n-p_l\|^3,\
+P_n=(1,p_n)\), and \(\eta=8\times10^{-5}/N\). Multiply the resulting cubic-plus-affine prediction by the
+corresponding \(t\) at inference before adding it to the earlier prediction.
+
+\noindent{\small\textit{Sources.} \href{\logurl}{Experiment record}, GWJ-057, 074, 086, 088--094, 097--103.
+[1] \href{https://arxiv.org/abs/1702.00872}{Healy et al., quasi-circular PN momenta}.
+[2] \href{https://arxiv.org/abs/1001.4077}{Liu et al., Kerr radial coordinates}.
+[3] \href{https://doi.org/10.1038/s42256-021-00302-5}{Lu et al., DeepONet}.
+[4] \href{https://arxiv.org/abs/gr-qc/0404056}{Ansorg et al., spectral puncture initial data}.}
 \end{document}
