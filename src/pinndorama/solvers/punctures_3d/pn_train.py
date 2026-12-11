@@ -48,6 +48,8 @@ def train(cfg, *, output_dir, resume_checkpoint=None):
                 stages, history, parent, parent_bytes, records, node_diagnostics, prior_seconds = partial
             else:
                 stages, metadata, parent = pn_model.load(cfg, resume_checkpoint, for_resume=True)
+                if metadata["format"] == pn_model.LEARNED_STAGE_FORMAT:
+                    raise ValueError("fixed-branch training cannot resume a learned parameter branch")
                 history = list(metadata["history"])
                 if cfg.wide:
                     parent_bytes = Path(resume_checkpoint).read_bytes()

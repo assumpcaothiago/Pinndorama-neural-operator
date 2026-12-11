@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
 PARAMETER_NAMES = pn_inputs.INPUT_ORDER
 N_INPUTS = len(PARAMETER_NAMES)
+LEARNED_STAGE_FORMAT = "pn_trained_parameter_stage"
 # Pinndorama +z (heavy) first and -z (light) second. Azimuth is immaterial.
 FOCI = ((0., 0., 0.), (0., np.pi, 0.))
 
@@ -403,7 +404,16 @@ def effective_stages(cfg, stages, inputs):
     """Contract all Fourier corrections; the optional mass-scaled bank uses effective_core."""
     corrections = stages[1:] if cfg.core is not None else stages
     return _effective(cfg.run.architecture.stages[:len(corrections)], corrections,
-                      branch_values(cfg, validate_query(cfg, inputs)))
+                      _query_branch(cfg, stages, validate_query(cfg, inputs)))
+
+
+def _query_branch(cfg, stages, values):
+    if stages and "hidden" in stages[0]:
+        from . import pn_learned_branch
+        if len(stages) != 1:
+            raise ValueError("later corrections require a fit from the learned first-stage prefix")
+        return pn_learned_branch.branch_values(cfg, stages[0], jnp.asarray(values))
+    return branch_values(cfg, values)
 
 
 @lru_cache(maxsize=32)
@@ -452,7 +462,7 @@ def _predict(cfg, stages, inputs, x0, x1, phi, rings):
     geometry = (replace(cfg.run.geometry, bScale=cfg.wide.separation/2)
                 if cfg.core is not None else cfg.run.geometry)
     return _kernel(geometry, descriptors, rings, cfg.core)(
-        stages, branch_values(cfg, values), values[0], values[1], x0, x1, phi)
+        stages, _query_branch(cfg, stages, values), values[0], values[1], x0, x1, phi)
 
 
 def predict(cfg, stages, inputs, points):
@@ -560,6 +570,11 @@ def load(cfg, path, *, for_resume=False):
         if raw.ndim != 1 or raw.dtype != np.uint8:
             raise ValueError("invalid PN checkpoint metadata")
         meta = json.loads(raw.tobytes())
+        if meta.get("format") == LEARNED_STAGE_FORMAT:
+            from . import pn_learned_branch
+            stages = pn_learned_branch.load_arrays(cfg, meta, archive, for_resume=for_resume)
+            return stages, meta, (hashlib.sha256(path.getbuffer()).hexdigest()
+                                  if isinstance(path, io.BytesIO) else checkpoint.sha256(path))
         if meta.get("format") != "pn_target_adm_deeponet" or meta.get("schema_version") != 1:
             raise ValueError("incompatible PN checkpoint format")
         current = _scientific_settings(cfg)

@@ -340,3 +340,20 @@ python -m pinndorama.solvers.punctures_3d.pn_validation_panel score \
 ```
 
 The score measures each saved prefix on the shifted 83 × 73 × 43 native grid. It reports the distribution of the nonlinear residual relative to the zero field, both bare masses, the minimum conformal factor, and extrema of the regular field. TwoPunctures field accuracy is measured separately.
+
+### Learned first-stage parameter branch
+
+The learned branch fits 49 tanh units together with a degree-four Legendre basis. Variable projection optimizes the hidden features using the local physics proposals' regular fields at 63 common native probes. The readout then fits every spatial coefficient using the chosen features. Both fits weight each binary by its inverse field norm. Full nonlinear and Robin residuals on all training binaries determine the stage scale.
+
+```bash
+python -m pinndorama.solvers.punctures_3d.pn_learned_branch \
+  --config "$cfg" --parameter-design configs/punctures_3d/GWJ042_trainable_parameter_branch.toml \
+  --spatial-checkpoint "$run/wide_output/checkpoint_stage_01.npz" \
+  --proposals "$run/wide_output/checkpoint_stage_01_proposals.npz" \
+  --output "$run/learned_branch/checkpoint_stage_01.npz"
+python -m pinndorama.reproducibility.evaluate punctures-3d \
+  --config "$cfg" --checkpoint "$run/learned_branch/checkpoint_stage_01.npz" \
+  --pn-inputs 4 0.45 -0.6 --coords "$coords" --output "$run/learned_field.txt"
+```
+
+The resulting checkpoint contains the fitted hidden weights, spatial readout, spatial trunk and stage scale. It can also be scored with the existing TwoPunctures, residual, and 96-binary panel commands. The archived first-stage proposals and the old fixed-branch checkpoint are used during training only.
