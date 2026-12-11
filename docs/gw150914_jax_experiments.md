@@ -1982,3 +1982,29 @@ Compared with the GWJ-065 trained branch the conditioned residual branch improve
 Start from the actual conditioned GWJ-066 prediction at each of the two held-out development queries, q=4 and weak-spin q=10. Freeze the G23 prior, residual head and GWJ-065 rank-24 three-patch decoder. Adjust only the query's 24 mode amplitudes in up to two Gauss–Newton steps. Use the resolved fourth-stage horizon-scaled three-patch quadrature and its independent shifted counterpart, the full nonlinear Jacobian-regularized Hamiltonian and scaled Robin condition, exact NRPyPN source parameters and the derivatives of both inferred bare masses through the two total focal values. Normalize each grid norm by its zero-field norm. Separate the setup and warm solve times.
 
 Compare two prespecified singular-value truncations of the column-normalized training Jacobian: at most 24 and at most 12 directions, retaining singular values greater than 1e-10 times the largest in each case. Recompute the Jacobian at each accepted iterate and try step fractions 1, 1/2, 1/4, 1/8, 1/16 and 1/32 in order. Accept the first fraction decreasing both actual nonlinear norms by at least 1e-11 relatively. Stop an arm when no fraction qualifies. Save each accepted amplitude and both equation histories before opening reference scores. For each branch report the forward field and each accepted correction against q=4 TP60 and weak q=10 TP48, including all seven scored regions, both inferred masses and the outer flux/source ratio. Use the same frozen G66 forward as the zero-update control for both ranks. This experiment measures query-time numerical corrections on the local CPU.
+
+**GWJ-067 results.** All four trials accepted a unit first step. Each second step failed the joint nonlinear guard at every registered fraction, so the second-stage prediction equals the first-stage prediction. At q=4 the train/shifted normalized equation norm fell from .009590/.009628 to .004717/.004706 at rank 24 and .005217/.005207 at rank 12. At weak q=10 the corresponding values were .19051/.18274, .08818/.08809 and .09531/.09496. The fourth-stage grids contained 33,996 training and 34,007 shifted meridional points before the 48 azimuths. The ratio of the smallest to largest singular value of the column-normalized Jacobian was .02593 at q=4 and .02560 at weak q=10. The full arm retained all 24 directions.
+
+| Open query and accepted stage | Inner / full field | Heavy / light bare | Flux / source |
+|---|---:|---:|---:|
+| q=4, conditioned forward | 4.480e-5 / 2.998e-5 | 2.702e-5 / 1.814e-5 | .999937 |
+| q=4, rank 24 step 1 | 8.898e-4 / 7.308e-4 | 3.168e-6 / 8.227e-5 | .998989 |
+| q=4, rank 12 step 1 | 1.638e-4 / 2.337e-5 | 6.374e-5 / 1.779e-4 | .999712 |
+| Weak q=10, conditioned forward | 6.514e-4 / 1.630e-4 | 3.006e-6 / 2.797e-5 | .999833 |
+| Weak q=10, rank 24 step 1 | .012586 / .009402 | 8.503e-5 / 6.728e-5 | .990694 |
+| Weak q=10, rank 12 step 1 | .002815 / .000455 | 4.971e-6 / 7.953e-5 | .999685 |
+
+| Open query and stage | Heavy / light core | Heavy / light overlap | Near exterior |
+|---|---:|---:|---:|
+| q=4, forward | 3.149e-5 / 1.585e-4 | 3.236e-5 / 1.129e-4 | 4.139e-5 |
+| q=4, rank 24 | 7.435e-4 / .001930 | 9.338e-4 / .001782 | 8.401e-4 |
+| q=4, rank 12 | 1.516e-4 / 8.163e-4 | 6.037e-5 / 5.147e-4 | 1.331e-4 |
+| Weak q=10, forward | .001134 / .001127 | 9.182e-4 / .001567 | 2.133e-4 |
+| Weak q=10, rank 24 | .06179 / .004815 | .03945 / .007550 | .01125 |
+| Weak q=10, rank 12 | .01480 / .003823 | .006822 / .002483 | .002298 |
+
+The first cold CPU processes took 7.15/6.53 s to prepare the conditioned q=4/weak q=10 amplitudes, then 23.95/21.47 s to build both spatial derivative grids. With the grids resident, two attempted iterations including both nonlinear guards took .99/1.08 s at rank 24 and 1.18/1.10 s at rank 12. The nonlinear residual decreases on both configured grids, while independent field errors grow throughout the weak case and in both q=4 cores. Preserve the G66 forward field for this comparison and exclude the adjusted amplitudes from supervision for the next shared operator.
+
+An independent Cartesian check of the prepared neural modes agreed with their cylindrical Laplacian to 2.30e-9 relative and their Robin term to 2.85e-10. A separate 517-meridian interior and full 208-ring boundary check on each binary reproduced the weighted Jacobian Gram, gradient and residual norm to 2.07e-15, 5.85e-13 and 6.53e-14 relative respectively. Direct nonlinear finite differences gave Jv and two-mass derivative discrepancies below 2.03e-12 and 3.01e-10. A second complete process reproduced the saved amplitudes bit for bit. The original synthetic test initially constructed inputs before enabling JAX x64; explicit initialization fixed the fixture. The five focused tests passed.
+
+Reproduce with revision `6d93fcc`, `python -m pinndorama.solvers.punctures_3d.pn_snapshot_newton`, `--settings configs/punctures_3d/GWJ067_snapshot_newton.toml`, the G23 config and parent, GWJ-065 decoder, and conditioned GWJ-066 sensor checkpoint. Supply the explicit `--pn-table`, `--case-index` and `--output-dir` for each input. Pass `amplitudes.npz` to `pn_snapshot_newton_score` with the same inputs and authenticated TP paths. Amplitudes, loss histories, timing and every field score are in `runs/gwj/GWJ-038/snapshot_newton/replay/{middle60,weak77_48}/`. Independent TwoPunctures, nonlinear directional and Cartesian derivative receipts are under `runs/gwj/GWJ-038/review/pod_operator/`. The q=4 and weak q=10 replay amplitude hashes are `fbc528a599ddb85bc6d70e4e6d60dd63cdca1e2e73fb804a33c570362bd6000d` and `a52a164873043366aeabb9f4e8dba9b4134fc2a2b4c54205549a77806e039386`.
