@@ -1,0 +1,12 @@
+schema_version = 1
+count = 15
+max_degree = 12
+slope = 2.0
+center_start = -0.5
+center_stop = 1.5
+spin_nodes = 41
+radial_count = 160
+polar_count = 28
+outer_radius = 4000.0
+sinh_width = 0.09
+max_iterations = 20
