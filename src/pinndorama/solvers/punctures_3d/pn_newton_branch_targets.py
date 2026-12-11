@@ -15,10 +15,10 @@ from . import checkpoint, pn_model, pn_native_map, pn_newton_branch_train, pn_ne
 from .fourier_pilot_field import PilotInterpolator
 
 
-def _generate(cfg, parent, case, index, settings_path, settings, size, path):
+def _generate(cfg, parent, case, index, settings_path, settings, size, path, *, pn_table=None):
     shape, m_max = settings[size], settings["m_max"]
     expected = dict(format="pinndorama_pn_newton_teacher_v1", config_sha256=checkpoint.sha256(cfg.path),
-                    parent_sha256=parent.sha256, pn_table_sha256=checkpoint.sha256(cfg.table_path),
+                    parent_sha256=parent.sha256, pn_table_sha256=checkpoint.sha256(cfg.table_path if pn_table is None else pn_table),
                     inputs=list(case.inputs), case_index=index, settings_sha256=checkpoint.sha256(settings_path),
                     stage_count=1, grid_shape=shape, m_max=m_max)
     adapted = settings.get("comparison") == "horizon_sampling"
