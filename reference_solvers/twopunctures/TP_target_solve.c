@@ -72,7 +72,43 @@ static void mix_field(ID_persist_struct *par, int n, REAL *F, derivs u, REAL *ol
             (double)bounded_gamma, (double)ordinary, (double)mixed, mixed < ordinary);
 }
 
-int tp_solve_target_masses(ID_persist_struct *par, int mass_maxit, int accelerate) {
+/* Normalized bare masses x_i=m_i/T_i and ADM errors e_i=M_i/T_i-1.
+ * This outer map is only sampled after the field has converged at fixed
+ * bare masses. Broyden's rank-one Jacobian update uses consecutive samples. */
+typedef struct {
+  REAL jac[2][2], previous_x[2], previous_error[2];
+} mass_secant;
+
+static void update_secant_masses(ID_persist_struct *par, mass_secant *state, int has_history) {
+  const REAL target[2] = {par->target_M_plus, par->target_M_minus};
+  const REAL x[2] = {par->mp / target[0], par->mm / target[1]};
+  const REAL error[2] = {par->mp_adm / target[0] - 1., par->mm_adm / target[1] - 1.};
+  REAL (*jac)[2] = state->jac;
+  if (has_history) {
+    REAL step[2] = {x[0] - state->previous_x[0], x[1] - state->previous_x[1]};
+    const REAL length2 = step[0] * step[0] + step[1] * step[1];
+    if (length2 > 0.)
+      for (int i = 0; i < 2; i++) {
+        const REAL mismatch = error[i] - state->previous_error[i] - jac[i][0] * step[0] - jac[i][1] * step[1];
+        for (int j = 0; j < 2; j++) jac[i][j] += mismatch * step[j] / length2;
+      }
+  }
+  REAL det = jac[0][0] * jac[1][1] - jac[0][1] * jac[1][0];
+  if (!isfinite(det) || det <= 1.e-12) {
+    jac[0][0] = jac[1][1] = det = 1.;
+    jac[0][1] = jac[1][0] = 0.;
+  }
+  const REAL change0 = (jac[0][1] * error[1] - jac[1][1] * error[0]) / det;
+  const REAL change1 = (jac[1][0] * error[0] - jac[0][0] * error[1]) / det;
+  /* Limit each change to half its current mass and preserve positivity. */
+  const REAL scale = fmax(1., 2. * fmax(fabs(change0) / x[0], fabs(change1) / x[1]));
+  memcpy(state->previous_x, x, sizeof(x));
+  memcpy(state->previous_error, error, sizeof(error));
+  par->mp = par->par_m_plus = (x[0] + change0 / scale) * target[0];
+  par->mm = par->par_m_minus = (x[1] + change1 / scale) * target[1];
+}
+
+int tp_solve_target_masses(ID_persist_struct *par, int mass_maxit, int accelerate, int outer_secant) {
   const int na = par->npoints_A, nb = par->npoints_B, np = par->npoints_phi;
   const int n = na * nb * np;
   const REAL b = par->par_b, target0 = par->target_M_plus, target1 = par->target_M_minus;
@@ -86,6 +122,7 @@ int tp_solve_target_masses(ID_persist_struct *par, int mass_maxit, int accelerat
   allocate_derivs(&par->cf_v, n);
   for (int j = 0; j < n; j++) par->v.d0[j] = 0.;
   int status = 1, mass_updates = 0, newton_steps = 0;
+  mass_secant secant = {.jac = {{1., 0.}, {0., 1.}}};
   while (true) {
     F_of_v(*par, 1, na, nb, np, par->v, F, u);
     REAL residual = 0.;
@@ -113,11 +150,15 @@ int tp_solve_target_masses(ID_persist_struct *par, int mass_maxit, int accelerat
       status = !isfinite(par->E);
       break;
     }
-    if (mass_error > par->adm_tol) {
+    if (mass_error > par->adm_tol && (!outer_secant || residual <= par->Newton_tol)) {
       if (mass_updates >= mass_maxit) break;
-      const REAL c = 4. * b * a0 * a1;
-      par->mp = par->par_m_plus = mass_root(target0, target1, a0, c);
-      par->mm = par->par_m_minus = mass_root(target1, target0, a1, c);
+      if (outer_secant) {
+        update_secant_masses(par, &secant, mass_updates > 0);
+      } else {
+        const REAL c = 4. * b * a0 * a1;
+        par->mp = par->par_m_plus = mass_root(target0, target1, a0, c);
+        par->mm = par->par_m_minus = mass_root(target1, target0, a1, c);
+      }
       if (!(isfinite(par->mp) && par->mp > 0. && isfinite(par->mm) && par->mm > 0.)) break;
       mass_updates++;
       /* The equation has changed. Recheck it before a Newton step, including

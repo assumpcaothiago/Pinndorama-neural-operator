@@ -85,6 +85,14 @@ reduces the maximum nonlinear residual compared with the ordinary proposal.
 Both ADM and field tolerances still govern termination. The option and
 the exact command are also available in the PN reference driver and its report.
 
+For systems with strong field–mass feedback, `--adm-secant` solves the
+field to `--newton-tol` at each candidate pair of bare masses. It then
+updates both masses with a two-dimensional Broyden approximation to the
+derivative of the recovered ADM masses with respect to the bare masses.
+Masses and errors are normalized by their respective targets. Individual
+updates are limited to half the current mass. It begins at the same cold
+initial field and target masses, and checks the same final tolerances.
+
 Because Chebyshev second-derivative float64 roundoff scales as $\mathcal{O}(N^2 \epsilon_{\mathrm{mach}})$
 and floors `||F(v)||_inf` near `1e-14`–`1e-13` for $N \ge 48$, `--newton-tol`
 defaults to `1e-12`. `tp_reader` uses the exact same CLI and `# x y z uu` output

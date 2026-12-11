@@ -234,15 +234,17 @@ def test_target_adm_mass_mode_and_pn_provenance(tmp_path, monkeypatch):
         u_fixed = evaluate_tpspec01_cancellation_free(fixed, points)
         u_target = evaluate_tpspec01_cancellation_free(spectral, points)
         np.testing.assert_allclose(u_fixed, u_target, rtol=5e-9, atol=2e-10)
-        accelerated = tmp_path / "accelerated.bin"
-        _, fast = pn_reference.generate(cfg, pn_table=table, case_index=0, tp_solver=build/"tp_solver",
-                                        output=accelerated, reference_output=accelerated.with_suffix(".toml"),
-                                        npoints=(8, 8, 6), newton_tol=2e-10, adm_tol=2e-10,
-                                        quiet=True, adm_anderson=True)
-        assert "--adm-anderson" in fast["command"]
-        np.testing.assert_allclose(fast["bare_masses"], record["bare_masses"], atol=5e-10, rtol=0.)
-        np.testing.assert_allclose(evaluate_tpspec01_cancellation_free(accelerated, points), u_target,
-                                   rtol=5e-9, atol=3e-10)
+        assert subprocess.run([*cmd, "--adm-anderson", "--adm-secant"]).returncode != 0
+        for flag in ("adm_anderson", "adm_secant"):
+            accelerated = tmp_path / f"{flag}.bin"
+            _, fast = pn_reference.generate(cfg, pn_table=table, case_index=0, tp_solver=build/"tp_solver",
+                                            output=accelerated, reference_output=accelerated.with_suffix(".toml"),
+                                            npoints=(8, 8, 6), newton_tol=2e-10, adm_tol=2e-10,
+                                            quiet=True, **{flag: True})
+            assert "--" + flag.replace("_", "-") in fast["command"]
+            np.testing.assert_allclose(fast["bare_masses"], record["bare_masses"], atol=5e-10, rtol=0.)
+            np.testing.assert_allclose(evaluate_tpspec01_cancellation_free(accelerated, points), u_target,
+                                       rtol=5e-9, atol=3e-10)
         hdr = load_tp_binary_header(fixed)
         np.testing.assert_allclose((hdr.mp_adm, hdr.mm_adm), case.targets, rtol=0., atol=1e-9)
         record["target_adm_masses"][0] += 1e-4

@@ -11,7 +11,7 @@
 #include <string.h>
 
 extern void TP_solve(ID_persist_struct *par);
-extern int tp_solve_target_masses(ID_persist_struct *par, int mass_maxit, int accelerate);
+extern int tp_solve_target_masses(ID_persist_struct *par, int mass_maxit, int accelerate, int outer_secant);
 
 typedef struct {
   const char *output_path;
@@ -33,7 +33,7 @@ typedef struct {
   bool has_bare_mass_0;
   bool has_bare_mass_1;
   bool has_target0, has_target1, has_adm_option;
-  bool adm_anderson;
+  bool adm_anderson, adm_secant;
   bool has_newton_maxit;
   bool has_zPunc;
   bool quiet;
@@ -67,6 +67,7 @@ static void print_usage(FILE *stream, const char *program) {
           "  --adm-tol REAL       Absolute tolerance on each target ADM mass (default 1e-10)\n"
           "  --adm-maxit INT      Maximum bare-mass updates in target mode (default 40)\n"
           "  --adm-anderson       Try safeguarded field extrapolation during target-mass iteration\n"
+          "  --adm-secant         Update target masses by a two-mass outer secant on converged fields\n"
           "  --quiet              Suppress TwoPunctures Newton/BiCGSTAB log output\n"
           "  -h, --help           Show this help message and exit\n",
           program);
@@ -119,6 +120,11 @@ static int parse_cli(const int argc, const char *argv[], solver_cli_options *opt
     }
     if (strcmp(arg, "--adm-anderson") == 0) {
       opts->adm_anderson = true;
+      opts->has_adm_option = true;
+      continue;
+    }
+    if (strcmp(arg, "--adm-secant") == 0) {
+      opts->adm_secant = true;
       opts->has_adm_option = true;
       continue;
     }
@@ -220,6 +226,10 @@ static int parse_cli(const int argc, const char *argv[], solver_cli_options *opt
   bool target = opts->has_target0 && opts->has_target1 && !opts->has_bare_mass_0 && !opts->has_bare_mass_1;
   if (!opts->has_output || !opts->has_zPunc || (!bare && !target)) {
     fprintf(stderr, "Supply output, zPunc, and exactly one complete pair of bare or target ADM masses.\n");
+    return -1;
+  }
+  if (opts->adm_anderson && opts->adm_secant) {
+    fprintf(stderr, "Choose one target-mass acceleration method\n");
     return -1;
   }
   if ((target && (opts->target0 <= 0. || opts->target1 <= 0. || opts->adm_tol <= 0. || opts->adm_maxit < 1))
@@ -341,7 +351,7 @@ int main(const int argc, const char *argv[]) {
       par.Newton_maxit = 0;
     }
     TP_solve(&par);
-  } else if (tp_solve_target_masses(&par, opts.adm_maxit, opts.adm_anderson) != 0) {
+  } else if (tp_solve_target_masses(&par, opts.adm_maxit, opts.adm_anderson, opts.adm_secant) != 0) {
     free_derivs(&par.v, ntotal);
     free_derivs(&par.cf_v, ntotal);
     return 1;
