@@ -123,3 +123,27 @@ def test_polar_sampling_tracks_each_target_mass_and_own_spin():
     assert swapped_radial == radial
     for axis in mapped_axes((0.5, 0.5), 0.9, -0.9):
         assert axis.left == axis.right == 1.0
+
+
+def test_mapped_targets_mix_only_at_common_physical_coordinates():
+    n = 64
+    x = (np.arange(n) + .5) / n
+    t = np.pi * x
+    grid_x = np.r_[x, 1 + .5 / n]
+    source_maps = (mapped.AxisMap(1., .88, 1., 8), mapped.AxisMap(np.pi, 1., .88, 8))
+    common = (mapped.AxisMap(1., .4264, 1., 8), mapped.AxisMap(np.pi, 1., .4264, 8))
+
+    def raw(u, v):
+        return np.stack(np.broadcast_arrays(np.cos(2*u) * np.cos(v), np.sin(u) * np.sin(v),
+                                            .3 * np.sin(3*u) * np.sin(2*v)))
+
+    r, a = source_maps[0].evaluate(grid_x)[0], source_maps[1].evaluate(t)[0]
+    target = mapped.MappedPilot(dict(xx0=x, xx1=t, raw_modes=raw(r[:, None], a[None, :])), source_maps)
+    transferred = target.common_grid(x, t, common)
+    r, a = common[0].evaluate(grid_x)[0], common[1].evaluate(t)[0]
+    np.testing.assert_allclose(transferred, raw(r[:, None], a[None, :]), rtol=0, atol=6e-7)
+    reference = raw(r[:, None], a[None, :])
+    pilot, = mapped.spatial_pilots((.4 * transferred + .6 * reference)[None], x, t, mapped.map_record(common))
+    check_x = np.r_[0., .031, .25, .84, 1.]
+    check_t = np.r_[0., np.pi, 2.8, 1.03, .92]
+    np.testing.assert_allclose(pilot.modes(check_x, check_t).T, raw(check_x, check_t), rtol=0, atol=1e-6)

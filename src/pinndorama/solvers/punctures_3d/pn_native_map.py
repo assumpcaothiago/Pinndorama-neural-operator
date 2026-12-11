@@ -1,11 +1,13 @@
 """Separable endpoint refinement of the fixed SinhSymTP meridional coordinates."""
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 import numpy as np
 
 from . import pn_core
 from .fourier_pilot_field import PilotInterpolator
+
+TARGET_FORMAT = "pinndorama_pn_horizon_fourth_order_teacher_v1"
 
 
 @dataclass(frozen=True)
@@ -96,6 +98,19 @@ def maps_for_arm(case, settings, sampling):
     raise ValueError("unknown native sampling arm")
 
 
+def map_record(maps):
+    return [asdict(axis) for axis in maps]
+
+
+def spatial_pilots(raw, x, t, coordinate_map=None):
+    maps = tuple(AxisMap(**record) for record in coordinate_map) if coordinate_map else None
+    result = []
+    for row in raw:
+        field = dict(xx0=x, xx1=t, raw_modes=row)
+        result.append(MappedPilot(field, maps) if maps else PilotInterpolator(field))
+    return result
+
+
 def grid_coefficients(grid, computational_x, computational_t, maps):
     """Transform a J_native-weighted physical operator and Robin functional to uniform computational knots."""
     xr, xp, xpp = maps[0].evaluate(computational_x)
@@ -135,6 +150,15 @@ class MappedPilot(PilotInterpolator):
     def __init__(self, archive, maps):
         super().__init__(archive)
         self.maps = maps
+
+    def common_grid(self, x, t, maps):
+        """Evaluate every channel at the common map's physical knots, including its outer ghost."""
+        x = np.r_[x, x[-1] + (x[1] - x[0])]
+        r = self.maps[0].inverse(maps[0].evaluate(x)[0])
+        a = self.maps[1].inverse(maps[1].evaluate(t)[0])
+        if r[-1] > self.bounds[1] + 8 * np.finfo(float).eps:
+            raise ValueError("common outer ghost lies outside the sampled target field")
+        return np.stack([spline(r, a, grid=True) for spline in self._splines])
 
     def modes(self, xx0, xx1, dx=0, dy=0):
         fx, ft = self.maps

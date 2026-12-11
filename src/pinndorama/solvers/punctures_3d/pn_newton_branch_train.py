@@ -6,18 +6,25 @@ from pathlib import Path
 import numpy as np
 
 from ...reproducibility.compare import atomic_json
-from . import checkpoint, pn_inputs, pn_model, pn_newton_branch as branch, pn_newton_student as student
+from . import checkpoint, pn_inputs, pn_model, pn_native_map, pn_newton_branch as branch, pn_newton_student as student
 from . import pn_residual_audit, pn_signed_spin_orbit
 from .fourier_pilot_field import PilotInterpolator
 
 
-def _teacher(cfg, parent, path, case, table_sha, index, *, grid_shape=(96, 96, 32)):
+def _teacher(cfg, parent, path, case, table_sha, index, *, grid_shape=(96, 96, 32), sampling_settings=None,
+             settings_sha256=None):
     if tuple(grid_shape) not in ((96, 96, 32), (160, 160, 40)):
         raise ValueError("unsupported registered correction target resolution")
     nr, nt, _ = grid_shape
     expected = dict(format="pinndorama_pn_newton_teacher_v1", parent_sha256=parent.sha256,
                     config_sha256=checkpoint.sha256(cfg.path), case_index=index, inputs=list(case.inputs),
                     pn_table_sha256=table_sha, grid_shape=list(grid_shape), m_max=10, stage_count=1)
+    if settings_sha256 is not None:
+        expected["settings_sha256"] = settings_sha256
+    if sampling_settings is not None:
+        maps = pn_native_map.axes(case, sampling_settings)
+        expected.update(format=pn_native_map.TARGET_FORMAT, coordinate_map=pn_native_map.map_record(maps),
+                        spatial_order=4)
     with np.load(path, allow_pickle=False) as archive:
         if set(archive.files) != {"metadata_json", "xx0", "xx1", "raw_modes"}:
             raise ValueError("unexpected teacher archive arrays")
@@ -28,7 +35,8 @@ def _teacher(cfg, parent, path, case, table_sha, index, *, grid_shape=(96, 96, 3
             values = pn_model._float_array(archive[axis], (count,), axis)
             np.testing.assert_allclose(values, (np.arange(count)+.5)*extent/count, rtol=0, atol=2e-15)
         pn_model._float_array(archive["raw_modes"], (21, nr+1, nt), "raw_modes")
-        return PilotInterpolator(archive), checkpoint.sha256(path)
+        field = pn_native_map.MappedPilot(archive, maps) if sampling_settings is not None else PilotInterpolator(archive)
+        return field, checkpoint.sha256(path)
 
 
 def _correction_scores(cfg, case, teacher, readouts, frozen):

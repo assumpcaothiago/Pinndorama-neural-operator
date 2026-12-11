@@ -7,7 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from ...reproducibility.compare import atomic_json
-from . import checkpoint, pn_learned_branch as learned, pn_model, pn_newton_branch_train
+from . import checkpoint, pn_learned_branch as learned, pn_model, pn_native_map, pn_newton_branch_train
 from . import pn_newton_full_train, pn_newton_student, pn_signed_spin_orbit
 
 RANK = 24
@@ -23,6 +23,16 @@ class UnitRawField:
 
 def corner(cases, q):
     return next(c for c in cases if np.array_equal(np.asarray(c.inputs)[[0, 4, 7]], [q, .9, .9]))
+
+
+def sampling_settings(manifest):
+    fmt = manifest.get("target_format")
+    if fmt is None and "sampling_settings" not in manifest:
+        return None
+    if (fmt != pn_native_map.TARGET_FORMAT or manifest.get("sampling_settings") != dict(identity_spin=.9, endpoint_power=8)
+            or manifest.get("grid_shape") != [160, 160, 40]):
+        raise ValueError("unregistered snapshot target representation")
+    return manifest["sampling_settings"]
 
 
 def features(sample, raw):
@@ -44,11 +54,13 @@ def metric(cfg, parent, cases, manifest, directory):
             or manifest["pn_table_sha256"] != table_sha or len(records) != len(cases)):
         raise ValueError("equation target manifest does not belong to the frozen training problem")
     signals, foci, base_foci = [], [], []
+    sampling = sampling_settings(manifest)
     for i, (case, rec) in enumerate(zip(cases, records, strict=True)):
         if rec["index"] != i or not np.array_equal(rec["inputs"], case.inputs):
             raise ValueError("equation target and original table ordering differ")
         teacher, digest = pn_newton_branch_train._teacher(cfg, parent, directory/f"node_{i:04d}.npz",
-                                                          case, table_sha, i, grid_shape=manifest.get("grid_shape", (96, 96, 32)))
+                                                          case, table_sha, i, grid_shape=manifest.get("grid_shape", (96, 96, 32)),
+                                                          sampling_settings=sampling, settings_sha256=manifest["settings_sha256"])
         if digest != rec["sha256"]:
             raise ValueError(f"equation target changed at row {i}")
         signal, focus = features(sample, teacher.modes(sample["x"], sample["t"]))

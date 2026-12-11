@@ -11,7 +11,7 @@ import tomllib
 import numpy as np
 
 from ...reproducibility.compare import atomic_json
-from . import checkpoint, pn_model, pn_newton_branch_train, pn_newton_teacher, pn_signed_spin_orbit
+from . import checkpoint, pn_model, pn_native_map, pn_newton_branch_train, pn_newton_teacher, pn_signed_spin_orbit
 from .fourier_pilot_field import PilotInterpolator
 
 
@@ -21,6 +21,11 @@ def _generate(cfg, parent, case, index, settings_path, settings, size, path):
                     parent_sha256=parent.sha256, pn_table_sha256=checkpoint.sha256(cfg.table_path),
                     inputs=list(case.inputs), case_index=index, settings_sha256=checkpoint.sha256(settings_path),
                     stage_count=1, grid_shape=shape, m_max=m_max)
+    adapted = settings.get("comparison") == "horizon_sampling"
+    if adapted:
+        maps = pn_native_map.axes(case, settings)
+        expected.update(format=pn_native_map.TARGET_FORMAT, coordinate_map=pn_native_map.map_record(maps),
+                        spatial_order=4)
     if path.exists():
         with np.load(path, allow_pickle=False) as f:
             if set(f.files) != {"metadata_json", "xx0", "xx1", "raw_modes"} or f["metadata_json"].dtype != np.uint8:
@@ -35,7 +40,13 @@ def _generate(cfg, parent, case, index, settings_path, settings, size, path):
             pn_model._float_array(f["raw_modes"], (2*m_max+1, n0+1, n1), "raw_modes")
         return checkpoint.sha256(path)
     start = monotonic()
-    x, t, modes, diag = pn_newton_teacher.solve(cfg, parent, case, shape, m_max)
+    if adapted:
+        from . import pn_native_sampling, pn_native_stencil
+        state, _, sampling = pn_native_sampling.mapped_state(cfg, parent, case, shape, maps)
+        x, t, modes, diag = next(pn_newton_teacher.native_steps(state, m_max, 1, mode_matrix=pn_native_stencil.matrix))
+        diag = dict(diag, **sampling)
+    else:
+        x, t, modes, diag = pn_newton_teacher.solve(cfg, parent, case, shape, m_max)
     elapsed = monotonic()-start
     info = dict(**expected, diagnostics=diag, solve_seconds=elapsed)
     digest = checkpoint._atomic_write_npz(path, dict(xx0=x, xx1=t, raw_modes=modes,
@@ -72,7 +83,11 @@ def _complete_design(cfg, parent, cases, args, settings):
             raise ValueError(f"two distinct teachers at index {index}")
         records.append(dict(index=index, inputs=case.inputs, sha256=digest, reused=source_hash is not None))
         print(f"verified {index+1}/{len(cases)} elapsed={monotonic()-start:.2f}s", flush=True)
-    atomic_json(args.output_dir/"manifest.json", dict(config_sha256=checkpoint.sha256(cfg.path),
+    mapping = {}
+    if settings.get("comparison") == "horizon_sampling":
+        mapping = dict(target_format=pn_native_map.TARGET_FORMAT, sampling_settings={
+            k: settings[k] for k in ("identity_spin", "endpoint_power")})
+    atomic_json(args.output_dir/"manifest.json", dict(**mapping, config_sha256=checkpoint.sha256(cfg.path),
                 parent_sha256=parent.sha256, pn_table_sha256=checkpoint.sha256(cfg.table_path),
                 settings_sha256=checkpoint.sha256(args.settings), grid_shape=settings[args.size],
                 cases=records, elapsed_seconds=monotonic()-start))
@@ -85,7 +100,12 @@ def generate(args):
         raise ValueError("expected the frozen G23 first-stage field")
     with args.settings.open("rb") as f:
         settings = tomllib.load(f)
-    if settings != dict(m_max=10, base=[96, 96, 32], fine=[160, 160, 40]):
+    if settings.get("comparison") == "horizon_sampling":
+        if (not args.all_training or args.size != "fine" or settings.get("schema_version") != 1
+                or settings.get("m_max") != 10 or settings.get("fine") != [160, 160, 40]
+                or settings.get("identity_spin") != .9 or settings.get("endpoint_power") != 8):
+            raise ValueError("expected the registered complete GWJ-071 horizon grid")
+    elif settings != dict(m_max=10, base=[96, 96, 32], fine=[160, 160, 40]):
         raise ValueError("unexpected diagnostic teacher resolution or azimuthal bandwidth")
     cases, _ = pn_model.load_training_table(cfg)
     args.output_dir.mkdir(parents=True, exist_ok=True)

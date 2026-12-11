@@ -10,9 +10,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import checkpoint, pn_model, pn_newton_student as student, pn_patch_student as patch
+from . import checkpoint, pn_model, pn_native_map, pn_newton_student as student, pn_patch_student as patch
 from . import pn_signed_spin_orbit, pn_snapshot_branch as branch, pn_snapshot_patch as decoder
-from .fourier_pilot_field import PilotInterpolator
 
 
 @jax.jit
@@ -39,13 +38,13 @@ def fit(matrix, targets, rows=None, values=None):
     return result/scale[:, None]
 
 
-def train(cfg, cases, spec, modes, x, t, slopes, offsets):
+def train(cfg, cases, spec, modes, x, t, slopes, offsets, coordinate_map=None):
     c = [branch.corner(cases, q) for q in (1., 10.)]
     samples = [student._samples(cfg, case, branch.UnitRawField(), False, cfg.core.grid_stage-1) for case in c]
     scales = patch.chart_scales(cfg, c[0], "stock")
     if not all(np.array_equal(a, b) for a, b in zip(scales, patch.chart_scales(cfg, c[1], "stock"), strict=True)):
         raise ValueError("device decoder requires common chart geometry")
-    pilots = [PilotInterpolator(dict(xx0=x, xx1=t, raw_modes=row)) for row in modes]
+    pilots = pn_native_map.spatial_pilots(modes, x, t, coordinate_map)
     targets = [jnp.asarray(decoder._spatial_targets(s, pilots)) for s in samples]
     xyz = [jnp.asarray(patch._xyz(s["x"], s["t"], s["geometry"])) for s in samples]
     weights = {}
@@ -141,6 +140,11 @@ def main(argv=None):
     identity = dict(format="pinndorama_native_pod_training_modes_v1", branch_sha256=checkpoint.sha256(args.branch),
                     manifest_sha256=checkpoint.sha256(args.manifest), parent_sha256=parent.sha256,
                     config_sha256=checkpoint.sha256(cfg.path), table_sha256=checkpoint.sha256(cfg.table_path))
+    manifest = json.loads(args.manifest.read_text())
+    sampling = branch.sampling_settings(manifest)
+    if sampling is not None:
+        common = pn_native_map.axes(branch.corner(cases, 10.), sampling)
+        identity.update(format="pinndorama_mapped_pod_training_modes_v1", common_coordinate_map=pn_native_map.map_record(common))
     if args.action == "prepare":
         modes, x, t, _, _ = decoder.collect(cfg, parent, args.branch, args.manifest, cases)
         args.mode_input.parent.mkdir(parents=True, exist_ok=True)
@@ -150,7 +154,6 @@ def main(argv=None):
         return
     if args.trunk_settings is None or args.output is None:
         p.error("train requires --trunk-settings and --output")
-    manifest = json.loads(args.manifest.read_text())
     nr, nt, _ = manifest.get("grid_shape", (96, 96, 32))
     with np.load(args.mode_input, allow_pickle=False) as f:
         if json.loads(bytes(f["metadata_json"])) != identity:
@@ -187,7 +190,10 @@ def main(argv=None):
         params = patch._template(spec)
         slopes, offsets = params["c06_w"], params["c06_b"]
     start = perf_counter()
-    weights.update(train(cfg, cases, spec, modes, x, t, jnp.asarray(slopes), jnp.asarray(offsets)))
+    coordinate_map = identity.get("common_coordinate_map")
+    weights.update(train(cfg, cases, spec, modes, x, t, jnp.asarray(slopes), jnp.asarray(offsets), coordinate_map))
+    if coordinate_map:
+        info["common_coordinate_map"] = coordinate_map
     weights.update(c06_w=np.asarray(slopes), c06_b=np.asarray(offsets))
     info = dict(info, format=decoder.FORMAT, trunk=asdict(spec), branch_sha256=identity["branch_sha256"],
                 hidden_width=weights["learned_hidden"].shape[0], linear_algebra="float64_augmented_qr_svd",

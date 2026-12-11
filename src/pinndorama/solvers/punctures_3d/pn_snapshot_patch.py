@@ -8,9 +8,8 @@ import tomllib
 import jax.numpy as jnp
 import numpy as np
 
-from . import checkpoint, pn_learned_branch as learned, pn_model, pn_newton_student as student
+from . import checkpoint, pn_learned_branch as learned, pn_model, pn_native_map, pn_newton_student as student
 from . import pn_patch_student as patch, pn_signed_spin_orbit, pn_snapshot_branch as branch, pn_wide
-from .fourier_pilot_field import PilotInterpolator
 
 
 FORMAT = "pinndorama_signed_pod_deeponet_v1"
@@ -36,6 +35,10 @@ def collect(cfg, parent, archive, manifest_path, cases):
     if shape not in ((96, 96, 32), (160, 160, 40)):
         raise ValueError("unregistered snapshot grid")
     modes = np.zeros((rank, 21, shape[0]+1, shape[1]), dtype=np.float64)
+    sampling = branch.sampling_settings(manifest)
+    if sampling is not None:
+        common = pn_native_map.axes(branch.corner(cases, 10.), sampling)
+        info["common_coordinate_map"] = pn_native_map.map_record(common)
     for i, (case, row) in enumerate(zip(cases, records, strict=True)):
         path = manifest_path.parent/f"node_{i:04d}.npz"
         if row["index"] != i or not np.array_equal(row["inputs"], case.inputs) or row["sha256"] != checkpoint.sha256(path):
@@ -43,6 +46,15 @@ def collect(cfg, parent, archive, manifest_path, cases):
         with np.load(path, allow_pickle=False) as f:
             x, t = f["xx0"], f["xx1"]
             raw = pn_model._float_array(f["raw_modes"], modes.shape[1:], "raw_modes")
+            if sampling is not None:
+                source = json.loads(bytes(f["metadata_json"]))
+                case_map = pn_native_map.axes(case, sampling)
+                if (source.get("format") != pn_native_map.TARGET_FORMAT
+                        or source.get("coordinate_map") != pn_native_map.map_record(case_map)
+                        or source.get("settings_sha256") != manifest["settings_sha256"]):
+                    raise ValueError("unexpected spatial map in full-design target")
+                if case_map != common:
+                    raw = pn_native_map.MappedPilot(f, case_map).common_grid(x, t, common)
             for j, coefficient in enumerate(mix[i]):
                 modes[j] += coefficient*raw
     return modes, x, t, heads, info
@@ -53,14 +65,14 @@ def _spatial_targets(sample, splines):
     return np.stack([pilot.modes(sample["x"], sample["t"])/env for pilot in splines], axis=-1)
 
 
-def compress(cfg, cases, spec, modes, x, t):
+def compress(cfg, cases, spec, modes, x, t, coordinate_map=None):
     corners = [branch.corner(cases, q) for q in (1., 10.)]
     samples = [student._samples(cfg, c, branch.UnitRawField(), False, cfg.core.grid_stage-1) for c in corners]
     scales = patch.chart_scales(cfg, corners[0], "stock")
     other = patch.chart_scales(cfg, corners[1], "stock")
     if not all(np.array_equal(l, r) for l, r in zip(scales, other, strict=True)):
         raise ValueError("fixed-separation spatial decoder must share a physical coordinate map")
-    pilots = [PilotInterpolator(dict(xx0=x, xx1=t, raw_modes=row)) for row in modes]
+    pilots = pn_native_map.spatial_pilots(modes, x, t, coordinate_map)
     targets = [_spatial_targets(s, pilots) for s in samples]
     xyz = [patch._xyz(s["x"], s["t"], s["geometry"]) for s in samples]
     params = patch._template(spec)
@@ -177,7 +189,7 @@ def main(argv=None):
         spec = patch.Trunk(**tomllib.load(f))
     if spec.m_max != (modes.shape[1]-1)//2:
         raise ValueError("the shared patch trunk must retain the full teacher azimuthal bandwidth")
-    weights = compress(cfg, cases, spec, modes, x, t)
+    weights = compress(cfg, cases, spec, modes, x, t, info.get("common_coordinate_map"))
     params = patch._template(spec)
     info = dict(info, format=FORMAT, trunk=asdict(spec), branch_sha256=checkpoint.sha256(args.branch),
                 hidden_width=heads["learned_hidden"].shape[0])
