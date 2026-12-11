@@ -1,0 +1,151 @@
+"""Learn a forward residual-to-field map in the shared three-patch POD decoder."""
+import argparse
+from functools import partial
+import json
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from ...reproducibility.compare import atomic_json
+from . import checkpoint, pn_model, pn_newton_branch as sensors, pn_snapshot_branch as branch
+from . import pn_snapshot_patch, pn_signed_spin_orbit, pn_newton_full_train
+
+ARMS = ("linear", "conditioned")
+FORMAT = "pinndorama_pod_residual_readout_v1"
+
+
+@jax.jit
+def sensor_basis(readings):
+    mu = jnp.mean(readings, axis=0)
+    std = jnp.std(readings, axis=0)
+    std = jnp.where(std > 1e-14, std, 1.)
+    _, vals, vectors = jnp.linalg.svd((readings-mu)/std, full_matrices=False)
+    basis = vectors[:branch.RANK].T * (jnp.sqrt(readings.shape[0])/vals[:branch.RANK])
+    return mu, std, basis
+
+
+@partial(jax.jit, static_argnames=("arm",))
+def design(arm, rows, readings, mu, std, basis):
+    z = (readings-mu)/std @ basis
+    p = jnp.stack((2*jnp.log10(rows[..., 0])-1, rows[..., 4]/.9, rows[..., 7]/.9), axis=-1)
+    terms = [p, z]
+    if arm == "conditioned":
+        terms += [z*p[..., i:i+1] for i in range(3)]
+    return jnp.concatenate(terms, axis=-1)
+
+
+@jax.jit
+def fit(x, amplitudes):
+    row_norm = jnp.linalg.norm(amplitudes, axis=1)
+    w = jnp.median(row_norm)/row_norm
+    mean = jnp.average(x, axis=0, weights=w*w)
+    target_mean = jnp.average(amplitudes, axis=0, weights=w*w)
+    # Standardization and regularization are fitted separately on the current training fold.
+    std = jnp.std(x, axis=0)
+    std = jnp.where(std > 1e-14, std, 1.)
+    a = w[:, None]*((x-mean)/std)
+    u, s, vt = jnp.linalg.svd(a, full_matrices=False)
+    shrink = s/(s*s + (sensors.RIDGE*s[0])**2)
+    head = (vt.T*shrink) @ (u.T @ (w[:, None]*(amplitudes-target_mean)))
+    return mean, std, target_mean, head
+
+
+def predict_amplitudes(arm, pack, inputs, reading):
+    x = design(arm, jnp.asarray(inputs), jnp.asarray(reading), pack["sensor_mean"],
+               pack["sensor_std"], pack["basis"])
+    mean, std, bias, head = (pack[arm+"_"+key] for key in ("mean", "std", "bias", "head"))
+    return ((x-mean)/std) @ head + bias
+
+
+def read(path, cfg, parent, patch_path):
+    with np.load(path, allow_pickle=False) as f:
+        meta = json.loads(bytes(f["metadata_json"]))
+        if (meta["format"] != FORMAT or meta["decoder_sha256"] != checkpoint.sha256(patch_path)
+                or meta["config_sha256"] != checkpoint.sha256(cfg.path) or meta["parent_sha256"] != parent.sha256
+                or meta["rank"] != branch.RANK or meta["ridge"] != sensors.RIDGE or meta["fold"] != -1
+                or f["metadata_json"].dtype != np.uint8):
+            raise ValueError("incompatible residual branch or three-patch decoder")
+        shapes = dict(sensor_mean=(96,), sensor_std=(96,), basis=(96, branch.RANK))
+        for arm in ARMS:
+            n = 3+branch.RANK*(4 if arm == "conditioned" else 1)
+            shapes.update({arm+"_"+k: s for k, s in dict(mean=(n,), std=(n,), bias=(branch.RANK,),
+                                                          head=(n, branch.RANK)).items()})
+        if set(f.files) != {*shapes, "metadata_json"}:
+            raise ValueError("unexpected residual readout layout")
+        pack = {k: pn_model._float_array(f[k], s, k) for k, s in shapes.items()}
+        if any(np.any(pack[k] <= 0) for k in ("sensor_std", "linear_std", "conditioned_std")):
+            raise ValueError("residual branch normalization must be positive")
+    return pack, meta
+
+
+def prepare(cfg, parent, net, pack, inputs, arm):
+    row = pn_model.validate_query(cfg, inputs)
+    frozen = pn_signed_spin_orbit.prepare(cfg, parent, row)
+    amp = predict_amplitudes(arm, pack, row, sensors.signature(cfg, parent, row, frozen))
+    case = pn_signed_spin_orbit.momentum_case(parent, row)
+    return pn_snapshot_patch.prepare_amplitudes(cfg, parent, net, row, amp, case, frozen)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    for key in ("config", "parent-checkpoint", "snapshot-dir", "decoder", "sensor-bank", "manifest", "output-dir"):
+        p.add_argument("--"+key, type=Path, required=True)
+    args = p.parse_args(argv)
+    cfg = pn_model.load_config(args.config)
+    parent = pn_signed_spin_orbit.read(cfg, args.parent_checkpoint, for_training=True)
+    cases, _ = pn_model.load_training_table(cfg)
+    rows = np.array([c.inputs for c in cases])
+    folds = pn_newton_full_train.labels(rows)
+    _, source = pn_snapshot_patch.load(cfg, parent, args.decoder)
+    with np.load(args.snapshot_dir/"metric.npz", allow_pickle=False) as f:
+        identity = json.loads(bytes(f["metadata_json"]))
+        if (any(source.get(k) != v for k, v in identity.items())
+                or identity["manifest_sha256"] != checkpoint.sha256(args.manifest)):
+            raise ValueError("POD norm and decoder have different origins")
+        gram, foci, baseline = (f[k] for k in ("gram", "foci", "baseline"))
+    with np.load(args.sensor_bank, allow_pickle=False) as f:
+        bank = json.loads(bytes(f["metadata_json"]))
+        hashes = [r["sha256"] for r in json.loads(args.manifest.read_text())["cases"]]
+        if (bank["format"] != "pn_newton_local_core_proposals_v1" or bank["rows"] != list(range(len(cases)))
+                or bank["teacher_sha256"] != hashes or bank["parent_sha256"] != parent.sha256
+                or bank["training_table_sha256"] != source["table_sha256"] or bank["config_sha256"] != source["config_sha256"]):
+            raise ValueError("sensor rows and frozen fields differ from the POD training design")
+        readings = pn_model._float_array(f["sensors"], (len(cases), sensors.N_SENSOR), "sensors")
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    report = {}
+    for fold in (0, 1, 2, 3, -1):
+        full = fold == -1
+        name = "full" if full else f"fold_{fold}"
+        train = np.arange(len(rows)) if full else np.flatnonzero(folds != fold)
+        # Fix both the eigenvector orientation and exact mode weights to the decoder's original backend.
+        path = args.snapshot_dir/(name+".npz")
+        if full and checkpoint.sha256(path) != source["branch_sha256"]:
+            raise ValueError("full POD modes are not those compressed into this trunk")
+        with np.load(path, allow_pickle=False) as f:
+            if json.loads(bytes(f["metadata_json"])) != identity or not np.array_equal(f["rows"], train):
+                raise ValueError("mismatched POD train/holdout design")
+            mix = pn_model._float_array(f["mix"], (len(train), branch.RANK), "mix")
+        projected = gram[:, train] @ mix
+        mu, std, basis = sensor_basis(jnp.asarray(readings[train]))
+        pack = dict(sensor_mean=mu, sensor_std=std, basis=basis)
+        report[name] = {}
+        for arm in ARMS:
+            x = design(arm, rows[train], readings[train], mu, std, basis)
+            sub = fit(x, projected[train])
+            pack.update({arm+"_"+k: v for k, v in zip(("mean", "std", "bias", "head"), sub, strict=True)})
+            if not full:
+                test = np.flatnonzero(folds == fold)
+                pred = np.asarray(predict_amplitudes(arm, pack, rows[test], readings[test]))
+                report[name][arm] = branch.score(rows, gram, train, test, mix, projected, pred, foci, baseline)
+        metadata = dict(identity, format=FORMAT, decoder_sha256=checkpoint.sha256(args.decoder),
+                        sensor_bank_sha256=checkpoint.sha256(args.sensor_bank), fold=fold, ridge=sensors.RIDGE)
+        checkpoint._atomic_write_npz(args.output_dir/(name+".npz"), dict(**pack, metadata_json=np.frombuffer(
+                                     checkpoint._json_bytes(metadata), np.uint8)))
+        atomic_json(args.output_dir/"validation.json", report)
+    read(args.output_dir/"full.npz", cfg, parent, args.decoder)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,59 @@
+import numpy as np
+
+from pinndorama.solvers.punctures_3d import pn_snapshot_branch as branch
+
+
+def test_physical_pod_on_independent_functions_and_heldout_rows():
+    rng = np.random.default_rng(265)
+    fields = rng.normal(size=(23, 17))
+    gram = fields @ fields.T
+    train = np.arange(14)
+    mix, projected = branch.pod(gram, train, rank=5)
+    modes = mix.T @ fields[train]
+    np.testing.assert_allclose(modes @ modes.T, np.eye(5), atol=1e-13)
+    np.testing.assert_allclose(fields @ modes.T, projected, atol=1e-13)
+    normalized = fields[train] / np.linalg.norm(fields[train], axis=1)[:, None]
+    basis = np.linalg.svd(normalized, full_matrices=False)[2][:5]
+    np.testing.assert_allclose(modes.T @ modes, basis.T @ basis, atol=1e-13)
+    changed = fields.copy()
+    changed[14:] *= -239.
+    mix2, _ = branch.pod(changed @ changed.T, train, rank=5)
+    np.testing.assert_allclose(mix, mix2, atol=1e-13)
+
+
+def test_cylindrical_laplacian_and_robin_match_cartesian_autodiff():
+    import jax
+    import jax.numpy as jnp
+    from pinndorama.solvers.punctures_3d import pn_snapshot_audit
+
+    xy = jnp.array([.37, .14])
+    radius = jnp.linalg.norm(xy)
+    z = -.63
+    m = 2
+    def meridian(p):
+        return p[0]**m * jnp.exp(-.4*p[0]**2-.7*p[1]**2)
+    def physical(p):
+        rho2 = p[0]**2+p[1]**2
+        return (p[0]**2-p[1]**2)*jnp.exp(-.4*rho2-.7*p[2]**2)*jax.lax.rsqrt(1.+p@p)
+    xyz = jnp.array([*xy, z])
+    azimuth = jnp.cos(m*jnp.arctan2(xy[1], xy[0]))
+    values = pn_snapshot_audit.cylindrical_ops(meridian, jnp.array([radius, z]), jnp.array(m))
+    reference = (physical(xyz), jnp.trace(jax.hessian(physical)(xyz)),
+                 (1+jnp.linalg.norm(xyz))*(physical(xyz)+xyz @ jax.grad(physical)(xyz)))
+    np.testing.assert_allclose(np.asarray(values)*azimuth, reference, rtol=2e-13, atol=2e-15)
+
+
+def test_weighted_residual_map_reproduces_dense_ridge():
+    import jax.numpy as jnp
+    from pinndorama.solvers.punctures_3d import pn_snapshot_sensors as sensors
+
+    rng = np.random.default_rng(266)
+    x = rng.normal(size=(55, 14))
+    y = rng.normal(size=(55, 6))
+    mean, std, bias, head = map(np.asarray, sensors.fit(jnp.asarray(x), jnp.asarray(y)))
+    weight = np.median(np.linalg.norm(y, axis=1))/np.linalg.norm(y, axis=1)
+    a = ((x-mean)/std)*weight[:, None]
+    lam = sensors.sensors.RIDGE*np.linalg.svd(a, compute_uv=False)[0]
+    h = np.linalg.lstsq(np.vstack((a, lam*np.eye(14))),
+                        np.vstack(((y-bias)*weight[:, None], np.zeros((14, 6)))), rcond=None)[0]
+    np.testing.assert_allclose(head, h, rtol=1e-11, atol=3e-14)
