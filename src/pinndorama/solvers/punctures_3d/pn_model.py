@@ -130,10 +130,18 @@ def training_inputs(cfg):
     return np.asarray(cfg.center) + np.asarray(cfg.half_width) * directions
 
 
+def load_training_table(cfg):
+    if cfg.wide:
+        cases, provenance = pn_inputs.load_table(cfg.table_path)
+        pn_wide.validate_table_design(cfg.wide, [case.inputs for case in cases])
+        return cases, provenance
+    return pn_inputs.load_table(cfg.table_path, expected_inputs=training_inputs(cfg))
+
+
 def authenticated_case(cfg, meta, table_path, index):
     """Bind both tables to the same NRPyPN scientific source without sharing held-out rows."""
     cases, query = pn_inputs.load_table(table_path)
-    trained, training = pn_inputs.load_table(cfg.table_path, expected_inputs=training_inputs(cfg))
+    trained, training = load_training_table(cfg)
     source = meta["source_provenance"]
     if (checkpoint.sha256(cfg.table_path) != source["pn_table_sha256"]
             or training["nrpypn_revision"] != cfg.nrpypn_revision
@@ -245,7 +253,7 @@ def _float_array(array, shape, key):
     return value
 
 
-def pack_stage(cfg, index, node_stages):
+def pack_stage(cfg, index, node_stages, *, design=None):
     """Form a shared readout; nodal variable-projection scales are absorbed in its rows."""
     if len(node_stages) != len(training_inputs(cfg)):
         raise ValueError("a packed PN stage needs a readout from every training node")
@@ -264,7 +272,7 @@ def pack_stage(cfg, index, node_stages):
         # All cases share the same D, native spatial basis, ordering and envelope.
         # A left projection along the case axis commutes with contraction against
         # every column of that common basis, including derivatives and focal values.
-        head = pn_wide.project(cfg.wide, head)
+        head = pn_wide.project(cfg.wide, head, design=design)
     return {"theta": theta, "eps": np.array(1., dtype=np.float64), "head": head}
 
 

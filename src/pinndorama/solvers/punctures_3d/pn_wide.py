@@ -86,6 +86,19 @@ def training_inputs(branch):
     return expand(branch, values)
 
 
+def validate_table_design(branch, rows):
+    """Allow platform differences in log/exp for interior q only. The table supplies the physics."""
+    expected = training_inputs(branch)
+    rows = np.asarray(rows, dtype=np.float64)
+    if rows.shape != expected.shape or not np.array_equal(rows[:, 1:], expected[:, 1:]):
+        raise ValueError("case table parameters or ordering differ from the training design")
+    q = expected[:, 0]
+    interior = (q > branch.q_range[0]) & (q < branch.q_range[1])
+    tolerance = np.where(interior, 4 * np.spacing(q), 0.)
+    if not np.all(np.abs(rows[:, 0] - q) <= tolerance):
+        raise ValueError("case table mass ratios or ordering differ from the training design")
+
+
 @lru_cache(maxsize=16)
 def _kernel(branch):
     bounds = branch.bounds
@@ -113,10 +126,11 @@ def branch_values(branch, values):
     return _kernel(branch)(values)
 
 
-def project(branch, physical_readouts):
+def project(branch, physical_readouts, design=None):
     """Fit each spatial coefficient using the same overdetermined physical design."""
     config.enable_jax_x64()
-    design = branch_values(branch, jnp.asarray(training_inputs(branch)))
+    if design is None:
+        design = branch_values(branch, jnp.asarray(training_inputs(branch)))
     head, _, rank, _ = jnp.linalg.lstsq(design, jnp.asarray(physical_readouts), rcond=None)
     if int(rank) != branch.rank or not np.isfinite(np.asarray(head)).all():
         raise ValueError("nonfinite or rank-deficient aligned readout projection")

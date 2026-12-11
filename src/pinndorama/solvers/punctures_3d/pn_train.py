@@ -20,7 +20,7 @@ def train(cfg, *, output_dir, resume_checkpoint=None):
     config.enable_jax_x64()
     destination = Path(output_dir).resolve()
     destination.mkdir(parents=True, exist_ok=True)
-    cases, manifest = pn_inputs.load_table(cfg.table_path, expected_inputs=pn_model.training_inputs(cfg))
+    cases, manifest = pn_model.load_training_table(cfg)
     if manifest["nrpypn_revision"] != cfg.nrpypn_revision:
         raise ValueError("prepared momenta do not match the configured NRPyPN revision")
     provenance = {"pn_table_sha256": checkpoint.sha256(cfg.table_path),
@@ -40,7 +40,7 @@ def train(cfg, *, output_dir, resume_checkpoint=None):
     settings = cfg.run.global_operator
     patch = patch_config.load(cfg.run.source_path.parent / settings.patch_config)
     case_grids = [pn_inputs.case_configs(cfg.run, patch, case) for case in cases]
-    design = np.asarray(pn_model.branch_values(cfg, pn_model.training_inputs(cfg))) if cfg.wide else None
+    design = np.asarray(pn_model.branch_values(cfg, [case.inputs for case in cases])) if cfg.wide else None
     print(f"backend={jax.default_backend()} x64={jax.config.x64_enabled} "
           f"parameter_nodes={len(cases)} rank={cfg.rank} frozen_stages={len(stages)}", flush=True)
     for index in range(len(stages), len(cfg.run.architecture.stages)):
@@ -68,7 +68,7 @@ def train(cfg, *, output_dir, resume_checkpoint=None):
             pn_wide_fit.save_partial(destination / f"checkpoint_stage_{index+1:02d}_proposals.npz",
                                      index, records, node_diagnostics, parent_bytes, run_identity,
                                      prior_seconds + perf_counter() - started)
-        next_stage = pn_model.pack_stage(cfg, index, records)
+        next_stage = pn_model.pack_stage(cfg, index, records, design=design)
         stage_log = {"stage": index + 1, "nodes": node_diagnostics}
         if cfg.wide:
             stage_log["projection"] = pn_wide_fit.projection_check(cfg, index, next_stage, records, design)

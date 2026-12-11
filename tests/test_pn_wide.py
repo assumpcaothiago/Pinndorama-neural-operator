@@ -6,7 +6,21 @@ import numpy as np
 import pytest
 
 from pinndorama._paths import solver_config_dir
-from pinndorama.solvers.punctures_3d import config, model, multistage, pn_model, pn_wide_fit
+from pinndorama.solvers.punctures_3d import config, model, multistage, pn_model, pn_wide, pn_wide_fit
+
+
+def test_cross_platform_log_mass_ratio_verification(cfg):
+    rows = pn_model.training_inputs(cfg)
+    perturbed = rows.copy()
+    perturbed[30, 0] = np.nextafter(perturbed[30, 0], np.inf)
+    pn_wide.validate_table_design(cfg.wide, perturbed)
+    for row, dimension, delta in [(30, 0, 1e-10), (0, 0, np.spacing(1.)), (30, 4, 1e-15)]:
+        bad = rows.copy()
+        bad[row, dimension] += delta
+        with pytest.raises(ValueError, match="training design"):
+            pn_wide.validate_table_design(cfg.wide, bad)
+    with pytest.raises(ValueError, match="training design"):
+        pn_wide.validate_table_design(cfg.wide, rows[::-1])
 
 
 @pytest.fixture
