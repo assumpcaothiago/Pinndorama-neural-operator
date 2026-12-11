@@ -69,6 +69,11 @@ def score(args):
             pilot = pn_native_map.MappedPilot(f, maps) if sampling_comparison else PilotInterpolator(f)
             pilots.append((previous, pilot, meta))
 
+    return measure(args, cfg, case, frozen, identity, pilots)
+
+
+def measure(args, cfg, case, frozen, identity, pilots):
+    """Compare the physical prefix and any additive native fields listed in pilots."""
     tp = pn_score.load_tp_reference_metadata(args.tp_reference_config, args.tp_binary)
     reference = pn_reference.authenticate_target(tp, case, pn_table=args.pn_table, report=args.reference_report,
                                                  expected_revision=cfg.nrpypn_revision)
@@ -84,9 +89,15 @@ def score(args):
     poles = np.asarray(pn_model.FOCI)
     results = []
     for digest, pilot, meta in pilots:
-        delta = partial(pilot.field, geometry=run.geometry)
-        values = base_values + global_score._field(delta, *grid_args)
-        focal = np.asarray(frozen.focus()) + delta(poles[:, 0], poles[:, 1], [0.])[:, 0]
+        values, focal = base_values, np.asarray(frozen.focus())
+        rings, surface_increment = frozen.rings, None
+        if pilot is not None:
+            delta = partial(pilot.field, geometry=run.geometry)
+            values = base_values + global_score._field(delta, *grid_args)
+            focal = focal + delta(poles[:, 0], poles[:, 1], [0.])[:, 0]
+            def rings(x, t, p):
+                return np.asarray(frozen.rings(x, t, p)) + delta(x, t, p)
+            surface_increment = partial(_surface_increment, pilot)
         masses = np.asarray(pn_model.bare_masses(case.targets, focal, case.inputs[1]))
         np.testing.assert_allclose(masses, meta["diagnostics"]["bare_after"], rtol=1e-12, atol=1e-14)
         fields = pn_score.comparison.regional_error_metrics(values.ravel(), truth, score_grid, region.geometry, run.physics.zPunc)
@@ -95,15 +106,13 @@ def score(args):
         counts = dict(ball_n0=80, ball_n1=52, ext_n0=144, ext_n1=64, n_phi=24)
         audit_grid = patch_grid.get_grid_system(**counts, geometry=model_region.geometry, physics=model_region.physics,
                                                 loss_cfg=model_region.loss, kind="audit")
-        def rings(x, t, p):
-            return np.asarray(frozen.rings(x,t,p)) + delta(x,t,p)
         flux = global_score._measure_flux(run.geometry, audit_grid, counts, field=rings, surface_field=frozen.rings,
-                                         surface_increment=partial(_surface_increment, pilot))
+                                         surface_increment=surface_increment)
         flux["flux_over_source"] = flux["minus_outward_flux_over_4pi"]/flux["source_integral_over_4pi"]
         record = dict(sha256=digest, fields=fields, **mass, flux=flux)
-        if order_comparison or sampling_comparison:
+        if "spatial_order" in meta:
             record["spatial_order"] = meta["spatial_order"]
-        if sampling_comparison:
+        if "sampling" in meta:
             record["sampling"] = meta["sampling"]
         results.append(record)
     return dict(source=identity, tp_sha256=tp.binary_sha256, historical_grid=[256,256,64], steps=results)

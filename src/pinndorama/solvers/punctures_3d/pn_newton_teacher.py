@@ -76,7 +76,7 @@ class NativeState(NamedTuple):
     masses: np.ndarray
 
 
-def initial_state(cfg, state, case, shape, *, meridional_axes=None):
+def initial_state(cfg, state, case, shape, *, meridional_axes=None, prepared=None):
     """Sample the analytic frozen field and exact source just once on this native grid."""
     col = cfg.run.collocation
     bounds = [(col.xx0_min, col.xx0_max), (col.xx1_min, col.xx1_max), (col.xx2_min, col.xx2_max)]
@@ -88,7 +88,8 @@ def initial_state(cfg, state, case, shape, *, meridional_axes=None):
         if any(a.shape != (n,) or not np.isfinite(a).all() or np.any(np.diff(a) <= 0) or not lo < a[0] <= a[-1] < hi
                for a, n, (lo, hi) in zip((x, t), shape[:2], bounds[:2], strict=True)):
             raise ValueError("invalid physical meridional sampling coordinates")
-    prepared = pn_signed_spin_orbit.prepare(cfg, state, case.inputs)
+    if prepared is None:
+        prepared = pn_signed_spin_orbit.prepare(cfg, state, case.inputs)
     base_focus = np.asarray(prepared.focus())
     masses = np.asarray(prepared.masses())
     targets, separation = np.asarray(case.targets), case.inputs[1]

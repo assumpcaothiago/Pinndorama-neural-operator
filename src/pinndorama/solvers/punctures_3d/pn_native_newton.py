@@ -33,9 +33,9 @@ def verify_control(path, source, shape, bandwidth, x, t, raw):
     return dict(sha256=checkpoint.sha256(path), raw_relative=relative, raw_max_absolute=float(np.max(abs(raw-archived))))
 
 
-def audit(cfg, state, case, interpolators, shape, offsets):
+def audit(cfg, state, case, interpolators, shape, offsets, *, prepared=None):
     """Differentiate cumulative interpolants on a separate grid and recompute the full nonlinear source."""
-    base = pn_signed_spin_orbit.prepare(cfg, state, case.inputs)
+    base = pn_signed_spin_orbit.prepare(cfg, state, case.inputs) if prepared is None else prepared
     run = replace(cfg.run, geometry=base.geometry, physics=replace(cfg.run.physics, **case.source_parameters()))
     x, t, p = [(np.arange(n)+d)*extent/n+lo for n, d, extent, lo in
                zip(shape, offsets, [1., np.pi, 2*np.pi], [0., 0., -np.pi], strict=True)]

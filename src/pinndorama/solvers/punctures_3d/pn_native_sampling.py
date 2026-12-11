@@ -16,10 +16,10 @@ from . import pn_native_stencil, pn_newton_teacher, pn_signed_spin_orbit, pn_spi
 FORMAT = "pinndorama_pn_native_sampling_v1"
 
 
-def mapped_state(cfg, parent, case, shape, maps):
+def mapped_state(cfg, parent, case, shape, maps, *, prepared=None):
     knots = tuple(multistage._cell_centers_1d(0.0, f.extent, n) for f, n in zip(maps, shape[:2], strict=True))
     native = tuple(f.evaluate(k)[0] for f, k in zip(maps, knots, strict=True))
-    physical = pn_newton_teacher.initial_state(cfg, parent, case, shape, meridional_axes=native)
+    physical = pn_newton_teacher.initial_state(cfg, parent, case, shape, meridional_axes=native, prepared=prepared)
     radii = pn_native_map.horizon_radii(case)
     counts = np.sum(0.5 / physical.green <= radii, axis=0)
     if all(f.left == f.right == 1.0 for f in maps):
